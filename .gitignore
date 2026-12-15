@@ -1,3 +1,6 @@
 /target
 /dist
 .DS_Store
+/web/node_modules/
+/web/check-local.mjs
+/web/check-ui.mjs
