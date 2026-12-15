@@ -1,0 +1,106 @@
+# BookSplice
+
+**[Download for macOS and Windows](https://github.com/Simarglok/BookSplice/releases/latest)** · [По-русски](#booksplice-на-русском) · [Build from source](#build-from-source)
+
+BookSplice turns a folder of audio tracks into a single chaptered M4B audiobook. Drop files or a folder into the window, check the order, title, author, narrator and cover, then choose **Create M4B**. Conversion runs locally. The original files stay in place.
+
+![BookSplice in English](docs/english.png)
+
+- BookSplice probes the audio inside each file. Common inputs include MP3, M4A, M4B, FLAC, WAV and Ogg Opus.
+- Compatible AAC tracks can be joined without re-encoding. The status bar shows the chosen mode before export. Other inputs are encoded to AAC with lossy compression.
+- Existing chapters are kept. Files without chapters get a chapter at their start. The app does not detect silence or remove spoken content.
+- Explicit author and narrator credits take priority. Other tags vary by publisher, so review the suggested names before exporting. The output stores the author in artist and album artist, and the narrator in composer.
+- After writing the file, BookSplice checks the duration, chapters and credits and decodes the result. The macOS bundle also runs a native AVFoundation check. These checks cannot establish whether a recording contains the entire book.
+- The interface follows the system language by default. Russian systems use Russian, all others use English. The language selector remembers your choice. Book metadata stays in its original language.
+
+## Installation
+
+Download the ZIP matching your computer from [Releases](https://github.com/Simarglok/BookSplice/releases). On Apple Silicon, extract the app and move it to Applications. On Windows x64, extract the whole folder and keep the helper programs beside BookSplice.exe. No separate FFmpeg installation is required for these packages.
+
+The macOS build is ad hoc signed and has no Apple notarization. The Windows build has no publisher signature. Your operating system may warn you when opening a downloaded application. Compare the archive's SHA-256 digest with the release checksums before opening it.
+
+## Build from source
+
+Install Git, [Rust stable](https://rustup.rs/) and FFmpeg with ffprobe. The tests use a full FFmpeg installation with the lavfi input, sine filter and libmp3lame encoder to generate temporary samples. The smaller release helpers only need to decode MP3. Use the committed lockfile.
+
+```sh
+git clone https://github.com/Simarglok/BookSplice.git
+cd BookSplice
+cargo test --locked --release
+cargo run --locked --release
+```
+
+### macOS
+
+Install Xcode Command Line Tools, Python 3 and Homebrew FFmpeg. The packaging script compiles the Swift verifier, creates icons, bundles the media tools found on PATH and signs the result for local use.
+
+```sh
+brew install ffmpeg
+python3 scripts/mac.py
+open dist/BookSplice.app
+```
+
+For the release variant, use a clean output directory and build the standalone media tools first. Run these commands from the repository root on Apple Silicon.
+
+```sh
+sh scripts/media.sh mac
+PATH="$PWD/target/media/mac:$PATH" BOOKSPLICE_OUTPUT=target/package/BookSplice.app python3 scripts/mac.py
+```
+
+### Windows x64
+
+Install Visual Studio Build Tools with Desktop development with C++ and the Windows SDK. Use the stable MSVC Rust toolchain. With standalone ffmpeg.exe and ffprobe.exe available on PATH, run in PowerShell
+
+```powershell
+cargo build --release --locked
+New-Item -ItemType Directory -Force dist/BookSplice-Windows
+Copy-Item target/release/booksplice.exe dist/BookSplice-Windows/BookSplice.exe
+Copy-Item (Get-Command ffmpeg.exe).Source dist/BookSplice-Windows/
+Copy-Item (Get-Command ffprobe.exe).Source dist/BookSplice-Windows/
+```
+
+The release uses a cross-build on macOS with [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) UCRT 20261202 on PATH. Install ImageMagick and the Rust target, prepare the icon and run
+
+```sh
+rustup target add x86_64-pc-windows-gnullvm
+sh scripts/media.sh win
+magick icon.png -define icon:auto-resize=256,128,64,48,32,16 target/app.ico
+echo '1 ICON "target/app.ico"' > target/icon.rc
+x86_64-w64-mingw32-windres target/icon.rc -O coff -o target/icon.o
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
+cargo rustc --locked --release --target x86_64-pc-windows-gnullvm -- -C link-arg="$PWD/target/icon.o"
+```
+
+Package the executable from `target/x86_64-pc-windows-gnullvm/release`, the two executables from `target/media/win` and the matching x64 libunwind.dll from LLVM-MinGW. Include the dependency notices. The release media tools are separate FFmpeg 9.0.3 programs built without network protocols. The Windows build uses zlib 1.3.1. The [build script](scripts/media.sh) pins source checksums. Matching source archives are attached to the release.
+
+## BookSplice на русском
+
+BookSplice собирает одну аудиокнигу M4B из папки или отдельных записей. В [релизах](https://github.com/Simarglok/BookSplice/releases) выберите архив для macOS на Apple Silicon или Windows x64. Распакуйте его целиком. На Mac перенесите приложение в «Программы». В Windows оставьте вспомогательные файлы рядом с BookSplice.exe.
+
+![Окно BookSplice](docs/russian.png)
+
+
+Язык интерфейса выбирается вверху окна. В системном режиме используется русский для русской системы и английский для остальных языков. Выбор сохраняется. Переключение не переводит названия книг и глав.
+
+BookSplice учитывает явные теги автора и чтеца. При импорте MP3 он проверяет исполнителя и исполнителя альбома отдельно. Если данных для определения роли мало, проверьте поля перед сохранением.
+
+## Как собрать книгу
+
+1. Откройте BookSplice.app на Mac или распакуйте Windows ZIP целиком и запустите BookSplice.exe.
+2. Нажмите «Добавить…» или большой «+». Выберите папку **одной книги** целиком или выделите только нужные файлы. На Mac используйте ⌘A для всего списка, ⌘ с щелчком для отдельных частей и Shift для диапазона. В Windows используйте Ctrl+A, Ctrl с щелчком и Shift. Двойной щелчок открывает папку для просмотра. Также можно перетащить несколько файлов или папку прямо в окно. Вложенные папки тоже сканируются. Формат аудио определяется по содержимому. Программа выбирает первую аудиодорожку.
+3. Проверьте название, автора, чтеца и порядок частей. Нумерация дисков и треков используется при наличии номера трека у всех файлов в добавляемой группе. В остальных случаях действует естественная сортировка по пути. Новые группы добавляются в конец. Стрелки меняют порядок, крестик убирает файл из списка. Щёлкните по обложке для замены или перетащите JPEG либо PNG.
+4. Нажмите «Создать M4B…» и выберите новое имя и папку. После проверки можно показать результат в Finder или Проводнике. Для следующей книги нажмите «Новая книга».
+
+Программа сохраняет один M4B за операцию. Существующие файлы не заменяются. Никаких изменений в iCloud, Calibre или архивах за пределами выбранного места сохранения программа не инициирует. Чтение облачных источников может вызвать их загрузку.
+
+## Особенности
+
+- Для одного AAC-файла с одним или двумя каналами используется копирование аудиопотока. Совместимые части AAC-LC в MP4/M4A/M4B также объединяются без перекодирования. Для этого звуковая дорожка должна идти первой, с одинаковыми параметрами декодера, частотой, каналами и поддерживаемой таблицей монтажа. Программа копирует полные пакеты, а границы слышимого звука задаёт в таблице монтажа MP4. Плееры с неполной поддержкой списков монтажа могут воспроизводить стыки иначе. Режим виден внизу окна до экспорта.
+- Для несовместимых частей и остальных кодеков применяется единое кодирование AAC с потерями. При обработке MP3 на Mac используется AudioToolbox через FFmpeg с 16-битным входом. Если кодер недоступен, программа повторяет кодирование стандартным AAC-кодером FFmpeg. На Windows используется стандартный кодер. Моно 128 кбит/с, стерео 192 или 256 кбит/с. При необходимости частота приводится к 44,1 кГц, многоканальный звук сводится в стерео.
+- Позиции глав для перекодируемых частей вычисляются по фактическому количеству декодированных отсчётов. Существующие названия сохраняются. При отсутствии глав используются границы файлов. Повторный маркер короче 25 мс на стыке с одноимённой следующей главой пропускается. Поиска тишины и обрезки звука нет.
+- Поддерживается одна обложка. Для автора используется тег artist, для чтеца — composer. Сохраняются доступные язык, дата, описание и ряд других полей. Защищённые DRM-файлы не поддерживаются.
+- Нужен запас места примерно под две копии результата при перекодировании. Временные файлы очищаются при штатном завершении и отмене.
+- Готовый файл проходит сверку длительности, глав и метаданных и полный проход декодирования. В пакете Mac дополнительный проверяющий модуль AVFoundation на Swift и FFmpeg декодируют результат параллельно. При импорте одновременно читаются метаданные до шести файлов. Проверки не определяют литературную полноту книги.
+
+
+Инструкции по сборке из исходников для обеих платформ приведены [выше](#build-from-source). [Результаты ранних тестов производительности](BENCHMARKS.md).

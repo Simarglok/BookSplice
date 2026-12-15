@@ -1,0 +1,1243 @@
+#[path = "credits.rs"]
+mod credits;
+#[path = "timeline.rs"]
+mod timeline;
+use serde_json::Value;
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::Duration,
+};
+pub type Result<T> = std::result::Result<T, String>;
+pub type Stop = Arc<AtomicBool>;
+#[derive(Clone, Default, Debug)]
+pub struct Track {
+    pub path: PathBuf,
+    pub title: String,
+    pub album: String,
+    pub author: String,
+    stored_roles: (String, String),
+    pub narrator: String,
+    pub codec: String,
+    pub config: String,
+    pub part: Option<timeline::Part>,
+    pub rate: u32,
+    pub channels: u32,
+    pub seconds: f64,
+    pub number: (u32, u32),
+    pub chapters: Vec<(f64, String)>,
+    pub cover: Option<u64>,
+    pub language: String,
+    pub bitrate: u64,
+    pub extra: Vec<(String, String)>,
+}
+#[derive(Clone, Default)]
+pub struct Book {
+    pub tracks: Vec<Track>,
+    pub title: String,
+    pub author: String,
+    pub narrator: String,
+    pub cover: Vec<u8>,
+}
+pub fn name(p: &Path) -> String {
+    p.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+pub fn clock(t: f64) -> String {
+    let n = t.round() as u64;
+    format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
+}
+pub fn safe(s: &str) -> String {
+    let a = s
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(100)
+        .collect::<String>();
+    let a = a.trim_matches([' ', '.']);
+    if a.is_empty() {
+        "Audiobook".into()
+    } else {
+        a.into()
+    }
+}
+fn cmd(exe: &Path) -> Command {
+    let mut c = Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
+    c.stdin(Stdio::null());
+    c
+}
+fn tool(s: &str) -> Result<Command> {
+    let bin = format!("{s}{}", std::env::consts::EXE_SUFFIX);
+    let here = std::env::current_exe().map_err(err)?;
+    let mut dirs = vec![here.parent().unwrap().to_owned()];
+    #[cfg(target_os = "macos")]
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
+    dirs.extend(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|p| p.is_absolute()),
+    );
+    let exe = dirs
+        .iter()
+        .map(|p| p.join(&bin))
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            crate::trf!(
+                "Нужен {bin}. Установите FFmpeg или положите ffmpeg и ffprobe рядом с BookSplice.",
+                "Missing {bin}. Install FFmpeg or place ffmpeg and ffprobe next to BookSplice."
+            )
+        })?;
+    let mut c = cmd(&exe);
+    c.args(["-v", "error", "-protocol_whitelist", "file,pipe"]);
+    if s == "ffmpeg" {
+        c.args(["-nostdin", "-xerror"]);
+    }
+    Ok(c)
+}
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn check(stop: &Stop) -> Result<()> {
+    if stop.load(Ordering::Relaxed) {
+        Err(crate::tr!("Отменено", "Cancelled").into())
+    } else {
+        Ok(())
+    }
+}
+fn read(mut r: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut data = vec![];
+        let _ = r.read_to_end(&mut data);
+        data
+    })
+}
+fn finish(mut child: std::process::Child, stop: &Stop) -> Result<Vec<u8>> {
+    let out = child.stdout.take().map(read);
+    let log = child.stderr.take().map(read);
+    let started = std::time::Instant::now();
+    let status = loop {
+        if stop.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(crate::tr!("Отменено", "Cancelled").into());
+        }
+        if let Some(status) = child.try_wait().map_err(err)? {
+            break status;
+        }
+        thread::sleep(Duration::from_millis(
+            if started.elapsed().as_millis() < 200 {
+                5
+            } else {
+                25
+            },
+        ))
+    };
+    let bytes = out
+        .map(|x| x.join().unwrap_or_default())
+        .unwrap_or_default();
+    if !status.success() {
+        let msg = log
+            .map(|x| x.join().unwrap_or_default())
+            .unwrap_or_default();
+        let msg = String::from_utf8_lossy(&msg);
+        return Err(if msg.trim().is_empty() {
+            crate::trf!(
+                "Ошибка обработки ({status})",
+                "Processing failed ({status})"
+            )
+        } else {
+            msg.trim().chars().take(500).collect()
+        });
+    }
+    Ok(bytes)
+}
+fn run(c: &mut Command, stop: &Stop) -> Result<Vec<u8>> {
+    check(stop)?;
+    finish(
+        c.stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(err)?,
+        stop,
+    )
+}
+fn num(v: &Value) -> f64 {
+    v.as_f64()
+        .or_else(|| v.as_str()?.parse().ok())
+        .unwrap_or_default()
+}
+fn string(v: &Value) -> String {
+    v.as_str().unwrap_or_default().trim().to_owned()
+}
+pub fn probe(path: &Path, stop: &Stop) -> Result<Track> {
+    let bytes = run(
+        tool("ffprobe")?
+            .args([
+                "-show_streams",
+                "-show_data_hash",
+                "sha256",
+                "-show_format",
+                "-show_chapters",
+                "-of",
+                "json",
+                "-i",
+            ])
+            .arg(path),
+        stop,
+    )?;
+    let d: Value = serde_json::from_slice(&bytes).map_err(err)?;
+    let streams = d["streams"]
+        .as_array()
+        .ok_or(crate::tr!("Нет дорожек", "No tracks"))?;
+    let a = streams
+        .iter()
+        .find(|s| s["codec_type"] == "audio")
+        .ok_or(crate::tr!("Нет звука", "No audio"))?;
+    let f = &d["format"];
+    let tag = |keys: &[&str]| -> String {
+        for k in keys {
+            for t in [&f["tags"], &a["tags"]] {
+                if let Some(m) = t.as_object() {
+                    for (key, v) in m {
+                        if (key.eq_ignore_ascii_case(k)
+                            || (!k.is_ascii() && key.to_lowercase() == *k))
+                            && !string(v).is_empty()
+                        {
+                            return string(v);
+                        }
+                    }
+                }
+            }
+        }
+        String::new()
+    };
+    let index = |key: &str| {
+        tag(&[key])
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .parse()
+            .unwrap_or(0)
+    };
+    let seconds = if num(&a["duration"]) > 0. {
+        num(&a["duration"])
+    } else {
+        num(&f["duration"])
+    };
+    if !(seconds > 0. && seconds.is_finite()) {
+        return Err(crate::tr!("Не определена длительность", "Unknown duration").into());
+    }
+    let chapters = d["chapters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let t = num(&c["start_time"]);
+            let mut n = string(&c["tags"]["title"]);
+            if n.is_empty() {
+                n = crate::trf!("Глава {}", "Chapter {}", i + 1)
+            }
+            (t >= 0. && t < seconds).then_some((t, n))
+        })
+        .collect();
+    let (author, narrator) = credits::resolve(
+        tag,
+        string(&f["format_name"]).split(',').any(|x| x == "mp4"),
+    );
+    Ok(Track {
+        path: path.to_owned(),
+        title: tag(&["title"]),
+        album: tag(&["album"]),
+        author,
+        stored_roles: (tag(&["artist"]), tag(&["composer"])),
+        narrator,
+        number: (index("disc"), index("track")),
+        seconds,
+        codec: string(&a["codec_name"]),
+        config: string(&a["extradata_hash"]),
+        part: if a["codec_name"] == "aac"
+            && a["profile"] == "LC"
+            && a["index"] == 0
+            && !string(&a["extradata_hash"]).is_empty()
+        {
+            timeline::inspect(path, num(&a["sample_rate"]) as u32)
+        } else {
+            None
+        },
+        rate: num(&a["sample_rate"]) as u32,
+        channels: num(&a["channels"]) as u32,
+        chapters,
+        language: tag(&["language"]),
+        bitrate: num(&a["bit_rate"]) as u64,
+        extra: [
+            "date",
+            "copyright",
+            "description",
+            "comment",
+            "grouping",
+            "synopsis",
+        ]
+        .iter()
+        .filter_map(|k| {
+            let value = tag(&[k]);
+            (!value.is_empty()).then(|| (k.to_string(), value))
+        })
+        .collect(),
+        cover: streams
+            .iter()
+            .find(|s| s["disposition"]["attached_pic"] == 1)
+            .and_then(|s| s["index"].as_u64()),
+    })
+}
+pub fn art(p: &Path, index: u64, stop: &Stop) -> Result<Vec<u8>> {
+    let raw = run(
+        tool("ffmpeg")?.arg("-i").arg(p).args([
+            "-map",
+            &format!("0:{index}"),
+            "-frames:v",
+            "1",
+            "-c:v",
+            "copy",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ]),
+        stop,
+    )?;
+    if raw.starts_with(&[255, 216, 255]) || raw.starts_with(b"\x89PNG") {
+        return Ok(raw);
+    }
+    run(
+        tool("ffmpeg")?.arg("-i").arg(p).args([
+            "-map",
+            &format!("0:{index}"),
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=1600:1600:force_original_aspect_ratio=decrease",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "2",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ]),
+        stop,
+    )
+}
+pub fn scan(
+    paths: Vec<PathBuf>,
+    stop: &Stop,
+    progress: impl Fn(String, f32),
+) -> Result<(Vec<Track>, Vec<u8>, Vec<String>)> {
+    let mut files = vec![];
+    fn visit(p: PathBuf, v: &mut Vec<PathBuf>) -> Result<()> {
+        if p.is_dir() {
+            for item in fs::read_dir(p).map_err(err)? {
+                let e = item.map_err(err)?;
+                if !e.file_type().map_err(err)?.is_symlink()
+                    && !e.file_name().to_string_lossy().starts_with('.')
+                {
+                    visit(e.path(), v)?
+                }
+            }
+        } else if p.is_file() {
+            v.push(p.canonicalize().map_err(err)?)
+        }
+        Ok(())
+    }
+    for p in paths {
+        visit(p, &mut files)?
+    }
+    files.sort_by(|a, b| natord::compare(&a.to_string_lossy(), &b.to_string_lossy()));
+    files.dedup();
+    let mut tracks = Vec::new();
+    let mut skipped = vec![];
+    let mut cover = vec![];
+    // Bounded parallel reads, with a deterministic merge in input order.
+    let mut audio = vec![];
+    for p in &files {
+        check(stop)?;
+        if matches!(
+            p.extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str(),
+            "jpg" | "jpeg" | "png"
+        ) {
+            if cover.is_empty() {
+                cover = art(p, 0, stop).unwrap_or_default()
+            }
+        } else {
+            audio.push(p)
+        }
+    }
+    let workers = thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(6);
+    for (i, batch) in audio.chunks(workers).enumerate() {
+        check(stop)?;
+        progress(
+            crate::trf!(
+                "Чтение • {} из {}",
+                "Reading • {} of {}",
+                i * workers + 1,
+                audio.len()
+            ),
+            (i * workers) as f32 / audio.len() as f32,
+        );
+        let results = thread::scope(|scope| {
+            let handles = batch
+                .iter()
+                .map(|p| scope.spawn(move || probe(p, stop)))
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .map(|job| {
+                    job.join()
+                        .unwrap_or_else(|_| Err(crate::tr!("Ошибка чтения", "Read error").into()))
+                })
+                .collect::<Vec<_>>()
+        });
+        for (p, result) in batch.iter().zip(results) {
+            match result {
+                Ok(t) => tracks.push(t),
+                Err(e) => {
+                    check(stop)?;
+                    if audio.len() == 1 || e.starts_with(crate::tr!("Нужен", "Missing")) {
+                        return Err(e);
+                    }
+                    skipped.push(name(p))
+                }
+            }
+        }
+    }
+    if tracks.is_empty() {
+        return Err(crate::tr!(
+            "В выбранных файлах нет доступных аудиодорожек",
+            "No usable audio tracks found"
+        )
+        .into());
+    }
+    if tracks.iter().all(|t| t.number.1 != 0) {
+        tracks.sort_by_key(|t| t.number)
+    }
+    if let Some(t) = tracks.iter().find(|t| t.cover.is_some()) {
+        if let Ok(pic) = art(&t.path, t.cover.unwrap(), stop) {
+            cover = pic
+        }
+    }
+    check(stop)?;
+    Ok((tracks, cover, skipped))
+}
+impl Book {
+    pub fn add(&mut self, tracks: Vec<Track>, cover: Vec<u8>) {
+        if self.cover.is_empty() {
+            self.cover = cover
+        }
+        if self.tracks.is_empty() {
+            let t = &tracks[0];
+            self.author = tracks
+                .iter()
+                .find(|t| !t.author.is_empty())
+                .map(|t| t.author.clone())
+                .unwrap_or_default();
+            self.narrator = tracks
+                .iter()
+                .find(|t| !t.narrator.is_empty())
+                .map(|t| t.narrator.clone())
+                .unwrap_or_default();
+            self.title = if tracks.len() == 1 && !t.title.is_empty() {
+                t.title.clone()
+            } else if !t.album.is_empty() {
+                t.album.clone()
+            } else if tracks.len() > 1 {
+                t.path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            } else {
+                name(&t.path)
+            };
+        }
+        for t in tracks {
+            if !self.tracks.iter().any(|x| x.path == t.path) {
+                self.tracks.push(t)
+            }
+        }
+    }
+    pub fn copy_audio(&self) -> bool {
+        let Some(t) = self.tracks.first() else {
+            return false;
+        };
+        t.codec == "aac"
+            && matches!(t.channels, 1 | 2)
+            && (self.tracks.len() == 1
+                || self.tracks.iter().all(|x| {
+                    x.part.is_some()
+                        && x.config == t.config
+                        && x.rate == t.rate
+                        && x.channels == t.channels
+                        && x.path.to_str().is_some_and(|s| !s.contains(['\n', '\r']))
+                }))
+    }
+    pub fn seconds(&self) -> f64 {
+        self.tracks.iter().map(|t| t.seconds).sum()
+    }
+}
+
+fn chapter_list(book: &Book, lens: &[f64]) -> Vec<(f64, String)> {
+    let mut result = vec![];
+    let mut offset = 0.;
+    for (i, (t, &len)) in book.tracks.iter().zip(lens).enumerate() {
+        if t.chapters.is_empty() {
+            let title = if !t.title.is_empty() {
+                t.title.clone()
+            } else {
+                name(&t.path)
+            };
+            result.push((offset, title));
+        } else {
+            for (j, (s, title)) in t.chapters.iter().enumerate() {
+                // A trailing marker duplicated at the next join is not another chapter.
+                if j > 0
+                    && j + 1 == t.chapters.len()
+                    && len - *s < 0.025
+                    && book
+                        .tracks
+                        .get(i + 1)
+                        .and_then(|p| p.chapters.first())
+                        .is_some_and(|(start, n)| *start < 0.025 && n == title)
+                {
+                    continue;
+                }
+                if *s < len {
+                    result.push((offset + s, title.clone()))
+                }
+            }
+        }
+        offset += len;
+    }
+    result
+}
+fn metadata(marks: &[(f64, String)], total: f64, rate: u32) -> Result<String> {
+    let mut data = String::from(";FFMETADATA1\n");
+    for (i, (t, n)) in marks.iter().enumerate() {
+        let start = (t * rate as f64).round() as u64;
+        let end = (marks.get(i + 1).map_or(total, |c| c.0) * rate as f64).round() as u64;
+        if end <= start {
+            return Err(crate::trf!(
+                "Некорректная граница главы «{n}»",
+                "Invalid chapter boundary for “{n}”"
+            ));
+        }
+        let title = n
+            .replace('\\', "\\\\")
+            .replace(';', "\\;")
+            .replace('=', "\\=")
+            .replace('#', "\\#")
+            .replace(['\r', '\n'], " ");
+        data.push_str(&format!(
+            "[CHAPTER]\nTIMEBASE=1/{rate}\nSTART={start}\nEND={end}\ntitle={title}\n"
+        ));
+    }
+    Ok(data)
+}
+fn encode(
+    apple: bool,
+    book: &Book,
+    target: &Path,
+    rate: u32,
+    ch: u32,
+    stop: &Stop,
+    progress: &impl Fn(String, f32),
+) -> Result<Vec<f64>> {
+    let kbps = if ch == 1 {
+        "128k"
+    } else if book.tracks.iter().any(|t| t.bitrate >= 190000) {
+        "256k"
+    } else {
+        "192k"
+    };
+    let rate_s = rate.to_string();
+    let ch_s = ch.to_string();
+    let mut encoder = tool("ffmpeg")?
+        .args([
+            "-f",
+            "f32le",
+            "-ar",
+            &rate_s,
+            "-ac",
+            &ch_s,
+            "-i",
+            "pipe:0",
+            "-c:a",
+            if apple { "aac_at" } else { "aac" },
+            "-b:a",
+            kbps,
+            "-movie_timescale",
+            &rate_s,
+            "-f",
+            "ipod",
+        ])
+        .arg(target)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(err)?;
+    let log = read(encoder.stderr.take().unwrap());
+    let mut lens = vec![];
+    let mut buf = vec![0; 256 * 1024];
+    let mut elapsed = 0.;
+    let total = book.seconds();
+    let mut last = std::time::Instant::now();
+    let result = (|| -> Result<()> {
+        let mut sink = encoder.stdin.take().unwrap();
+        for (i, t) in book.tracks.iter().enumerate() {
+            check(stop)?;
+            let mut dec = tool("ffmpeg")?
+                .arg("-i")
+                .arg(&t.path)
+                .args([
+                    "-map", "0:a:0", "-ar", &rate_s, "-ac", &ch_s, "-f", "f32le", "pipe:1",
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(err)?;
+            let errors = read(dec.stderr.take().unwrap());
+            let mut source = dec.stdout.take().unwrap();
+            let mut size = 0u64;
+            let stride = 4. * ch as f64 * rate as f64;
+            let transfer = (|| -> Result<()> {
+                loop {
+                    check(stop)?;
+                    let n = source.read(&mut buf).map_err(err)?;
+                    if n == 0 {
+                        break;
+                    }
+                    sink.write_all(&buf[..n]).map_err(err)?;
+                    size += n as u64;
+                    if last.elapsed().as_millis() > 200 {
+                        progress(
+                            crate::trf!(
+                                "Кодирование • {} из {}",
+                                "Encoding • {} of {}",
+                                i + 1,
+                                book.tracks.len()
+                            ),
+                            (((elapsed + size as f64 / stride) / total) as f32).min(1.) * 0.8,
+                        );
+                        last = std::time::Instant::now();
+                    }
+                }
+                Ok(())
+            })();
+            if transfer.is_err() {
+                let _ = dec.kill();
+            }
+            let status = dec.wait().map_err(err)?;
+            transfer?;
+            if !status.success() || size == 0 {
+                return Err(crate::trf!(
+                    "Не удалось прочитать {}. {}",
+                    "Could not read {}. {}",
+                    name(&t.path),
+                    String::from_utf8_lossy(&errors.join().unwrap_or_default())
+                ));
+            }
+            let seconds = size as f64 / stride;
+            if seconds + 1.0 < t.seconds * 0.98 {
+                return Err(crate::trf!(
+                    "Неожиданно короткая запись • {}",
+                    "Unexpectedly short recording • {}",
+                    name(&t.path)
+                ));
+            }
+            elapsed += seconds;
+            lens.push(seconds);
+        }
+        // Keep the last partial AAC packet. The output edit will hide padding.
+        if apple {
+            sink.write_all(&[0; 32768]).map_err(err)?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = encoder.kill();
+    }
+    let status = encoder.wait().map_err(err)?;
+    let message = log.join().unwrap_or_default();
+    check(stop)?;
+    if !status.success() && !message.is_empty() {
+        return Err(String::from_utf8_lossy(&message).into_owned());
+    }
+    result?;
+    if !status.success() {
+        return Err(crate::tr!("Ошибка кодирования AAC", "AAC encoding failed").into());
+    }
+    Ok(lens)
+}
+pub fn convert(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f32)) -> Result<()> {
+    if out.try_exists().map_err(err)? {
+        return Err(crate::tr!(
+            "Этот файл уже существует. Выберите новое имя.",
+            "This file already exists. Choose a different name."
+        )
+        .into());
+    }
+    let first = book
+        .tracks
+        .first()
+        .ok_or(crate::tr!("Добавьте аудио", "Add audio first"))?;
+    let copy = book.copy_audio();
+    let rate = if copy
+        || (matches!(first.rate, 44100 | 48000) && book.tracks.iter().all(|t| t.rate == first.rate))
+    {
+        first.rate
+    } else {
+        44100
+    };
+    let ch = if book.tracks.iter().all(|t| t.channels == 1) {
+        1
+    } else {
+        2
+    };
+    let scratch = tempfile::Builder::new()
+        .prefix("BookSplice-")
+        .tempdir()
+        .map_err(err)?;
+    let encoded = scratch.path().join("stream.m4a");
+    let concat = scratch.path().join("parts.ffconcat");
+    let mut parts = vec![];
+    let join =
+        copy && (book.tracks.len() > 1 || first.part.as_ref().is_some_and(|x| x.spans.len() > 1));
+    let mut apple =
+        cfg!(target_os = "macos") && !copy && book.tracks.iter().all(|t| t.codec == "mp3");
+    let (input, lens) = if join {
+        let mut list = String::from("ffconcat version 1.0\n");
+        let mut lens = vec![];
+        for t in &book.tracks {
+            let part = t
+                .part
+                .clone()
+                .ok_or(crate::tr!("Нет данных AAC", "Missing AAC data"))?;
+            let raw = t
+                .path
+                .to_str()
+                .ok_or(crate::tr!("Некорректный путь", "Invalid path"))?;
+            #[cfg(windows)]
+            let absolute = raw.strip_prefix(r"\\?\").unwrap_or(raw).replace('\\', "/");
+            #[cfg(windows)]
+            let raw = absolute.as_str();
+            if raw.contains(['\n', '\r']) {
+                return Err(crate::tr!(
+                    "Недопустимый перенос строки в имени файла",
+                    "Line breaks in file names are unsupported"
+                )
+                .into());
+            }
+            let path = raw.replace('\'', "'\\''");
+            list.push_str(&format!(
+                "file 'file:{path}'\noption ignore_editlist 1\nduration {:.9}\n",
+                part.packets as f64 * 1024. / rate as f64
+            ));
+            lens.push(part.frames as f64 / rate as f64);
+            parts.push(part);
+        }
+        fs::write(&concat, list).map_err(err)?;
+        (&concat, lens)
+    } else if copy {
+        (&first.path, vec![first.seconds])
+    } else {
+        let lengths = match encode(apple, book, &encoded, rate, ch, stop, &progress) {
+            Err(_) if apple => {
+                check(stop)?;
+                apple = false;
+                if encoded.exists() {
+                    fs::remove_file(&encoded).map_err(err)?;
+                }
+                encode(false, book, &encoded, rate, ch, stop, &progress)?
+            }
+            result => result?,
+        };
+        (&encoded, lengths)
+    };
+    check(stop)?;
+    let total = lens.iter().sum::<f64>();
+    let marks = chapter_list(book, &lens);
+    let meta = scratch.path().join("chapters.ffmeta");
+    fs::write(&meta, metadata(&marks, total, rate)?).map_err(err)?;
+    let parent = out.parent().ok_or(crate::tr!(
+        "Нужна папка назначения",
+        "Choose a destination folder"
+    ))?;
+    let stage = tempfile::Builder::new()
+        .prefix("BookSplice-")
+        .suffix(".partial.m4b")
+        .tempfile_in(parent)
+        .map_err(err)?
+        .into_temp_path();
+    progress(crate::tr!("Сборка M4B", "Assembling M4B").into(), 0.82);
+    let mut c = tool("ffmpeg")?;
+    if join {
+        c.args(["-f", "concat", "-safe", "0"]);
+    }
+    c.arg("-i")
+        .arg(input)
+        .args(["-f", "ffmetadata", "-i"])
+        .arg(&meta);
+    let cover = scratch.path().join(if book.cover.starts_with(b"\x89PNG") {
+        "cover.png"
+    } else {
+        "cover.jpg"
+    });
+    if !book.cover.is_empty() {
+        fs::write(&cover, &book.cover).map_err(err)?;
+        c.arg("-i").arg(&cover);
+    }
+    c.args([
+        "-map",
+        "0:a:0",
+        "-map_metadata",
+        "0",
+        "-map_chapters",
+        "1",
+        "-c:a",
+        "copy",
+    ]);
+    if !book.cover.is_empty() {
+        c.args([
+            "-map",
+            "2:v:0",
+            "-c:v",
+            "copy",
+            "-disposition:v:0",
+            "attached_pic",
+        ]);
+    }
+    for (k, v) in [
+        ("title", &book.title),
+        ("album", &book.title),
+        ("artist", &book.author),
+        ("album_artist", &book.author),
+        ("composer", &book.narrator),
+    ] {
+        c.arg("-metadata").arg(format!("{k}={}", v.trim()));
+    }
+    for (key, value) in &first.extra {
+        c.arg("-metadata").arg(format!("{key}={value}"));
+    }
+    if first.language.len() == 3 {
+        c.arg("-metadata:s:a:0")
+            .arg(format!("language={}", first.language));
+    }
+    // Pipe to a seekable file via stdout is not portable. Reserve the output exclusively.
+    c.args([
+        "-metadata",
+        "track=",
+        "-metadata",
+        "disc=",
+        "-metadata",
+        "media_type=2",
+        "-metadata",
+        "genre=Audiobook",
+        "-movie_timescale",
+        &rate.to_string(),
+        "-use_editlist",
+        "1",
+        "-brand",
+        "M4B ",
+        "-movflags",
+        "disable_chpl",
+        "-f",
+        "ipod",
+    ]);
+    run(c.arg("-y").arg(&stage), stop)?;
+    if apple {
+        let mut encoded_part = timeline::inspect(&stage, rate).ok_or(crate::tr!(
+            "Не удалось проверить задержку AudioToolbox",
+            "Could not verify AudioToolbox delay"
+        ))?;
+        let expected = (total * rate as f64).round() as u64;
+        if encoded_part.frames < expected || encoded_part.frames - expected > 10000 {
+            return Err(crate::tr!(
+                "Неверная длительность AudioToolbox",
+                "Invalid AudioToolbox duration"
+            )
+            .into());
+        }
+        if encoded_part.spans.len() != 1 {
+            return Err(crate::tr!(
+                "Ошибка временной шкалы AudioToolbox",
+                "Invalid AudioToolbox timeline"
+            )
+            .into());
+        }
+        encoded_part.spans[0].1 = expected;
+        encoded_part.frames = expected;
+        parts.push(encoded_part);
+    }
+    if !parts.is_empty() {
+        timeline::apply(&stage, rate, &parts)?;
+    }
+    progress(
+        crate::tr!("Проверка глав и звука", "Checking chapters and audio").into(),
+        0.91,
+    );
+    let a = probe(&stage, stop)?;
+    if a.codec != "aac"
+        || a.rate != rate
+        || a.stored_roles.0 != book.author.trim()
+        || a.stored_roles.1 != book.narrator.trim()
+        || a.channels != ch
+        || (a.seconds - total).abs()
+            > if parts.is_empty() {
+                0.075
+            } else {
+                1. / rate as f64
+            }
+        || a.title != book.title.trim()
+        || (!book.cover.is_empty() && a.cover.is_none())
+    {
+        return Err(crate::trf!(
+            "Не прошла проверка M4B. Ожидалось {total:.3} с, получено {:.3} с.",
+            "M4B validation failed. Expected {total:.3} s, got {:.3} s.",
+            a.seconds
+        ));
+    }
+    if a.chapters.len() != marks.len()
+        || a.chapters
+            .iter()
+            .zip(&marks)
+            .any(|((s, n), (t, m))| (s - t).abs() > 0.01 || n != &m.replace(['\r', '\n'], " "))
+    {
+        return Err(crate::trf!(
+            "Ошибка проверки глав ({} из {})",
+            "Chapter validation failed ({} of {})",
+            a.chapters.len(),
+            marks.len()
+        ));
+    }
+    thread::scope(|scope| -> Result<()> {
+        let decode = scope.spawn(|| {
+            run(
+                tool("ffmpeg")?
+                    .arg("-i")
+                    .arg(&stage)
+                    .args(["-map", "0:a:0", "-f", "null", "-"]),
+                stop,
+            )
+        });
+        check(stop)?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::macos::fs::MetadataExt;
+            let helper = std::env::current_exe()
+                .map_err(err)?
+                .with_file_name("BookSpliceVerify");
+            if helper.is_file() {
+                progress(
+                    crate::tr!(
+                        "Проверка FFmpeg и AVFoundation",
+                        "Checking with FFmpeg and AVFoundation"
+                    )
+                    .into(),
+                    0.94,
+                );
+                let frames = (a.seconds * rate as f64).round() as i64;
+                let raw = run(
+                    cmd(&helper)
+                        .arg(&stage)
+                        .arg(rate.to_string())
+                        .arg(frames.to_string())
+                        .arg(ch.to_string()),
+                    stop,
+                )
+                .map_err(|e| format!("AVFoundation • {e}"))?;
+                let av: Value = serde_json::from_slice(&raw).map_err(err)?;
+                let chapters = av["chapters"].as_array().ok_or(crate::tr!(
+                    "AVFoundation не видит главы",
+                    "AVFoundation could not read chapters"
+                ))?;
+                if av["gaps"] != 0
+                    || av["decoded_frames"] != frames
+                    || chapters.len() != marks.len()
+                    || chapters
+                        .iter()
+                        .zip(&marks)
+                        .any(|(x, (t, _))| (num(&x["start"]) - t).abs() > 0.01)
+                {
+                    return Err(crate::tr!(
+                        "AVFoundation обнаружил разрыв звука или несовпадение глав",
+                        "AVFoundation detected an audio gap or mismatched chapters"
+                    )
+                    .into());
+                }
+            }
+            if fs::metadata(&stage).map_err(err)?.st_flags() & 0x8000 != 0 {
+                return Err(crate::tr!(
+                    "iCloud скрыл временный файл. Выберите локальную папку.",
+                    "iCloud hid the temporary file. Choose a local folder."
+                )
+                .into());
+            }
+        }
+        decode.join().map_err(|_| {
+            crate::tr!("Прервана проверка FFmpeg", "FFmpeg validation interrupted")
+        })??;
+        Ok(())
+    })?;
+    check(stop)?;
+    stage.persist_noclobber(out).map_err(err)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn conversion() {
+        let stop = Stop::default();
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let file = base.join("10 странное имя.bin");
+        let other = base.join("2.mp3");
+        for (p, fmt, rate) in [(&file, "flac", "48000"), (&other, "mp3", "44100")] {
+            run(
+                tool("ffmpeg")
+                    .unwrap()
+                    .args([
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "sine=frequency=551:duration=1.37",
+                        "-ar",
+                        rate,
+                        "-metadata",
+                        "artist=Автор",
+                        "-metadata",
+                        "album_artist=Чтец",
+                        "-metadata",
+                        "composer=Переводчик: Другой",
+                        "-metadata",
+                        "NARRATOR=Чтец",
+                        "-metadata",
+                        "album=Книга",
+                        "-metadata",
+                        "title=Глава #1; тест=да",
+                        "-f",
+                        fmt,
+                    ])
+                    .arg(p),
+                &stop,
+            )
+            .unwrap();
+        }
+        let jpg = base.join("cover.jpg");
+        image::RgbImage::new(80, 80).save(&jpg).unwrap();
+        let (tracks, pic, skipped) = scan(vec![base.into()], &stop, |_, _| {}).unwrap();
+        assert!(skipped.is_empty());
+        assert_eq!(tracks[0].codec, "mp3");
+        assert_eq!(tracks[1].codec, "flac");
+        assert!(!pic.is_empty());
+        let mut b = Book::default();
+        b.add(tracks, pic);
+        let out = base.join("Книга.m4b");
+        convert(&b, &out, &stop, |_, _| {}).unwrap();
+        let result = probe(&out, &stop).unwrap();
+        assert_eq!(result.author, "Автор");
+        assert_eq!(result.narrator, "Чтец");
+        assert_eq!(result.chapters.len(), 2);
+        assert!((result.seconds - 2.74).abs() < 0.002);
+        assert!(result.cover.is_some());
+        assert!(convert(&b, &out, &stop, |_, _| {}).is_err());
+        let mut single = Book::default();
+        single.add(vec![result], b.cover);
+        assert!(single.copy_audio());
+        let copy = base.join("copy.m4b");
+        convert(&single, &copy, &stop, |_, _| {}).unwrap();
+        let digest = |path: &Path| {
+            run(
+                tool("ffmpeg")
+                    .unwrap()
+                    .arg("-i")
+                    .arg(path)
+                    .args(["-map", "0:a", "-c", "copy", "-f", "hash", "-"]),
+                &stop,
+            )
+            .unwrap()
+        };
+        assert_eq!(digest(&out), digest(&copy));
+        stop.store(true, Ordering::Relaxed);
+        let no = base.join("cancel.m4b");
+        assert!(convert(&single, &no, &stop, |_, _| {}).is_err());
+        assert!(!no.exists());
+    }
+    #[test]
+    fn formats_and_missing_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = Stop::default();
+        for (ext, codec) in [
+            ("wav", "pcm_s16le"),
+            ("m4a", "alac"),
+            ("opus", "libopus"),
+            ("mp4", "aac"),
+        ] {
+            let p = dir.path().join(format!("01.{ext}"));
+            run(
+                tool("ffmpeg")
+                    .unwrap()
+                    .args([
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "sine=frequency=330:duration=2.423",
+                        "-ac",
+                        "2",
+                        "-c:a",
+                        codec,
+                    ])
+                    .arg(&p),
+                &stop,
+            )
+            .unwrap();
+            let mut b = Book::default();
+            b.add(vec![probe(&p, &stop).unwrap()], vec![]);
+            b.title = "Лето & осень".into();
+            b.author = "Автор".into();
+            b.narrator = "Чтец".into();
+            let out = dir.path().join(format!("{ext}.m4b"));
+            convert(&b, &out, &stop, |_, _| {}).unwrap_or_else(|e| panic!("{ext} {e}"));
+            let t = probe(&out, &stop).unwrap();
+            assert_eq!(t.chapters.len(), 1);
+            assert_eq!(t.cover, None);
+            assert_eq!(t.channels, 2);
+        }
+    }
+    #[test]
+    fn lossless_join_and_reimport() {
+        let stop = Stop::default();
+        let dir = tempfile::tempdir().unwrap();
+        let raw = |p: &Path| {
+            run(
+                tool("ffmpeg")
+                    .unwrap()
+                    .args(["-ignore_editlist", "1", "-i"])
+                    .arg(p)
+                    .args(["-map", "0:a:0", "-c:a", "copy", "-f", "data", "-"]),
+                &stop,
+            )
+            .unwrap()
+        };
+        let mut expected = vec![];
+        for (i, hz) in [330, 600, 900].into_iter().enumerate() {
+            let p = dir.path().join(format!("книга '{i}.m4a"));
+            run(
+                tool("ffmpeg")
+                    .unwrap()
+                    .args([
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        &format!("sine=frequency={hz}:duration=1.37"),
+                        "-movie_timescale",
+                        "44100",
+                        "-c:a",
+                        "aac",
+                    ])
+                    .arg(&p),
+                &stop,
+            )
+            .unwrap();
+            expected.extend(raw(&p));
+        }
+        let (tracks, _, skipped) = scan(vec![dir.path().into()], &stop, |_, _| {}).unwrap();
+        assert!(skipped.is_empty());
+        let mut book = Book::default();
+        book.add(tracks, vec![]);
+        assert!(book.copy_audio());
+        book.tracks[0].rate = 48000;
+        assert!(!book.copy_audio());
+        book.tracks[0].rate = 44100;
+        for pass in 0..2 {
+            let out = dir.path().join(format!("out{pass}.m4b"));
+            convert(&book, &out, &stop, |_, _| {}).unwrap();
+            assert_eq!(raw(&out), expected, "AAC packets changed");
+            let t = probe(&out, &stop).unwrap();
+            assert!((t.seconds - 4.11).abs() < 0.00002);
+            assert_eq!(t.chapters.len(), 3);
+            assert_eq!(t.part.as_ref().unwrap().spans.len(), 3);
+            book.tracks = vec![t];
+        }
+    }
+    #[test]
+    fn all_mp3_exact() {
+        let stop = Stop::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Book::default();
+        for i in 0..3 {
+            let p = dir.path().join(format!("{i}.mp3"));
+            run(
+                tool("ffmpeg")
+                    .unwrap()
+                    .args([
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "sine=duration=2.13:sample_rate=48000",
+                        "-ac",
+                        "2",
+                        "-c:a",
+                        "libmp3lame",
+                    ])
+                    .arg(&p),
+                &stop,
+            )
+            .unwrap();
+            b.add(vec![probe(&p, &stop).unwrap()], vec![]);
+        }
+        let out = dir.path().join("mp3.m4b");
+        convert(&b, &out, &stop, |_, _| {}).unwrap();
+        let t = probe(&out, &stop).unwrap();
+        assert_eq!((t.seconds * 48000.).round() as u64, 306720);
+        assert_eq!(t.chapters.len(), 3);
+    }
+    #[test]
+    fn boundary() {
+        let mut b = Book::default();
+        for _ in 0..2 {
+            b.tracks.push(Track {
+                chapters: vec![(0., "А".into()), (9.99, "А".into())],
+                ..Default::default()
+            })
+        }
+        assert_eq!(chapter_list(&b, &[10., 10.]).len(), 3);
+    }
+}
