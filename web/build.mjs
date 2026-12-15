@@ -29,6 +29,8 @@ await build({
 fs.copyFileSync("../icon.png", out + "icon.png");
 const assets = [
   "index.html",
+  "files.html",
+  "picker.js",
   "app.js",
   "app.css",
   "manifest.webmanifest",
@@ -41,6 +43,8 @@ const assets = [
 for (let p of assets)
   if (!["worker.js", "notices.txt"].includes(p) && fs.existsSync(p))
     fs.copyFileSync(p, out + p);
+// Alternate entry for clients whose previous worker cached index.html.
+fs.copyFileSync(out + "index.html", out + "files.html");
 const hash = createHash("sha256");
 for (let p of assets) hash.update(fs.readFileSync(out + p));
 const sw = fs.readFileSync("sw.js", "utf8");

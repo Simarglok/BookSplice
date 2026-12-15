@@ -1,4 +1,4 @@
-import { chromium, webkit } from "playwright";
+import { chromium, webkit, devices } from "playwright";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -25,7 +25,7 @@ for (const i of [1, 2])
   ]);
 const s = http
   .createServer((q, r) => {
-    const p = q.url === "/" ? "index.html" : path.basename(q.url);
+    const p = q.url === "/" ? "index.html" : path.basename(q.url.split("?")[0]);
     if (!fs.existsSync("../docs/app/" + p)) return r.writeHead(404).end();
     r.setHeader(
       "content-type",
@@ -41,18 +41,24 @@ const s = http
     fs.createReadStream("../docs/app/" + p).pipe(r);
   })
   .listen(0, "127.0.0.1");
-const wk = process.argv.includes("wk");
+const iphone = process.argv.includes("iphone");
+const wk = iphone || process.argv.includes("wk");
 let b = await (wk ? webkit : chromium).launchPersistentContext(
   "",
-  wk
-    ? {}
-    : { channel: "chrome", args: ["--disable-background-timer-throttling"] },
+  iphone
+    ? devices["iPhone 13"]
+    : wk
+      ? {}
+      : { channel: "chrome", args: ["--disable-background-timer-throttling"] },
 );
 try {
   let p = await b.newPage({ viewport: { width: 1100, height: 800 } });
   p.on("console", (x) => console.log(x.text().slice(0, 220)));
   p.on("pageerror", (e) => console.log(e));
-  await p.goto("http://127.0.0.1:" + s.address().port + "/index.html");
+  const base =
+    process.env.BOOKSPLICE_TEST_URL ||
+    "http://127.0.0.1:" + s.address().port + "/";
+  await p.goto(new URL(iphone ? "files.html" : "index.html", base).href);
 
   p.setDefaultTimeout(14000);
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
@@ -148,16 +154,20 @@ try {
   const accepted = (await files.element().getAttribute("accept")).split(",");
   // iOS WebKit treats the audio wildcard as a request for the video recorder.
   assert.ok(!accepted.includes("audio/*"));
-  for (const ext of [".mp3", ".m4a", ".m4b", ".flac", ".wav", ".ogg"]) {
-    assert.ok(accepted.includes(ext));
+  if (iphone) {
+    assert.deepEqual(accepted, ["application/octet-stream"]);
+  } else {
+    for (const ext of [".mp3", ".m4a", ".m4b", ".flac", ".wav", ".ogg"]) {
+      assert.ok(accepted.includes(ext));
+    }
+    assert.ok(
+      accepted.every(
+        (t) =>
+          /^audio\/(mpeg|aac|x-m4a|flac|wav|ogg)$/.test(t) ||
+          /^\.(mp3|m4a|m4b|aac|flac|wav|ogg|oga|opus|aif|aiff|caf)$/.test(t),
+      ),
+    );
   }
-  assert.ok(
-    accepted.every(
-      (t) =>
-        /^audio\/(mpeg|aac|x-m4a|flac|wav|ogg)$/.test(t) ||
-        /^\.(mp3|m4a|m4b|aac|flac|wav|ogg|oga|opus|aif|aiff|caf)$/.test(t),
-    ),
-  );
   await files.setFiles([tmp + "/1.mp3", tmp + "/2.mp3"]);
   await p.waitForSelector("#list li");
   console.log(

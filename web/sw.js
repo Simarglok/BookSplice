@@ -4,9 +4,18 @@ self.addEventListener("install", (e) =>
   e.waitUntil(
     (async () => {
       const cache = await caches.open(cacheName);
-      await cache.addAll(
-        files.map((f) => new Request("./" + f, { cache: "reload" })),
+      // Request this build explicitly so HTTP caches cannot seed a new
+      // offline cache with the previous release's entry page.
+      await Promise.all(
+        files.map(async (f) => {
+          const res = await fetch("./" + f + "?build=" + cacheName, {
+            cache: "reload",
+          });
+          if (!res.ok) throw Error(f);
+          await cache.put("./" + f, res);
+        }),
       );
+      await self.skipWaiting();
     })(),
   ),
 );

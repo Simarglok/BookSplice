@@ -1,12 +1,21 @@
-const cacheName = "booksplice-7c25eab358246000";
-const files = ["index.html","app.js","app.css","manifest.webmanifest","icon.png","icon-192.png","credits.wasm","worker.js","notices.txt"];
+const cacheName = "booksplice-0db9490ad48ddb6d";
+const files = ["index.html","files.html","picker.js","app.js","app.css","manifest.webmanifest","icon.png","icon-192.png","credits.wasm","worker.js","notices.txt"];
 self.addEventListener("install", (e) =>
   e.waitUntil(
     (async () => {
       const cache = await caches.open(cacheName);
-      await cache.addAll(
-        files.map((f) => new Request("./" + f, { cache: "reload" })),
+      // Request this build explicitly so HTTP caches cannot seed a new
+      // offline cache with the previous release's entry page.
+      await Promise.all(
+        files.map(async (f) => {
+          const res = await fetch("./" + f + "?build=" + cacheName, {
+            cache: "reload",
+          });
+          if (!res.ok) throw Error(f);
+          await cache.put("./" + f, res);
+        }),
       );
+      await self.skipWaiting();
     })(),
   ),
 );
