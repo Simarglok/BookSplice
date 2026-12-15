@@ -135,14 +135,40 @@ try {
   }
   await checkLayout("empty");
 
-  await p.locator("#files").setInputFiles([tmp + "/1.mp3", tmp + "/2.mp3"]);
+  async function pick(button, input, multiple) {
+    const [picker] = await Promise.all([
+      p.waitForEvent("filechooser"),
+      p.locator(button).click(),
+    ]);
+    assert.equal(await picker.element().getAttribute("id"), input);
+    assert.equal(picker.isMultiple(), multiple);
+    return picker;
+  }
+  const files = await pick("#choose", "files", true);
+  const accepted = (await files.element().getAttribute("accept")).split(",");
+  assert.ok(accepted.includes("audio/*") && accepted.includes(".m4b"));
+  assert.ok(
+    accepted.every(
+      (t) =>
+        t === "audio/*" ||
+        /^\.(mp3|m4a|m4b|aac|flac|wav|ogg|oga|opus|aif|aiff|caf)$/.test(t),
+    ),
+  );
+  await files.setFiles([tmp + "/1.mp3", tmp + "/2.mp3"]);
   await p.waitForSelector("#list li");
   console.log(
     await p.locator("#author").inputValue(),
     await p.locator("#narrator").inputValue(),
     await p.locator("#list li").count(),
   );
-  await p.locator("#imageFile").setInputFiles("../icon.png");
+  const more = await pick("#add", "files", true);
+  await more.setFiles([]);
+  const cover = await pick("#cover", "imageFile", false);
+  assert.equal(
+    await cover.element().getAttribute("accept"),
+    "image/jpeg,image/png",
+  );
+  await cover.setFiles("../icon.png");
   await p.waitForSelector("#preview");
   await checkLayout("loaded");
   const first = p.locator("#list li").first();
