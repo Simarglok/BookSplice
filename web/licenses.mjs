@@ -41,7 +41,7 @@ function add(name) {
 for (let name of ["mediabunny", "mpg123-decoder", "music-metadata"]) add(name);
 docs.push(fs.readFileSync("LGPL-2.1.txt", "utf8"));
 fs.writeFileSync(
-  "../docs/app/notices.txt",
+  "../docs/notices.txt",
   docs
     .join("\n\n")
     .replace(/[ \t\r]+$/gm, "")

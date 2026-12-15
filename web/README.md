@@ -1,6 +1,6 @@
 # BookSplice web
 
-The PWA is a static client served from `docs/app/`. GitHub Pages publishes the repository's `docs` directory. No backend, remote fonts, analytics or CDN are required. The service worker caches only the app files. Imports and exports never enter the cache.
+The PWA is a static client served from `docs/`. GitHub Pages publishes the repository's `docs` directory. No backend, remote fonts, analytics or CDN are required. The service worker caches only the app files. Imports and exports never enter the cache.
 
 ## Build
 
@@ -15,7 +15,7 @@ npm test
 python3 -m http.server 8080 --bind 127.0.0.1 --directory ../docs
 ```
 
-Open [the local app](http://127.0.0.1:8080/app/). A secure context is required, so use localhost or HTTPS. Close the old tabs after a rebuild to let a waiting service worker activate. Commit changes to the sources and regenerated `docs/app` together.
+Open [the local app](http://127.0.0.1:8080/). A secure context is required, so use localhost or HTTPS. Reload after rebuilding. The previous app paths redirect to the site root for existing bookmarks and installed apps. Commit changes to the sources and regenerated `docs` together.
 
 ## Browser checks
 

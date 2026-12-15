@@ -39,6 +39,13 @@ self.addEventListener("fetch", (e) => {
   )
     return;
   const f = url.pathname.slice(base.pathname.length) || "index.html";
+  if (
+    e.request.mode === "navigate" &&
+    ["app/", "app/index.html", "app/files.html"].includes(f)
+  ) {
+    e.respondWith(Response.redirect(base.href));
+    return;
+  }
   if (files.includes(f))
     e.respondWith(
       caches

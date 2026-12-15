@@ -3,7 +3,7 @@ import { build } from "esbuild";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-const out = "../docs/app/";
+const out = "../docs/";
 fs.mkdirSync(out, { recursive: true });
 execFileSync("rustc", [
   "--edition=2021",
@@ -29,7 +29,6 @@ await build({
 fs.copyFileSync("../icon.png", out + "icon.png");
 const assets = [
   "index.html",
-  "files.html",
   "picker.js",
   "app.js",
   "app.css",
@@ -43,8 +42,19 @@ const assets = [
 for (let p of assets)
   if (!["worker.js", "notices.txt"].includes(p) && fs.existsSync(p))
     fs.copyFileSync(p, out + p);
-// Alternate entry for clients whose previous worker cached index.html.
-fs.copyFileSync(out + "index.html", out + "files.html");
+// Old bookmarks and installed apps should converge on the same start URL.
+const legacy = out + "app/";
+fs.mkdirSync(legacy, { recursive: true });
+for (const file of ["index.html", "files.html"])
+  fs.copyFileSync("redirect.html", legacy + file);
+fs.copyFileSync("legacy-sw.js", legacy + "sw.js");
+const manifest = JSON.parse(fs.readFileSync("manifest.webmanifest", "utf8"));
+manifest.start_url = manifest.scope = "../";
+for (const icon of manifest.icons) icon.src = "../" + icon.src;
+fs.writeFileSync(
+  legacy + "manifest.webmanifest",
+  JSON.stringify(manifest, null, 2) + "\n",
+);
 const hash = createHash("sha256");
 for (let p of assets) hash.update(fs.readFileSync(out + p));
 const sw = fs.readFileSync("sw.js", "utf8");

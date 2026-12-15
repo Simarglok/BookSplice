@@ -1,2 +1,2 @@
-docs/app/** linguist-generated=true
-docs/app/worker.js -whitespace
+docs/** linguist-generated=true
+docs/worker.js -whitespace

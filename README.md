@@ -1,6 +1,6 @@
 # BookSplice
 
-**[Open the web app](https://simarglok.github.io/BookSplice/app/)** · **[Download for macOS and Windows](https://github.com/Simarglok/BookSplice/releases/latest)** · [По-русски](#booksplice-на-русском) · [Build from source](#build-from-source)
+**[Open the web app](https://simarglok.github.io/BookSplice/)** · **[Download for macOS and Windows](https://github.com/Simarglok/BookSplice/releases/latest)** · [По-русски](#booksplice-на-русском) · [Build from source](#build-from-source)
 
 BookSplice turns a folder of audio tracks into a single chaptered M4B audiobook. Drop files or a folder into the window, check the order, title, author, narrator and cover, then choose **Create M4B**. Conversion runs locally. The original files stay in place.
 
@@ -15,7 +15,7 @@ BookSplice turns a folder of audio tracks into a single chaptered M4B audiobook.
 
 ## Web app
 
-**[Open BookSplice in the browser](https://simarglok.github.io/BookSplice/app/)**
+**[Open BookSplice in the browser](https://simarglok.github.io/BookSplice/)**
 
 Choose multiple files or a folder, check the order and credits, and select **Create M4B**. Keep the tab open and the computer awake. Chrome can write to a new file you select. In browsers that use temporary storage, choose **Save M4B** when conversion finishes. Save the book before closing the tab or changing the project.
 
@@ -25,7 +25,7 @@ The app runs on your device. No audio, filenames, cover images or book metadata 
 - The web app accepts mono and stereo recordings. Compatible AAC-LC files use packet copying. Other inputs require browser support for decoding the source and encoding AAC via WebCodecs. No server conversion is available.
 - The browser checks the written container, sample counts, duration and chapter table. Use the desktop version for full decoding and the additional macOS AVFoundation check. The browser does not resume an interrupted export.
 
-[Build and test the web app](web/README.md) · [Dependency notices](docs/app/notices.txt)
+[Build and test the web app](web/README.md) · [Dependency notices](docs/notices.txt)
 
 ## Installation
 
@@ -89,7 +89,7 @@ Package the executable from `target/x86_64-pc-windows-gnullvm/release`, the two 
 
 ## BookSplice на русском
 
-**[Открыть BookSplice в браузере](https://simarglok.github.io/BookSplice/app/)**
+**[Открыть BookSplice в браузере](https://simarglok.github.io/BookSplice/)**
 
 Выберите папку или несколько файлов, проверьте автора, чтеца и порядок частей, затем нажмите «Создать M4B». Аудио обрабатывается на устройстве. Оставьте вкладку открытой до завершения. Если появится кнопка «Сохранить M4B», нажмите её перед закрытием страницы. В Safari на Mac приложение можно добавить в Dock через меню «Файл». После первой загрузки доступен офлайн-режим.
 

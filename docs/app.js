@@ -1,3 +1,9 @@
+// Old installations may have cached the former root-to-app redirect.
+// The migration entry bypasses that HTTP cache once.
+if (location.search === "?migrate=web4") {
+  history.replaceState(history.state, "", "./");
+}
+
 const $ = (id) => document.getElementById(id);
 const dict = {
   new: ["New book", "Новая книга"],

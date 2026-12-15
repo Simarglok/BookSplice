@@ -26,7 +26,7 @@ for (const i of [1, 2])
 const s = http
   .createServer((q, r) => {
     const p = q.url === "/" ? "index.html" : path.basename(q.url.split("?")[0]);
-    if (!fs.existsSync("../docs/app/" + p)) return r.writeHead(404).end();
+    if (!fs.existsSync("../docs/" + p)) return r.writeHead(404).end();
     r.setHeader(
       "content-type",
       {
@@ -38,7 +38,7 @@ const s = http
         png: "image/png",
       }[p.split(".").at(-1)] || "text/plain",
     );
-    fs.createReadStream("../docs/app/" + p).pipe(r);
+    fs.createReadStream("../docs/" + p).pipe(r);
   })
   .listen(0, "127.0.0.1");
 const iphone = process.argv.includes("iphone");
@@ -58,7 +58,8 @@ try {
   const base =
     process.env.BOOKSPLICE_TEST_URL ||
     "http://127.0.0.1:" + s.address().port + "/";
-  await p.goto(new URL(iphone ? "files.html" : "index.html", base).href);
+  await p.goto(base);
+  assert.equal(p.url(), base);
 
   p.setDefaultTimeout(14000);
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
@@ -67,6 +68,11 @@ try {
   await b.setOffline(true);
   await p.reload();
   await p.waitForSelector("#choose");
+  for (const path of ["app/", "app/files.html", "app/index.html"]) {
+    await p.goto(new URL(path, base).href);
+    await p.waitForURL(base);
+    await p.waitForSelector("#choose");
+  }
   assert.equal(await p.locator("h1").innerText(), "Создать аудиокнигу");
   async function checkLayout(state) {
     const sizes = [
