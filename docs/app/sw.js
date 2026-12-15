@@ -1,4 +1,4 @@
-const cacheName = "booksplice-456095da1b48fe30";
+const cacheName = "booksplice-7c25eab358246000";
 const files = ["index.html","app.js","app.css","manifest.webmanifest","icon.png","icon-192.png","credits.wasm","worker.js","notices.txt"];
 self.addEventListener("install", (e) =>
   e.waitUntil(

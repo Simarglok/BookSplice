@@ -146,11 +146,15 @@ try {
   }
   const files = await pick("#choose", "files", true);
   const accepted = (await files.element().getAttribute("accept")).split(",");
-  assert.ok(accepted.includes("audio/*") && accepted.includes(".m4b"));
+  // iOS WebKit treats the audio wildcard as a request for the video recorder.
+  assert.ok(!accepted.includes("audio/*"));
+  for (const ext of [".mp3", ".m4a", ".m4b", ".flac", ".wav", ".ogg"]) {
+    assert.ok(accepted.includes(ext));
+  }
   assert.ok(
     accepted.every(
       (t) =>
-        t === "audio/*" ||
+        /^audio\/(mpeg|aac|x-m4a|flac|wav|ogg)$/.test(t) ||
         /^\.(mp3|m4a|m4b|aac|flac|wav|ogg|oga|opus|aif|aiff|caf)$/.test(t),
     ),
   );
@@ -162,6 +166,7 @@ try {
     await p.locator("#list li").count(),
   );
   const more = await pick("#add", "files", true);
+  assert.equal(await more.element().getAttribute("accept"), accepted.join(","));
   await more.setFiles([]);
   const cover = await pick("#cover", "imageFile", false);
   assert.equal(
