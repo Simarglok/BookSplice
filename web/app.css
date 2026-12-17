@@ -746,7 +746,40 @@ progress {
   min-width: 0;
 }
 #feedback {
-  color: #87410f;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#feedback > span,
+#changes strong {
+  display: block;
+  margin: 6px 0;
+}
+#feedback [data-state="success"],
+#changes [data-state="success"] {
+  color: #006447;
+}
+#feedback [data-state="warning"],
+#changes [data-state="warning"] {
+  color: #924000;
+}
+#feedback[data-state="error"] {
+  color: #af2028;
+  font-weight: 600;
+}
+#feedback > span:first-child {
+  font-weight: 600;
+}
+#feedback > span[data-state="success"]:first-child {
+  background: #e5f6ed;
+  border-radius: 9px;
+  padding: 9px 12px;
+}
+#changes [data-state="info"],
+#feedback [data-state="info"] {
+  color: var(--green);
+}
+#changes article {
+  overflow-wrap: anywhere;
 }
 @media (max-width: 650px) {
   #changes article {

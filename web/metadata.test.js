@@ -124,3 +124,39 @@ test("Keep only independent valid edits and reject ambiguous identities", () => 
   assert.match(prompt(req, false), /complete narrator cast/);
   assert.match(prompt(req, false), /MUST be an array/);
 });
+test("order suggestions need an explicit basis, the same track and a safe source", () => {
+  const { duration, ...rest } = good.changes[0];
+  const candidate = { ...rest, basis: "order" };
+  const reply = (c) => read({ ...good, count: 0, changes: [c] });
+  assert.equal(reply(candidate).changes[0].mismatch, false);
+  assert.equal(
+    reply({ ...candidate, id: "c2-0", position: 3 }).changes[0].mismatch,
+    true,
+  );
+  for (const patch of [
+    { basis: undefined },
+    { basis: "guess" },
+    { position: 1 },
+    { duration },
+    { source: "file:///a" },
+    { id: "author" },
+    { id: "c34-0" },
+  ])
+    assert.throws(() => reply({ ...candidate, ...patch }));
+  const q = {
+    ...req,
+    batch: 2,
+    count: 106,
+    chapters: [{ id: "c30-0", position: 31, name: "Interlude" }],
+  };
+  const raw = JSON.stringify({
+    ...good,
+    batch: 2,
+    count: 0,
+    changes: [{ ...candidate, position: 31, id: "c30-0" }],
+  });
+  assert.equal(parse(raw, q).changes[0].mismatch, false);
+  assert.throws(() => parse(raw, req));
+  assert.match(prompt(q, false), /table of contents/);
+  assert.match(prompt(q, false), /"basis":"order"/);
+});

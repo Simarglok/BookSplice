@@ -182,7 +182,7 @@ export function bridge(now = Date.now) {
           out.result = {
             protocolVersion: "2025-11-25",
             capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "booksplice-local", version: "0.1.7" },
+            serverInfo: { name: "booksplice-local", version: "0.1.8" },
           };
           break;
         case "ping":

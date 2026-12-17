@@ -224,8 +224,8 @@ impl Pending {
             Ok(Some(raw)) => Some(Ok(raw)),
             Err(mpsc::TryRecvError::Empty) => None,
             _ => Some(Err(tr!(
-                "Проверьте ChatGPT Desktop и плагин BookSplice 0.1.7. Создайте новый запрос.",
-                "Check ChatGPT Desktop and BookSplice 0.1.7. Start a new request."
+                "Проверьте ChatGPT Desktop и плагин BookSplice 0.1.8. Создайте новый запрос.",
+                "Check ChatGPT Desktop and BookSplice 0.1.8. Start a new request."
             ))),
         }
     }

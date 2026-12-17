@@ -252,6 +252,15 @@ try {
   await p.click("#readResponse");
   assert.match(await p.innerText("#feedback"), /Исправлен формат JSON/);
   assert.match(await p.innerText("#feedback"), /Применять нечего/);
+  assert.equal(
+    await p.locator('#feedback [data-state="success"] a').count(),
+    1,
+  );
+  assert.match(
+    await p.innerText('#feedback [data-state="warning"]'),
+    /неизвестно/,
+  );
+  assert.equal(await p.locator("#changes article").count(), 0);
   assert.ok(await p.isDisabled("#applyChanges"));
   await p.fill(
     "#response",
@@ -275,6 +284,7 @@ try {
   await p.fill("#response", JSON.stringify({ ...same, batch: 2 }));
   await p.click("#readResponse");
   assert.match(await p.innerText("#feedback"), /часть 1/);
+  assert.equal(await p.getAttribute("#feedback", "data-state"), "error");
   assert.equal(await p.locator("#changes article").count(), 0);
   const reply = JSON.stringify({
     v,
@@ -301,7 +311,11 @@ try {
       });
       await p.waitForSelector("#changes article");
     } else {
-      await p.fill("#response", reply);
+      const order = JSON.parse(reply);
+      order.count = 0;
+      delete order.changes[2].duration;
+      order.changes[2].basis = "order";
+      await p.fill("#response", JSON.stringify(order));
       await p.click("#readResponse");
     }
     for (const width of [320, 1920]) {
@@ -315,6 +329,12 @@ try {
     await p.setViewportSize({ width: 390, height: 844 });
     const boxes = p.locator("#changes input[type=checkbox]");
     assert.equal(await boxes.count(), 3);
+    assert.equal(await boxes.nth(2).isChecked(), false);
+    assert.ok(await p.isDisabled("#applyChanges"));
+    assert.match(
+      await p.locator("#changes article strong").last().innerText(),
+      i ? /длительность совпадают/ : /По порядку/,
+    );
     await boxes.nth(1).check();
     await boxes.nth(2).check();
     await p.click("#applyChanges");

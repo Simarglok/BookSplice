@@ -62,10 +62,33 @@ struct Change {
     source: String,
     position: Option<usize>,
     duration: Option<usize>,
+    basis: Option<String>,
+    #[serde(skip)]
+    matched: bool,
     #[serde(skip)]
     selected: bool,
     #[serde(skip)]
     blocked: bool,
+}
+fn service_track(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.split(|c: char| !c.is_alphabetic()).any(|word| {
+        matches!(
+            word,
+            "credit" | "credits" | "copyright" | "титры" | "копирайт"
+        )
+    }) || [
+        "opening title",
+        "closing title",
+        "end title",
+        "publisher’s note",
+        "publisher's note",
+        "выходные данные",
+        "конец книги",
+        "книгу читал",
+    ]
+    .iter()
+    .any(|term| name.contains(term))
 }
 fn parse(raw: &str, q: &Value) -> Option<Reply> {
     if raw.len() > 65536 {
@@ -84,7 +107,7 @@ fn parse(raw: &str, q: &Value) -> Option<Reply> {
     let shape: Value = serde_json::from_str(s).ok()?;
     if shape.get("note").is_some_and(Value::is_null)
         || shape["changes"].as_array()?.iter().any(|c| {
-            ["position", "duration"]
+            ["position", "duration", "basis"]
                 .iter()
                 .any(|k| c.get(k).is_some_and(Value::is_null))
         })
@@ -108,12 +131,19 @@ fn parse(raw: &str, q: &Value) -> Option<Reply> {
             return None;
         }
         if FIELDS.contains(&c.id.as_str()) {
-            if c.position.is_some() || c.duration.is_some() {
+            if c.position.is_some() || c.duration.is_some() || c.basis.is_some() {
                 return None;
             }
         } else {
             let ch = q["chapters"].as_array()?.iter().find(|x| x["id"] == c.id)?;
             let p = c.position?;
+            if let Some(basis) = &c.basis {
+                if basis != "order" || c.duration.is_some() || p == 0 || ch["position"] != p {
+                    return None;
+                }
+                c.blocked = ch["name"].as_str().is_some_and(service_track);
+                continue;
+            }
             let d = c.duration?;
             if p == 0 || p > r.count || d == 0 {
                 return None;
@@ -287,6 +317,13 @@ impl Exchange {
                         self.notice=returned.notice;
                         self.result = parse(&returned.raw, &self.request);
                         self.error = self.result.is_none();
+                        if let Some(r)=&mut self.result {
+                            for c in &mut r.changes {
+                                let old=get(b,&c.id,&self.layout);
+                                c.blocked |= c.basis.is_some() && service_track(old);
+                                c.matched = !c.blocked && c.basis.is_none() && old==c.value;
+                            }
+                        }
                     }
                     Err(e) => self.problem = Some(e),
                 }
@@ -332,34 +369,45 @@ impl Exchange {
                         self.pending = Some(crate::desktop::Pending::start(self.request.clone(), ctx.clone()));
                     }
                     if let Some(problem) = self.problem {
-                        ui.label(problem);
+                        ui.colored_label(Color32::DARK_RED,problem);
                     }
                     if self.error {
-                        ui.label(tr!("Неверный или неполный ответ. Повторите поиск.", "Invalid or incomplete reply. Try again."));
+                        ui.colored_label(Color32::DARK_RED,tr!("Неверный или неполный ответ. Повторите поиск.", "Invalid or incomplete reply. Try again."));
                     }
                 } else if let Some(r) = &mut self.result {
-                    if let Some(notice) = &self.notice {ui.label(notice);}
-                    if let Some(note) = &r.note {
-                        ui.label(note);
+                    let amber=Color32::from_rgb(146,64,0);
+                    let green=Color32::from_rgb(0,100,71);
+                    let has_candidates=r.changes.iter().any(|c|!c.matched);
+                    if !has_candidates {
+                        if r.changes.is_empty(){ui.label(tr!("Нет предложений для применения","No suggestions to apply"));}
+                        else{ui.colored_label(green,tr!("Данные совпадают. Применять нечего.","Match. Nothing to apply."));}
                     }
-                    if r.count != self.layout.len() {
-                        ui.label(tr!("Число глав отличается или неизвестно", "Chapter count differs or unknown"));
+                    for c in r.changes.iter().filter(|c|c.matched){
+                        let label=match c.id.as_str(){
+                          "title"=>tr!("Название","Title").to_owned(),
+                          "author"=>tr!("Автор","Author").to_owned(),
+                          "narrator"=>tr!("Чтец","Narrator").to_owned(),
+                          _=>format!("#{}",c.position.unwrap_or_default())
+                        };
+                        ui.horizontal_wrapped(|ui|{
+                            ui.colored_label(green,format!("{label} · {}",c.value));
+                            if let Ok(url)=url::Url::parse(&c.source){ui.hyperlink_to(url.host_str().unwrap_or("Source"),&c.source);}
+                        });
                     }
-
-                    ui.add_space(8.);
-                    ui.columns(3, |cols| {
+                    if r.count==0{ui.colored_label(amber,tr!("Число дорожек в источнике неизвестно","Source track count unknown"));}
+                    else if r.count!=self.layout.len(){ui.colored_label(amber,tr!("Число дорожек в источнике отличается","Source track count differs"));}
+                    if let Some(note)=&r.note{ui.label(note);}
+                    if let Some(notice)=&self.notice{ui.label(notice);}
+                    if has_candidates {
+                      ui.add_space(8.);
+                      ui.columns(3, |cols| {
                         for (col, text) in cols.iter_mut().zip([tr!("Сейчас", "Current"), tr!("Предложение", "Suggested"), tr!("Источник и обоснование", "Source and reason")]) {
                             col.label(RichText::new(text).font(bold(14.)).color(MUTED));
                         }
-                    });
-                    if r.changes.iter().all(|c| get(b, &c.id, &self.layout) == c.value) {
-                        ui.label(if r.changes.is_empty(){tr!("Нет подтверждённых изменений","No verified changes returned")}else{tr!("Все предложения совпадают с данными книги","All suggestions match the current book")});
+                      });
                     }
-                    for c in &mut r.changes {
+                    for c in r.changes.iter_mut().filter(|c|!c.matched) {
                         let old = get(b, &c.id, &self.layout);
-                        if old == c.value && !c.selected && self.base[&c.id] != old {
-                            continue;
-                        }
                         let label = match c.id.as_str() {
                             "title" => tr!("Название", "Title").into(),
                             "author" => tr!("Автор", "Author").into(),
@@ -385,6 +433,11 @@ impl Exchange {
                                         ui.colored_label(Color32::DARK_RED, tr!("Проверьте значение", "Check this value"));
                                     }
                                 });
+                                if c.basis.is_some() {
+                                    cols[2].colored_label(amber,tr!("По порядку · время не подтверждено. Сверьте с аудио.","By order only · timing unknown. Check the audio."));
+                                }else if allowed && c.position.is_some(){
+                                    cols[2].colored_label(green,tr!("Порядок и длительность совпадают","Position and duration match"));
+                                }
                                 if let Ok(url) = url::Url::parse(&c.source) {
                                     cols[2].hyperlink_to(url.host_str().unwrap_or("Source"), &c.source);
                                 }
@@ -392,7 +445,7 @@ impl Exchange {
                             })
                         });
                         if !allowed {
-                            ui.label(tr!("Конфликт или несовпадение главы", "Local conflict or chapter mismatch"));
+                            ui.colored_label(amber,if c.blocked && c.basis.is_some(){tr!("Служебная дорожка защищена","Credits protected")}else{tr!("Конфликт или несовпадение главы", "Local conflict or chapter mismatch")});
                         }
                         if allowed && c.selected && old != c.value.trim() && valid(&c.value) {
                             edits.push((c.id.clone(), old.to_string(), c.value.trim().to_string()))
@@ -468,4 +521,28 @@ fn shared_examples() {
             .changes[0]
             .blocked
     )
+}
+
+#[test]
+fn order_review() {
+    let mut q: Value = serde_json::from_str(include_str!("../web/example.json")).unwrap();
+    let mut r: Value = serde_json::from_str(include_str!("../web/reply.json")).unwrap();
+    r["count"] = json!(0);
+    r["changes"][0].as_object_mut().unwrap().remove("duration");
+    r["changes"][0]["basis"] = json!("order");
+    let parsed = parse(&r.to_string(), &q).unwrap();
+    assert!(!parsed.changes[0].selected && !parsed.changes[0].blocked);
+    for (key, value) in [
+        ("position", json!(1)),
+        ("basis", json!("unknown")),
+        ("basis", Value::Null),
+        ("duration", json!(60)),
+        ("id", json!("author")),
+    ] {
+        let mut bad = r.clone();
+        bad["changes"][0][key] = value;
+        assert!(parse(&bad.to_string(), &q).is_none());
+    }
+    q["chapters"][1]["name"] = json!("Opening Credits");
+    assert!(parse(&r.to_string(), &q).unwrap().changes[0].blocked);
 }

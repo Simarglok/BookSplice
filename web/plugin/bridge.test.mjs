@@ -103,3 +103,32 @@ test("repair one mobile suggestion and keep retry available after invalid input"
     changes: [payload.changes],
   });
 });
+test("order-only proposals reach desktop without invented timings", () => {
+  const { rpc, client } = bridge();
+  const request = {
+    ...example,
+    request: crypto.randomUUID(),
+    revision: crypto.randomUUID(),
+  };
+  const job = client("start", { request });
+  const tool = (name, args) =>
+    rpc({
+      id: 1,
+      method: "tools/call",
+      params: { name: "booksplice." + name, arguments: args },
+    }).result;
+  const message = tool("claim", { pair: job.pair }).content[0].text;
+  const ticket = message.match(/ticket ([a-f0-9]{64})/)[1];
+  const { duration, ...chapter } = reply.changes[0];
+  const payload = {
+    ...reply,
+    request: request.request,
+    revision: request.revision,
+    count: 0,
+    changes: [{ ...chapter, basis: "order" }],
+  };
+  assert.ok(
+    !tool("submit", { ticket, reply: JSON.stringify(payload) }).isError,
+  );
+  assert.deepEqual(JSON.parse(client("result", job).reply), payload);
+});

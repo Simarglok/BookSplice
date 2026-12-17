@@ -8,6 +8,7 @@ import {
   parse,
   ReplyError,
   notices,
+  serviceTrack,
 } from "./metadata.js";
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
@@ -97,6 +98,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     rows = [];
     $("changes").replaceChildren();
     feedback.textContent = "";
+    delete feedback.dataset.state;
     $("applyChanges").disabled = true;
     $("undoChanges").disabled = !history.length;
   }
@@ -331,6 +333,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
   };
   const invalid = (error) => {
     reset();
+    feedback.dataset.state = "error";
     feedback.textContent =
       error instanceof ReplyError
         ? error.local(document.documentElement.lang === "ru")
@@ -360,23 +363,31 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     reset();
     try {
       const r = parse(input.value, request);
-      const warning = say(
-        "Check edition, roles and order against each source. No changes selected.",
-        "Сверьте издание, роли и порядок с источниками. Ничего не выбрано.",
-      );
-      const details = [
-        notices(r, document.documentElement.lang === "ru"),
-        r.note,
-        r.count !== layout.length
-          ? say(
-              "Chapter count differs or unknown.",
-              "Число глав отличается или неизвестно.",
-            )
-          : "",
-      ];
+      const matched = [];
+      const line = (state, text) => {
+        if (!text) return;
+        const el = document.createElement("span");
+        el.dataset.state = state;
+        el.textContent = text;
+        feedback.append(el);
+        return el;
+      };
+      const linkFor = (c) => {
+        const link = document.createElement("a");
+        link.href = c.source;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = new URL(c.source).hostname;
+        return link;
+      };
       for (const c of r.changes) {
         const old = current(c.id);
-        if (old === c.value) continue;
+        const order = c.basis === "order";
+        const protectedTrack = order && serviceTrack(old);
+        if (old === c.value && !c.mismatch && !order) {
+          matched.push(c);
+          continue;
+        }
         const conflict =
           old !==
           (keys.includes(c.id)
@@ -387,54 +398,100 @@ export function exchange({ tracks, editable, render, tr, duration }) {
           box = document.createElement("input"),
           edit = document.createElement("input"),
           reason = document.createElement("div"),
-          link = document.createElement("a");
+          link = linkFor(c);
         box.type = "checkbox";
-        box.disabled = c.mismatch || conflict;
+        box.disabled =
+          c.mismatch || conflict || protectedTrack || old === c.value;
         l.append(box, label(c.id) + " · " + (old || "—"));
         edit.value = c.value;
         edit.maxLength = 250;
         edit.disabled = box.disabled;
         edit.setAttribute("aria-label", label(c.id));
-        link.href = c.source;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.textContent = new URL(c.source).hostname;
-        reason.append(
-          conflict
-            ? say(
-                "Local edit. Restart request. ",
-                "Локальная правка. Обновите запрос. ",
-              )
+        const badge = document.createElement("strong");
+        badge.dataset.state =
+          box.disabled || order
+            ? "warning"
+            : keys.includes(c.id)
+              ? "info"
+              : "success";
+        badge.textContent = conflict
+          ? say(
+              "Local edit. Restart request.",
+              "Локальная правка. Обновите запрос.",
+            )
+          : protectedTrack
+            ? say("Credits protected", "Служебная дорожка защищена")
             : c.mismatch
               ? say(
-                  "Position or duration unverified. ",
-                  "Порядок или длительность не подтверждены. ",
+                  "Track or duration mismatch",
+                  "Не совпадает дорожка или длительность",
                 )
-              : "",
-          c.reason,
-          " ",
-          link,
-        );
+              : order
+                ? say(
+                    "By order only · check before applying",
+                    "По порядку · проверьте вручную",
+                  )
+                : keys.includes(c.id)
+                  ? say("Source provided", "Есть источник")
+                  : say(
+                      "Position and duration match",
+                      "Порядок и длительность совпадают",
+                    );
+        reason.append(badge, c.reason, " ", link);
         row.append(l, edit, reason);
         $("changes").append(row);
         rows.push({ id: c.id, old, box, edit });
         box.onchange = () =>
           ($("applyChanges").disabled = !rows.some((x) => x.box.checked));
       }
-      details.push(
-        rows.length
-          ? warning
-          : r.changes.length
+      const available = rows.some((x) => !x.box.disabled);
+      const unchanged = matched.length && !rows.length;
+      line(
+        unchanged ? "success" : "info",
+        unchanged
+          ? say(
+              "✓ Match. Nothing to apply.",
+              "✓ Данные совпадают. Применять нечего.",
+            )
+          : available
             ? say(
-                "All valid suggestions match the current book. Nothing to apply.",
-                "Все проверенные предложения совпадают с данными книги. Применять нечего.",
+                "Select the suggestions you want to apply.",
+                "Выберите предложения для применения.",
               )
-            : say(
-                "No verified changes returned.",
-                "Нет подтверждённых изменений.",
-              ),
+            : say("No changes available to apply.", "Нет доступных изменений."),
       );
-      feedback.textContent = details.filter(Boolean).join(" ");
+      for (const c of matched) {
+        line("success", label(c.id) + " · " + c.value + " ").append(linkFor(c));
+      }
+      if (r.count !== layout.length)
+        line(
+          "warning",
+          r.count
+            ? say("Source tracks", "Дорожек в источнике") +
+                " — " +
+                r.count +
+                " · " +
+                say("in book", "в книге") +
+                " — " +
+                layout.length
+            : say(
+                "Source track count unknown.",
+                "Число дорожек в источнике неизвестно.",
+              ),
+        );
+      if (r.changes.some((c) => c.basis === "order"))
+        line(
+          "warning",
+          say(
+            "Order matches have no verified timing. Check each against the audio before selecting.",
+            "Для сопоставлений по порядку время не подтверждено. Сверьте каждое название с аудио перед выбором.",
+          ),
+        );
+      line("note", r.note);
+      line(
+        r.issues.length ? "warning" : "note",
+        notices(r, document.documentElement.lang === "ru"),
+      );
     } catch (error) {
       invalid(error);
     }

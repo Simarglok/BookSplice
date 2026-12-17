@@ -66,8 +66,11 @@ async function check() {
       stop();
       $("response").value = reply;
       $("readResponse").click();
-      if (notice)
-        $("feedback").textContent = notice + " " + $("feedback").textContent;
+      if (notice) {
+        const line = document.createElement("span");
+        line.textContent = notice;
+        $("feedback").append(line);
+      }
       return;
     }
     job.timer = setTimeout(check, 2500);
