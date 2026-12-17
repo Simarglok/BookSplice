@@ -457,3 +457,19 @@ test("same-chat continuation carries only the new input", () => {
     );
   }
 });
+test("a note sent as sentences or too long is joined and shortened", async () => {
+  const { NOTE } = await import("./metadata.js");
+  const listed = parse(
+    JSON.stringify({ ...good, note: ["First sentence.", " Second one. "] }),
+    req,
+  );
+  assert.equal(listed.note, "First sentence. Second one.");
+  assert.ok(listed.repaired);
+  const long = parse(
+    JSON.stringify({ ...good, note: "word ".repeat(400) + "end" }),
+    req,
+  );
+  assert.ok(long.note.length <= NOTE && long.note.endsWith("…"));
+  for (const note of [[], [1], ["<b>x</b>"], "", { a: 1 }])
+    assert.throws(() => parse(JSON.stringify({ ...good, note }), req));
+});

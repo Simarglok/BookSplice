@@ -9,8 +9,13 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 const FIELDS: [&str; 3] = ["title", "author", "narrator"];
 fn valid(s: &str) -> bool {
+    limited(s, 250)
+}
+// Matches NOTE in web/metadata.js: the note is display-only and may be longer.
+const NOTE: usize = 1000;
+fn limited(s: &str, max: usize) -> bool {
     !s.trim().is_empty()
-        && s.encode_utf16().count() <= 250
+        && s.encode_utf16().count() <= max
         && !s.chars().any(|c| {
             c.is_control() || matches!(c,'<'|'>'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
         })
@@ -124,7 +129,7 @@ fn parse(raw: &str, q: &Value) -> Option<Reply> {
         || q["batch"] != r.batch
         || r.count > 10000
         || r.changes.len() > BATCH_SIZE + 3
-        || r.note.as_deref().is_some_and(|s| !valid(s))
+        || r.note.as_deref().is_some_and(|s| !limited(s, NOTE))
     {
         return None;
     }
@@ -234,6 +239,23 @@ pub struct Exchange {
 // Accept the web reply format in the manual exchange: shared trackSource and
 // compact rows [position, "title", seconds|null, "reason"?]. Unknown positions
 // are dropped and counted, as in the web app.
+fn clip(s: &str) -> String {
+    let mut out = String::new();
+    let mut units = 0;
+    for c in s.chars() {
+        units += c.len_utf16();
+        if units > NOTE - 1 {
+            break;
+        }
+        out.push(c);
+    }
+    if let Some(space) = out.rfind(' ') {
+        if out[..space].encode_utf16().count() > NOTE - 200 {
+            out.truncate(space);
+        }
+    }
+    out.trim_end().to_string() + "…"
+}
 fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
     let s = raw.trim();
     let s = match s.strip_prefix("```") {
@@ -252,6 +274,20 @@ fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
     if top.get("changes").is_some_and(Value::is_object) {
         let one = top.remove("changes")?;
         top.insert("changes".into(), json!([one]));
+    }
+    // Same repair as the web parser: join a list of sentences, shorten long notes.
+    if let Some(parts) = top.get("note").and_then(Value::as_array) {
+        let parts: Option<Vec<&str>> = parts.iter().map(|x| x.as_str().map(str::trim)).collect();
+        if let Some(parts) = parts.filter(|p| !p.is_empty()) {
+            let joined = parts.join(" ");
+            top.insert("note".into(), json!(joined));
+        }
+    }
+    if let Some(note) = top.get("note").and_then(Value::as_str) {
+        if note.encode_utf16().count() > NOTE {
+            let clipped = clip(note);
+            top.insert("note".into(), json!(clipped));
+        }
     }
     let source = top.remove("trackSource");
     let reason = top.remove("trackReason");
@@ -998,4 +1034,11 @@ fn manual_reply_with_compact_rows() {
             .len(),
         1
     );
+    // A note sent as a list of sentences is joined, a long one is shortened.
+    let mut listed = one.clone();
+    listed["note"] = json!(["First sentence.", "x".repeat(1200)]);
+    let r = parse(&expand(&listed.to_string(), &q).unwrap().0, &q).unwrap();
+    let note = r.note.unwrap();
+    assert!(note.starts_with("First sentence. x") && note.ends_with('…'));
+    assert_eq!(note.encode_utf16().count(), NOTE);
 }
