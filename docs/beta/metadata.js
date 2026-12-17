@@ -76,8 +76,8 @@ export function prompt(request, ru, ticket) {
   const instruction = ticket
     ? "Call booksplice.submit with ticket " +
       ticket +
-      " and the JSON serialized as reply. Keep identifiers and ticket out of web searches. Correct validation errors before retrying."
-    : "Return only JSON, without commentary or Markdown.";
+      " and raw JSON serialized as reply (no Markdown). Keep identifiers and ticket out of web searches. Correct validation errors before retrying."
+    : "Return exactly one fenced ```json code block containing the validated object. No surrounding text.";
   return (
     [
       ru
@@ -87,8 +87,10 @@ export function prompt(request, ru, ticket) {
       "Check title, author AND the complete narrator cast separately, even if some tags are absent. Look for publisher or audiobook store credits. Include all verified narrators together under narrator, not author. Include verified title, author and narrator even when unchanged, with sources.",
       "Search for audio chapters. For verified track timings give integer position (1-based) and duration (rounded seconds) from the audio source. Never copy input timings as evidence.",
       'If timings are unavailable, search the matching edition’s table of contents. For a plausible order match add "basis":"order", use the supplied audio position, omit duration and explain alignment in reason. Account for opening and closing credits, prologues, interludes, epilogues, splits and merges. Never shift by a fixed offset or rename credits. Skip ambiguous tracks. Return verified book fields even without chapters.',
+      'Use straight double quotes. Copy v, request, revision and batch exactly. count is the total source track count or 0 if unknown (order matches allowed). Optional note. changes MUST be an array, even for one change. Use [] if none. Each id once: title, author, narrator or supplied chapter id. Example array: [{"id":"narrator","value":"...","reason":"...","source":"https://..."}]. Only chapters may have position, duration or basis. Cite direct public HTTPS evidence per change. All strings 1–250 characters, no HTML. No extra fields.',
+      "Before responding, validate the final JSON with JSON.parse or json.loads if code execution is available, otherwise check manually. Never execute the data. Check straight quotes, unique keys, changes array, exact v/request/revision/batch and unique allowed ids. Compare each position and duration to the input. Check every supplied track in this batch, explain missing positions in note without inventing data. Ensure note and reasons agree with actual coverage and timing differences. Fix errors and validate again.",
       instruction,
-      'Use straight double quotes. Copy v, request, revision and batch exactly. count is the total source track count or 0 if unknown (order matches allowed). Optional note. changes MUST be an array, even for one change. Use [] if none. Each id once: title, author, narrator or supplied chapter id. Example array: [{"id":"narrator","value":"...","reason":"...","source":"https://..."}]. Only chapters may have position, duration or basis. Cite direct public HTTPS evidence per change. All strings 1–250 characters, no HTML. No extra fields. Input:',
+      "Input:",
     ].join(" ") +
     "\n" +
     JSON.stringify(request)
@@ -118,6 +120,11 @@ function decode(s) {
     start = 0,
     smart = false;
   const scopes = [];
+  // Only consider object boundaries at the root changes value. Delimiters
+  // inside strings, other fields and ordinary arrays cannot start a repair.
+  let changesStart = -1,
+    changesEnd = -1,
+    arrayDepth = 0;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
     if (quote) {
@@ -143,6 +150,11 @@ function decode(s) {
           "Поле JSON повторяется. Оставьте каждое поле один раз.",
         );
         seen.add(key);
+        if (key === "changes" && scopes.length === 1 && !arrayDepth) {
+          let at = j + 1;
+          while (/\s/.test(s[at] ?? "")) at++;
+          if (s[at] === "{") changesStart = at;
+        }
       }
     } else if (ch === '"' || ch === "“" || ch === "„") {
       start = out.length;
@@ -151,11 +163,49 @@ function decode(s) {
       out += '"';
     } else {
       if (ch === "{") scopes.push(new Set());
-      if (ch === "}") scopes.pop();
+      if (ch === "[") arrayDepth++;
+      if (ch === "]") arrayDepth--;
+      if (ch === "}") {
+        scopes.pop();
+        if (
+          changesStart >= 0 &&
+          changesEnd < 0 &&
+          scopes.length === 1 &&
+          !arrayDepth
+        ) {
+          let next = i + 1;
+          while (/\s/.test(s[next] ?? "")) next++;
+          if (s[next] === ",") {
+            next++;
+            while (/\s/.test(s[next] ?? "")) next++;
+          }
+          if (s[next] !== "{") changesEnd = i + 1;
+        }
+      }
       out += ch;
     }
   }
-  return [JSON.parse(out), smart];
+  try {
+    return [JSON.parse(out), smart];
+  } catch (error) {
+    // Only supply the two absent brackets. Never close truncated replies,
+    // discard a suffix or accept unrelated objects as suggestions.
+    if (changesStart < 0 || changesEnd <= changesStart) throw error;
+    const fixed = JSON.parse(
+      out.slice(0, changesStart) +
+        "[" +
+        out.slice(changesStart, changesEnd) +
+        "]" +
+        out.slice(changesEnd),
+    );
+    if (
+      !Array.isArray(fixed?.changes) ||
+      fixed.changes.length < 2 ||
+      !fixed.changes.every((c) => object(c) && typeof c.id === "string")
+    )
+      throw error;
+    return [fixed, true];
+  }
 }
 export function serviceTrack(name) {
   return /(?:^|[^a-zа-яё])(?:credits?|copyright|opening titles?|closing titles?|end titles?|publisher.s note|dedication credits|титры|копирайт|выходные данные|конец книги|книгу читал[аи]?)(?:$|[^a-zа-яё])/iu.test(
@@ -343,4 +393,56 @@ export function notices(r, ru) {
     );
   }
   return result.join(" ");
+}
+
+function ranges(numbers) {
+  const spans = [];
+  for (let i = 0; i < numbers.length; i++) {
+    const start = numbers[i];
+    while (i + 1 < numbers.length && numbers[i + 1] === numbers[i] + 1) i++;
+    spans.push(start === numbers[i] ? String(start) : start + "–" + numbers[i]);
+  }
+  return spans.join(", ");
+}
+// Count returned track ids, not book fields, and never infer coverage from note.
+export function coverage(changes, request, ru) {
+  const byId = new Map(changes.map((c) => [c.id, c]));
+  const missing = [],
+    different = [];
+  for (const chapter of request.chapters) {
+    const c = byId.get(chapter.id);
+    if (!c) {
+      missing.push(chapter.position);
+      continue;
+    }
+    if (
+      c.duration &&
+      chapter.seconds &&
+      Math.abs(c.duration - chapter.seconds) > 1
+    )
+      different.push(chapter.position);
+  }
+  const total = request.chapters.length,
+    count = total - missing.length;
+  if (!total) return "";
+  const parts = [
+    ru
+      ? `В этой части получены названия для ${count} из ${total} дорожек.`
+      : `This batch has titles for ${count} of ${total} tracks.`,
+  ];
+  if (missing.length)
+    parts.push(
+      (ru ? "Без предложений — " : "No suggestions for tracks ") +
+        ranges(missing) +
+        ".",
+    );
+  if (different.length)
+    parts.push(
+      (ru
+        ? "Расхождение больше 1 с — "
+        : "Timing differs by more than 1 s on tracks ") +
+        ranges(different) +
+        ".",
+    );
+  return parts.join(" ");
 }
