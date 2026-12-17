@@ -1,7 +1,14 @@
 // Single-user desktop experiment. No remote transport, storage or user accounts.
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { parse, prompt, safeTag, notices, ReplyError } from "../metadata.js";
+import {
+  parse,
+  prompt,
+  safeTag,
+  notices,
+  coverage,
+  ReplyError,
+} from "../metadata.js";
 const key = () => randomBytes(32).toString("hex");
 // Keep a resource URI immutable even if an older panel is still cached by Desktop.
 const panel = readFileSync(new URL("panel.html", import.meta.url), "utf8");
@@ -140,7 +147,7 @@ export function bridge(now = Date.now) {
       return {};
     }
     requireThat(action === "result");
-    return { reply: j.reply ?? null, notice: j.notice };
+    return { reply: j.reply ?? null, notice: j.notice, coverage: j.coverage };
   }
   function call(name, args) {
     const tool = tools.find((t) => t.name === name);
@@ -169,6 +176,7 @@ export function bridge(now = Date.now) {
         "Сократите объяснения.",
       );
     j.notice = notices({ issues, repaired }, j.ru);
+    j.coverage = coverage(changes, j.request, j.ru);
     j.reply = canonical;
     delete j.ticket;
     return "Ready for review. Return to BookSplice.";
@@ -182,7 +190,7 @@ export function bridge(now = Date.now) {
           out.result = {
             protocolVersion: "2025-11-25",
             capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "booksplice-local", version: "0.1.8" },
+            serverInfo: { name: "booksplice-local", version: "0.1.9" },
           };
           break;
         case "ping":

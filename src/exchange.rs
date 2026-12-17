@@ -69,6 +69,8 @@ struct Change {
     selected: bool,
     #[serde(skip)]
     blocked: bool,
+    #[serde(skip)]
+    delta: usize,
 }
 fn service_track(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -149,6 +151,7 @@ fn parse(raw: &str, q: &Value) -> Option<Reply> {
                 return None;
             }
             let secs = ch["seconds"].as_u64().unwrap_or(0) as usize;
+            c.delta = secs.abs_diff(d);
             c.blocked = secs == 0 || ch["position"] != p || secs.abs_diff(d) > 1.max(secs / 100);
         }
     }
@@ -169,6 +172,7 @@ pub struct Exchange {
     prompt: String,
     result: Option<Reply>,
     notice: Option<String>,
+    coverage: Option<String>,
     error: bool,
     undo: Vec<Vec<(String, String, String)>>,
 }
@@ -314,7 +318,7 @@ impl Exchange {
                 self.pending = None;
                 match result {
                     Ok(returned) => {
-                        self.notice=returned.notice;
+                        self.notice=returned.notice;self.coverage=returned.coverage;
                         self.result = parse(&returned.raw, &self.request);
                         self.error = self.result.is_none();
                         if let Some(r)=&mut self.result {
@@ -396,7 +400,8 @@ impl Exchange {
                     }
                     if r.count==0{ui.colored_label(amber,tr!("Число дорожек в источнике неизвестно","Source track count unknown"));}
                     else if r.count!=self.layout.len(){ui.colored_label(amber,tr!("Число дорожек в источнике отличается","Source track count differs"));}
-                    if let Some(note)=&r.note{ui.label(note);}
+                    if let Some(summary)=&self.coverage{ui.label(summary);}
+                    if let Some(note)=&r.note{ui.label(format!("ChatGPT · {note}"));}
                     if let Some(notice)=&self.notice{ui.label(notice);}
                     if has_candidates {
                       ui.add_space(8.);
@@ -435,6 +440,8 @@ impl Exchange {
                                 });
                                 if c.basis.is_some() {
                                     cols[2].colored_label(amber,tr!("По порядку · время не подтверждено. Сверьте с аудио.","By order only · timing unknown. Check the audio."));
+                                }else if allowed && c.delta>1{
+                                    cols[2].colored_label(amber,format!("{} {} {}",tr!("Разница","Difference"),c.delta,tr!("с · проверьте","s · review")));
                                 }else if allowed && c.position.is_some(){
                                     cols[2].colored_label(green,tr!("Порядок и длительность совпадают","Position and duration match"));
                                 }

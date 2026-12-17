@@ -275,9 +275,12 @@ try {
         },
         { ...change, id: "narrator", value: "Sample Reader" },
       ],
-    }),
+    })
+      .replace('"changes":[', "“changes”:")
+      .replace("]}", "}"),
   );
   await p.click("#readResponse");
+  assert.match(await p.innerText("#feedback"), /Исправлен формат JSON/);
   assert.equal(await p.locator("#changes article").count(), 1);
   assert.match(await p.innerText("#feedback"), /HTTPS/);
   assert.ok(await p.isDisabled("#applyChanges"));

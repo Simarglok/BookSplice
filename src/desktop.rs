@@ -87,6 +87,7 @@ fn chat_link(pair: &str, ru: bool) -> String {
 pub struct Returned {
     pub raw: String,
     pub notice: Option<String>,
+    pub coverage: Option<String>,
 }
 fn run(
     q: Value,
@@ -135,6 +136,14 @@ fn run(
                     Some(Value::String(s)) => {
                         reply = Some(Returned {
                             raw: s.clone(),
+                            coverage: response["coverage"]
+                                .as_str()
+                                .filter(|s| {
+                                    !s.is_empty()
+                                        && s.len() <= 2048
+                                        && !s.chars().any(char::is_control)
+                                })
+                                .map(str::to_owned),
                             notice: response["notice"]
                                 .as_str()
                                 .filter(|x| {
@@ -224,8 +233,8 @@ impl Pending {
             Ok(Some(raw)) => Some(Ok(raw)),
             Err(mpsc::TryRecvError::Empty) => None,
             _ => Some(Err(tr!(
-                "Проверьте ChatGPT Desktop и плагин BookSplice 0.1.8. Создайте новый запрос.",
-                "Check ChatGPT Desktop and BookSplice 0.1.8. Start a new request."
+                "Проверьте ChatGPT Desktop и плагин BookSplice 0.1.9. Создайте новый запрос.",
+                "Check ChatGPT Desktop and BookSplice 0.1.9. Start a new request."
             ))),
         }
     }

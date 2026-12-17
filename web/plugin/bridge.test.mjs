@@ -130,5 +130,7 @@ test("order-only proposals reach desktop without invented timings", () => {
   assert.ok(
     !tool("submit", { ticket, reply: JSON.stringify(payload) }).isError,
   );
-  assert.deepEqual(JSON.parse(client("result", job).reply), payload);
+  const result = client("result", job);
+  assert.match(result.coverage, /1 of 3/);
+  assert.deepEqual(JSON.parse(result.reply), payload);
 });

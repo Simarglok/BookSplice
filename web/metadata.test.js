@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parse, overlay, timeline, safeTag, prompt } from "./metadata.js";
+import {
+  parse,
+  overlay,
+  timeline,
+  safeTag,
+  coverage,
+  prompt,
+} from "./metadata.js";
 import req from "./example.json" with { type: "json" };
 import good from "./reply.json" with { type: "json" };
 const read = (x) => parse(JSON.stringify(x), req);
@@ -159,4 +166,72 @@ test("order suggestions need an explicit basis, the same track and a safe source
   assert.throws(() => parse(raw, req));
   assert.match(prompt(q, false), /table of contents/);
   assert.match(prompt(q, false), /"basis":"order"/);
+});
+test("validate before answering, with different delivery formats", () => {
+  for (const ru of [false, true]) {
+    const p = prompt(req, ru);
+    assert.match(p, /JSON.parse or json.loads/);
+    assert.match(p, /explain missing positions/);
+    assert.match(p, /one fenced ...json/);
+    assert.match(
+      prompt(req, ru, "abc"),
+      /raw JSON serialized as reply \(no Markdown\)/,
+    );
+  }
+});
+test("repair missing brackets only for a complete list of changes", () => {
+  const raw = JSON.stringify({ ...good, note: 'test { }, "ok"' })
+    .replace('"changes":[', "“changes”:")
+    .replace('],"note"', ",“note”");
+  const r = parse("```json\n" + raw + "\n```", req);
+  assert.ok(r.repaired);
+  assert.deepEqual(r.changes, read(good).changes);
+  assert.equal(r.note, 'test { }, "ok"');
+  for (const bad of [
+    raw.slice(0, -1),
+    raw + "{}",
+    raw.replace(req.request, "wrong"),
+    raw.replace("“changes”", '"v":1,"changes"'),
+    raw.replace("}," + "{", '},{"unrelated":1},{'),
+  ])
+    assert.throws(() => parse(bad, req));
+});
+test("coverage ignores book fields and unsupported claims in note", () => {
+  const chapters = Array.from({ length: 30 }, (_, i) => ({
+    id: "c0-" + i,
+    position: i + 1,
+    seconds: 2393,
+  }));
+  const q = { ...req, count: 106, chapters };
+  const changes = [
+    good.changes[1],
+    ...chapters
+      .slice(0, 17)
+      .map(({ id, position }) => ({
+        ...good.changes[0],
+        id,
+        position,
+        duration: position === 1 ? 2382 : 2392,
+      })),
+  ];
+  const raw = JSON.stringify({
+    ...good,
+    count: 106,
+    note: "All 30 match",
+    changes,
+  })
+    .replace('"changes":[', "“changes”:")
+    .replace("]", "");
+  const r = parse(raw, q);
+  assert.equal(r.changes.length, 18);
+  assert.match(coverage(r.changes, q, false), /17 of 30.*18–30.*tracks 1\.$/);
+  assert.match(coverage(r.changes, q, true), /17 из 30.*18–30.*с — 1\.$/);
+  assert.match(
+    coverage(
+      [],
+      { chapters: [{ position: 31 }, { position: 32 }, { position: 34 }] },
+      true,
+    ),
+    /31–32, 34/,
+  );
 });
