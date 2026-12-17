@@ -16,26 +16,35 @@ test("stdio Desktop never refreshes an unrelated daemon", () => {
   assert.equal(endpoint("codex app-server --listen stdio://"), undefined);
 });
 test("helper alone cannot establish readiness", async () => {
-  assert.equal(
-    (await status([], "0.1.6", async () => "0.1.6")).state,
-    "unknown",
-  );
+  assert.equal((await status([], "0.2.0")).state, "unknown");
 });
-test("mixed plugin processes cannot mask a stale desktop", async () => {
-  assert.deepEqual(
-    await status(rows("0.1.4", "0.1.6"), "0.1.6", async () => "0.1.6"),
-    { state: "stale", version: "0.1.4" },
-  );
+test("older chats keep plugin 0.1 while new chats use the relay", async () => {
+  assert.deepEqual(await status(rows("0.1.6", "0.2.0"), "0.2.0"), {
+    state: "active",
+    version: "0.2.0",
+  });
+  assert.deepEqual(await status(rows("0.1.6"), "0.2.0"), {
+    state: "stale",
+    version: "0.1.6",
+  });
 });
-test("only a responding server of the expected version is active", async () => {
+test("any relay of the same protocol is active", async () => {
   for (const [version, state] of [
-    [null, "unknown"],
-    ["0.1.4", "stale"],
-    ["0.1.6", "active"],
-  ]) {
-    assert.equal(
-      (await status(rows("0.1.6"), "0.1.6", async () => version)).state,
-      state,
-    );
-  }
+    ["0.1.11", "stale"],
+    ["0.2.0", "active"],
+    ["0.2.3", "active"],
+    ["0.3.0", "stale"],
+  ])
+    assert.equal((await status(rows(version), "0.2.1")).state, state);
+  const relay = [
+    {
+      commands: [
+        "node C:\\Users\\a\\.codex\\plugins\\cache\\booksplice-local\\booksplice\\0.2.0\\web\\plugin\\relay.mjs booksplice@booksplice-local",
+      ],
+    },
+  ];
+  assert.deepEqual(await status(relay, "0.2.0"), {
+    state: "active",
+    version: "0.2.0",
+  });
 });

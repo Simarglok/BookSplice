@@ -453,6 +453,8 @@ try {
   const followUp = await getRequest();
   assert.deepEqual(followUp.positions, [1, 2, 257]);
   assert.notEqual(followUp.request, last.request);
+  assert.ok(await p.isVisible("#copyContinue"));
+  assert.ok(await p.isVisible("#pasteResponse"));
   // Split halves the part. Replies to the previous layout fail closed.
   await p.click("#splitBatch");
   const half = await getRequest();

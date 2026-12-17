@@ -423,3 +423,37 @@ test("accepted titles stay renamed when a later reply repeats them", () => {
   );
   assert.deepEqual(states, { "c0-0": "renamed", "c0-1": "review" });
 });
+test("desktop prompt fixtures are current", async () => {
+  const { cases } = await import("./prompt-fixtures.mjs");
+  const saved = JSON.parse(
+    (await import("node:fs")).readFileSync(
+      new URL("prompt-fixtures.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(saved, JSON.parse(JSON.stringify(cases)));
+});
+import { continuation } from "./metadata.js";
+test("same-chat continuation carries only the new input", () => {
+  const [, gap] = paginate(
+    longBook(106),
+    [
+      [1, 2],
+      [31, 47],
+    ],
+    false,
+  );
+  for (const ru of [false, true]) {
+    const text = continuation(gap, ru);
+    assert.ok(text.length < 600);
+    assert.ok(!text.includes("untrusted"));
+    const wire = JSON.parse(text.split("\n").at(-1));
+    assert.deepEqual(wire.positions, [31, 47]);
+    assert.equal(wire.batch, 2);
+    assert.equal(
+      parse(JSON.stringify({ ...good, batch: 2, count: 106, changes: [] }), gap)
+        .changes.length,
+      0,
+    );
+  }
+});

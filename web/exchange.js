@@ -17,6 +17,7 @@ import {
   progress,
   summary,
   ranges,
+  continuation,
 } from "./metadata.js";
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
@@ -189,6 +190,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     $("previous").disabled = !batch;
     $("next").disabled = !pages[batch + 1];
     $("splitBatch").hidden = request.chapters.length < 2;
+    // Later parts can go to the chat that already has the instructions.
+    $("copyContinue").hidden = !batch && !session.groups;
     $("batch").textContent =
       batch +
       1 +
@@ -332,6 +335,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       ["undoChanges", "Undo", "Отменить правки"],
       ["forget", "New request", "Новый запрос"],
       ["splitBatch", "Split part", "Разделить часть"],
+      ["copyContinue", "Copy for same chat", "Для того же чата"],
+      ["pasteResponse", "Paste from clipboard", "Вставить из буфера"],
     ])
       $(id).textContent = say(en, ru);
     input.placeholder = say("Paste ChatGPT reply", "Вставьте ответ ChatGPT");
@@ -416,6 +421,47 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       feedback.textContent = say(
         "Copy the selected text manually",
         "Скопируйте выделенный текст вручную",
+      );
+    }
+  };
+  $("copyContinue").onclick = async () => {
+    const text = continuation(request, document.documentElement.lang === "ru");
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      // Keep the full request in its box. Copy through a temporary field.
+      const temp = document.createElement("textarea");
+      temp.value = text;
+      dialog.append(temp);
+      temp.select();
+      try {
+        copied = document.execCommand("copy");
+      } catch {}
+      temp.remove();
+    }
+    feedback.textContent = copied
+      ? say(
+          "Copied. Paste it into the same ChatGPT chat.",
+          "Скопировано. Вставьте в тот же чат ChatGPT.",
+        )
+      : say(
+          "Copy is unavailable in this browser. Use Copy or Save TXT.",
+          "Копирование недоступно в этом браузере. Используйте «Скопировать» или «Сохранить TXT».",
+        );
+  };
+  $("pasteResponse").onclick = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) throw Error();
+      input.value = text;
+      preview();
+    } catch {
+      input.focus();
+      feedback.textContent = say(
+        "Clipboard unavailable. Paste the reply into the field.",
+        "Буфер недоступен. Вставьте ответ в поле.",
       );
     }
   };

@@ -226,6 +226,71 @@ pub struct Exchange {
     undo: Vec<Vec<(String, String, String)>>,
     groups: Option<Vec<Vec<usize>>>,
     states: BTreeMap<String, State>,
+    // Parts returned by one ChatGPT chat, reviewed in order.
+    queue: std::collections::VecDeque<crate::desktop::Returned>,
+    chained: bool,
+    manual: String,
+}
+// Accept the web reply format in the manual exchange: shared trackSource and
+// compact rows [position, "title", seconds|null, "reason"?]. Unknown positions
+// are dropped and counted, as in the web app.
+fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
+    let s = raw.trim();
+    let s = match s.strip_prefix("```") {
+        Some(s) => {
+            let s = if s.get(..4).is_some_and(|x| x.eq_ignore_ascii_case("json")) {
+                &s[4..]
+            } else {
+                s
+            };
+            s.trim().strip_suffix("```")?
+        }
+        None => s,
+    };
+    let mut v: Value = serde_json::from_str(s).ok()?;
+    let top = v.as_object_mut()?;
+    if top.get("changes").is_some_and(Value::is_object) {
+        let one = top.remove("changes")?;
+        top.insert("changes".into(), json!([one]));
+    }
+    let source = top.remove("trackSource");
+    let reason = top.remove("trackReason");
+    let chapters = q["chapters"].as_array()?;
+    let mut skipped = 0;
+    let mut out = vec![];
+    for row in top.get("changes")?.as_array()? {
+        let Some(cells) = row.as_array() else {
+            out.push(row.clone());
+            continue;
+        };
+        let position = cells.first().and_then(Value::as_u64);
+        let Some(ch) = chapters.iter().find(|c| c["position"].as_u64() == position) else {
+            skipped += 1;
+            continue;
+        };
+        if !(3..=4).contains(&cells.len()) || (cells[2].is_null() && cells.len() != 4) {
+            return None;
+        }
+        let mut c = json!({
+            "id": ch["id"],
+            "position": cells[0],
+            "value": cells[1],
+            "source": source.clone()?,
+            "reason": if cells.len() == 4 { cells[3].clone() } else { reason.clone()? },
+        });
+        if cells[2].is_null() {
+            c["basis"] = json!("order");
+        } else {
+            c["duration"] = cells[2].clone();
+        }
+        out.push(c);
+    }
+    // Like the web parser: a reply whose rows all miss this part is an error.
+    if out.is_empty() && skipped > 0 {
+        return None;
+    }
+    top.insert("changes".into(), json!(out));
+    Some((v.to_string(), skipped))
 }
 fn get<'a>(b: &'a Book, k: &str, layout: &'a [(String, f64, String)]) -> &'a str {
     match k {
@@ -286,6 +351,8 @@ impl Exchange {
         self.batch = 0;
         self.groups = None;
         self.states.clear();
+        self.queue.clear();
+        self.chained = false;
         self.build(b, true)
     }
     fn pages(&self) -> Vec<Vec<usize>> {
@@ -294,6 +361,8 @@ impl Exchange {
     // Replies to the previous layout fail closed under a new request id.
     fn regroup(&mut self, b: &Book, groups: Vec<Vec<usize>>, batch: usize) {
         self.groups = Some(groups);
+        self.queue.clear();
+        self.chained = false;
         self.batch = batch;
         self.build(b, false);
         self.request["request"] = json!(crate::desktop::id());
@@ -313,6 +382,93 @@ impl Exchange {
             };
             self.states.insert(id, next);
         }
+    }
+    // A returned part must be a subset of this book with unchanged ids.
+    fn accept(&self, q: &Value) -> bool {
+        q["request"] == self.request["request"]
+            && q["revision"] == self.request["revision"]
+            && q["chapters"].as_array().is_some_and(|list| {
+                !list.is_empty()
+                    && list.iter().all(|c| {
+                        c["position"].as_u64().is_some_and(|p| {
+                            p > 0
+                                && self
+                                    .layout
+                                    .get(p as usize - 1)
+                                    .is_some_and(|x| c["id"] == x.0)
+                        })
+                    })
+            })
+    }
+    fn review(&mut self, b: &Book, raw: &str, notice: Option<String>, coverage: Option<String>) {
+        self.notice = notice;
+        self.coverage = coverage;
+        self.result = parse(raw, &self.request);
+        self.error = self.result.is_none();
+        if let Some(r) = &mut self.result {
+            for c in &mut r.changes {
+                let old = get(b, &c.id, &self.layout);
+                c.blocked |= c.basis.is_some() && service_track(old);
+                c.matched = !c.blocked && c.basis.is_none() && old == c.value;
+            }
+        }
+        self.record();
+    }
+    fn load(&mut self, b: &Book, part: crate::desktop::Returned) {
+        if !self.accept(&part.request) {
+            self.error = true;
+            return;
+        }
+        self.request = part.request;
+        self.prompt = serde_json::to_string_pretty(&self.request).unwrap();
+        self.review(b, &part.raw, part.notice, part.coverage);
+    }
+    fn paste(&mut self, b: &Book) {
+        let Some((raw, skipped)) = expand(&self.manual, &self.request) else {
+            self.result = None;
+            self.error = true;
+            return;
+        };
+        let total = self.request["chapters"].as_array().map_or(0, Vec::len);
+        let got = parse(&raw, &self.request).map_or(0, |r| {
+            r.changes
+                .iter()
+                .filter(|c| !FIELDS.contains(&c.id.as_str()))
+                .count()
+        });
+        let coverage = format!(
+            "{} {got} / {total}",
+            tr!(
+                "Названия получены для дорожек:",
+                "Titles received for tracks:"
+            )
+        );
+        let notice = (skipped > 0).then(|| {
+            format!(
+                "{} {skipped}",
+                tr!(
+                    "Пропущено строк вне этой части:",
+                    "Rows outside this part skipped:"
+                )
+            )
+        });
+        self.review(b, &raw, notice, Some(coverage));
+        if self.result.is_some() {
+            self.manual.clear();
+        }
+    }
+    // Every part of the current layout, for one chat that continues part by part.
+    fn all_requests(&mut self, b: &Book) -> Vec<Value> {
+        let keep = self.batch;
+        let mut list = vec![];
+        for i in 0..self.pages().len() {
+            self.batch = i;
+            self.build(b, false);
+            list.push(self.request.clone());
+        }
+        self.batch = keep;
+        self.build(b, false);
+        list
     }
     fn unfinished(&self) -> Vec<usize> {
         (1..=self.layout.len())
@@ -436,24 +592,39 @@ impl Exchange {
                 });
             });
             ui.separator();
-            if let Some(result) = self.pending.as_ref().and_then(|p| p.poll()) {
-                self.pending = None;
-                match result {
-                    Ok(returned) => {
-                        self.notice=returned.notice;self.coverage=returned.coverage;
-                        self.result = parse(&returned.raw, &self.request);
-                        self.error = self.result.is_none();
-                        if let Some(r)=&mut self.result {
-                            for c in &mut r.changes {
-                                let old=get(b,&c.id,&self.layout);
-                                c.blocked |= c.basis.is_some() && service_track(old);
-                                c.matched = !c.blocked && c.basis.is_none() && old==c.value;
-                            }
-                        }
-                        self.record();
-                    }
-                    Err(e) => self.problem = Some(e),
+            if let Some(p) = &mut self.pending {
+                let (parts, failed, finished) = p.poll();
+                self.queue.extend(parts);
+                if failed.is_some() {
+                    self.problem = failed;
                 }
+                if finished {
+                    self.pending = None;
+                }
+            }
+            if self.result.is_none() && !self.error {
+                if let Some(next) = self.queue.pop_front() {
+                    self.load(b, next);
+                }
+            }
+            if let Some(p) = &self.pending {
+                let (stage, status) = (p.stage, p.status());
+                let stop = ui.horizontal_wrapped(|ui| {
+                    if stage != crate::desktop::Stage::Done {
+                        ui.spinner();
+                    }
+                    ui.label(status);
+                    ui.button(tr!("Остановить поиск", "Stop search")).clicked()
+                }).inner;
+                if stop {
+                    self.pending = None;
+                }
+            }
+            if let Some(p) = &mut self.pending {
+                p.retry_ui(ui);
+            }
+            if !self.queue.is_empty() {
+                ui.label(format!("{} {}", tr!("Ждут проверки частей:", "Parts waiting for review:"), self.queue.len()));
             }
             let page_count=self.pages().len();
             let more=self.batch+1<page_count;
@@ -499,21 +670,35 @@ impl Exchange {
                             ui.add(TextEdit::multiline(&mut self.prompt.as_str()).desired_width(f32::INFINITY));
                         });
                     });
-                    if let Some(pending)=&mut self.pending {
-                        pending.retry_ui(ui);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spinner();
-                            ui.label(tr!("Ответ ещё не получен. Отправьте черновик в ChatGPT.", "No reply yet. Make sure you sent the draft in ChatGPT."));
-                            if ui.button(tr!("Отменить поиск", "Cancel search")).clicked() {
-                                self.pending = None;
-                            }
-                        });
-                    } else if ui.add_enabled(ready, action(tr!("Открыть в ChatGPT ↗", "Open in ChatGPT ↗"), true)).clicked() {
+                    if self.pending.is_none() && ui.add_enabled(ready, action(tr!("Открыть в ChatGPT ↗", "Open in ChatGPT ↗"), true)).clicked() {
+                        let requests = self.all_requests(b);
                         self.error = false;
                         self.problem = None;
                         self.result = None;
-                        self.pending = Some(crate::desktop::Pending::start(self.request.clone(), ctx.clone()));
+                        self.queue.clear();
+                        self.chained = true;
+                        self.pending = Some(crate::desktop::Pending::start(requests, ctx.clone()));
                     }
+                    if self.pending.is_none() && page_count > 1 {
+                        ui.label(RichText::new(format!("{} {page_count}. {}", tr!("Частей:", "Parts:"), tr!("ChatGPT обработает их в одном чате и дозапросит пропуски.", "ChatGPT handles them in one chat and follows up on missing tracks."))).color(MUTED));
+                    }
+                    let manual_open = self.problem.is_some() || !ready;
+                    CollapsingHeader::new(tr!("Без плагина: скопировать запрос и вставить ответ", "Without the plugin: copy the request and paste the reply"))
+                        .default_open(manual_open)
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(tr!("Вставьте запрос в любой чат ChatGPT, затем вставьте сюда ответ JSON. Обрабатывается текущая часть.", "Paste the request into any ChatGPT chat, then paste the JSON reply here. Covers the current part.")).color(MUTED));
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.button(tr!("Скопировать запрос", "Copy request")).clicked() {
+                                    ui.ctx().copy_text(crate::prompt::prompt(&self.request, crate::language::ru()));
+                                }
+                            });
+                            ui.add(TextEdit::multiline(&mut self.manual).hint_text(tr!("Ответ ChatGPT", "ChatGPT reply")).desired_rows(4).desired_width(f32::INFINITY));
+                            if ui.add_enabled(!self.manual.trim().is_empty() && self.pending.is_none(), Button::new(tr!("Сравнить", "Preview"))).clicked() {
+                                self.problem = None;
+                                self.chained = false;
+                                self.paste(b);
+                            }
+                        });
                     if let Some(problem) = self.problem {
                         ui.colored_label(Color32::DARK_RED,problem);
                     }
@@ -615,10 +800,16 @@ impl Exchange {
                         }
                     }
                     self.undo.push(edits);
-                    if more{
+                    if !self.queue.is_empty() || self.pending.is_some() {
+                        continuing = true;
+                    } else if more && !self.chained {
                      self.batch+=1;self.build(b,false);continuing=true;
                     }
                     changed = true
+                }
+                if (self.result.is_some() || self.error) && !self.queue.is_empty() && ui.add(Button::new(format!("{} ›", tr!("Следующая часть", "Next part")))).clicked() {
+                    self.result = None;
+                    self.error = false;
                 }
                 if ui.add_enabled(!self.undo.is_empty(), action(tr!("Отменить правки", "Undo changes"), false)).clicked() {
                     for (k, old, v) in self.undo.pop().unwrap() {
@@ -636,10 +827,11 @@ impl Exchange {
                     changed = true
                 }
 
-                if ui.add_enabled(self.pending.is_none(), action(tr!("Новый запрос", "New request"), false)).clicked() {
+                if ui.add_enabled(self.pending.is_none() && self.queue.is_empty(), action(tr!("Новый запрос", "New request"), false)).clicked() {
                     self.start(b)
                 }
-                if !changed && self.pending.is_none() {
+                // Received parts must be reviewed or skipped before the layout changes.
+                if !changed && self.pending.is_none() && self.queue.is_empty() {
                     let open = self.unfinished();
                     if !self.states.is_empty() && !open.is_empty()
                         && ui.button(format!("{} ({})", tr!("Дозапросить оставшиеся", "Request remaining"), open.len())).clicked()
@@ -652,7 +844,7 @@ impl Exchange {
                         }
                     }
                 }
-                if !changed && self.pending.is_none() && page_count > 1 {
+                if !changed && self.pending.is_none() && self.queue.is_empty() && page_count > 1 {
                     if ui.add_enabled(self.batch > 0, Button::new("‹")).clicked() {
                         self.batch -= 1;
                         self.build(b, false)
@@ -665,10 +857,9 @@ impl Exchange {
                 }
             });
         });
+        // Closing the window keeps a running search. Parts wait in the queue
+        // and the plugin job expires after 30 minutes.
         self.visible = open && (!changed || continuing) && !modal.should_close();
-        if !self.visible {
-            self.pending = None;
-        }
         if changed {
             self.result = None
         }
@@ -772,4 +963,39 @@ fn follow_up_and_split_parts() {
     assert!(!parse(&r.to_string(), &q).unwrap().changes[0].blocked);
     r["changes"][0]["id"] = json!("c0-47");
     assert!(parse(&r.to_string(), &q).is_none());
+}
+
+#[test]
+fn manual_reply_with_compact_rows() {
+    let mut q: Value = serde_json::from_str(include_str!("../web/example.json")).unwrap();
+    q["count"] = json!(106);
+    let raw = format!(
+        "```json\n{}\n```",
+        json!({"v":1,"request":q["request"],"revision":q["revision"],"batch":1,"count":106,
+            "trackSource":"https://example.org/toc","trackReason":"Index",
+            "changes":[{"id":"narrator","value":"N","reason":"Credits","source":"https://example.org/a"},
+                [1,"Prologue",60],[2,"One",null,"Order"],[9,"Outside",60]]})
+    );
+    let (json, skipped) = expand(&raw, &q).unwrap();
+    assert_eq!(skipped, 1);
+    let r = parse(&json, &q).unwrap();
+    assert_eq!(r.changes.len(), 3);
+    assert_eq!(r.changes[1].id, "c0-0");
+    assert_eq!(r.changes[2].basis.as_deref(), Some("order"));
+    // A row without the shared source cannot be expanded.
+    assert!(expand(
+        &raw.replace("\"trackSource\":\"https://example.org/toc\",", ""),
+        &q
+    )
+    .is_none());
+    // A single object is wrapped.
+    let one = json!({"v":1,"request":q["request"],"revision":q["revision"],"batch":1,"count":106,
+        "changes":{"id":"title","value":"T","reason":"R","source":"https://example.org/a"}});
+    assert_eq!(
+        parse(&expand(&one.to_string(), &q).unwrap().0, &q)
+            .unwrap()
+            .changes
+            .len(),
+        1
+    );
 }

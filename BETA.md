@@ -1,14 +1,20 @@
-## BookSplice 0.4.0 Beta 7
+## BookSplice 0.4.0 Beta 8
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Desktop: one ChatGPT chat now covers the whole book. After each part the plugin hands ChatGPT the next part, then follows up on tracks without a title. Parts appear in BookSplice as they arrive and can be reviewed while the search continues. Press Send once per book.
+- Desktop: the window shows whether ChatGPT has received the request. If it has not after 20 seconds, BookSplice offers the plugin panel and a manual exchange: copy the request, paste the JSON reply. The manual exchange also works without the plugin.
+- Desktop: Diagnostics checks ChatGPT Desktop, Codex CLI, Node.js, the catalog, the installed and running plugin, the app files and the port, with a copyable report. ChatGPT is also found in ~/Applications.
+- Plugin 0.2 is a thin relay. Search logic ships inside the app, so app updates no longer need a plugin update. New ChatGPT chats use the updated plugin without restarting ChatGPT. Older plugin processes cannot interfere.
+- When an audio track list has timings but no titles, ChatGPT is now asked to take titles from the matching edition’s table of contents and align them by order, instead of returning no chapters. Review these order matches before applying.
+- Web: Paste from clipboard, and Copy for same chat sends the next part or follow-up to the chat that already has the instructions.
 - Request remaining tracks after a reply. BookSplice builds a follow-up with only the tracks that are not yet matched or renamed, keeping their positions in the book. Accepted changes stay applied.
 - Split part halves the current request. Use it when a reply is cut off. Truncated replies are never accepted, and replies to the previous layout are rejected.
 - A progress line shows done, renamed, already matching, to review, no reply and not requested tracks, with the track numbers that need attention.
 - Search up to 256 tracks per request. Long books continue in numbered batches. Web links adapt to the size of shared titles. Select matching tracks within one second or select all eligible changes, then review before applying.
 - Ask ChatGPT to validate its reply before sending. Web replies use one JSON code block. BookSplice can restore missing array brackets around a list of suggestions and reports missing track numbers and timing discrepancies by batch.
 - Matching fields now appear separately from chapter warnings and import errors. If verified timings are missing, review chapter candidates from a matching table of contents. Order-only suggestions are excluded from matching tracks. No audio boundaries are changed.
-- Web 9 and Desktop plugin 0.1.11 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
+- Web 10 and Desktop plugin 0.2 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
 - Search checks full narrator credits even without a verified chapter list. Update the plugin from the metadata dialog on desktop.
 - Browse covers by edition and language in Open Library. Audio editions come first. Check publisher, date and image size before choosing. Images may load from Internet Archive.
 - Preview a square cover with a soft background or an adjustable crop, or keep the original. Select Edit to adjust a cover from your device.
@@ -27,6 +33,16 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
+На компьютере вся книга обрабатывается в одном чате ChatGPT. После каждой части плагин сам передаёт следующую, затем дозапрашивает дорожки без названий. Части появляются в BookSplice по мере готовности, их можно проверять, пока поиск продолжается. «Отправить» нужно нажать один раз на книгу.
+
+Окно показывает, получил ли ChatGPT запрос. Если через 20 секунд запроса нет, BookSplice предлагает панель плагина и ручной обмен: скопировать запрос и вставить ответ JSON. Ручной обмен работает и без плагина. «Диагностика» проверяет ChatGPT Desktop, Codex CLI, Node.js, каталог, установленный и активный плагин, файлы приложения и порт, отчёт можно скопировать.
+
+Если у аудиоиздания есть список длительностей без названий, ChatGPT теперь берёт названия из оглавления того же издания и сопоставляет их по порядку, а не возвращает пустой список глав. Такие совпадения нужно проверить перед применением.
+
+Плагин 0.2 только передаёт вызовы, логика поиска находится в приложении. Обновления BookSplice больше не требуют обновлять плагин. Новые чаты ChatGPT используют обновлённый плагин без перезапуска ChatGPT.
+
+В веб-версии появились «Вставить из буфера» и «Для того же чата»: следующая часть или дозапрос отправляются в чат, где уже есть инструкции.
+
 После ответа можно дозапросить оставшиеся дорожки. В новый запрос попадают только дорожки без совпавшего или принятого названия, с прежними номерами в книге. Принятые правки сохраняются.
 
 Кнопка «Разделить часть» делит текущий запрос пополам. Она нужна, если ответ оборвался. Оборванный ответ не принимается, ответы на прежнее деление отклоняются.
@@ -39,7 +55,7 @@ ChatGPT получает инструкцию проверить JSON перед
 
 Совпадения показаны отдельно от предупреждений и ошибок. Если нет подтверждённых длительностей, можно сверить названия по оглавлению. Такие предложения не входят в выбор совпадений. Границы глав не меняются.
 
-Web 9 и плагин 0.1.11 распознают типографские кавычки и одиночное предложение вместо массива. Ошибочные строки пропускаются с объяснением. Запрос, версия книги и номер части должны совпадать. Поиск проверяет всех чтецов даже без списка глав. На компьютере обновите плагин в окне поиска метаданных.
+Web 10 и плагин 0.2 распознают типографские кавычки и одиночное предложение вместо массива. Ошибочные строки пропускаются с объяснением. Запрос, версия книги и номер части должны совпадать. Поиск проверяет всех чтецов даже без списка глав. На компьютере обновите плагин в окне поиска метаданных.
 
 В галерее обложек доступны фильтры по формату и языку. Сначала показаны аудиоиздания. Изображения могут загружаться из Internet Archive. Выберите квадрат с размытым фоном, измените положение кадра или сохраните оригинал. Кнопка «Правка» доступна и для своей обложки. Поиск охватывает до 50 изданий произведения.
 

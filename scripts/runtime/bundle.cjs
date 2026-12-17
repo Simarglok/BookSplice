@@ -11,3 +11,20 @@ fs.cpSync(
   path.join(dest, "node_modules", "ws"),
   { recursive: true },
 );
+// The app owns search sessions. The ChatGPT plugin only relays tool calls.
+const web = path.join(__dirname, "..", "..", "web");
+const owner = path.join(dest, "owner", "web");
+for (const file of [
+  "metadata.js",
+  "plugin/server.mjs",
+  "plugin/bridge.mjs",
+  "plugin/tools.mjs",
+  "plugin/panel.html",
+]) {
+  fs.mkdirSync(path.dirname(path.join(owner, file)), { recursive: true });
+  fs.copyFileSync(path.join(web, file), path.join(owner, file));
+}
+fs.writeFileSync(
+  path.join(owner, "package.json"),
+  JSON.stringify({ private: true, type: "module" }) + "\n",
+);

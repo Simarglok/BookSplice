@@ -28,22 +28,43 @@ fn home() -> Option<PathBuf> {
             )
         })
 }
-const VERSION: &str = "0.1.11";
-pub fn server() -> Option<PathBuf> {
-    let base = home()?.join("plugins/cache/booksplice-local/booksplice");
-    for version in [VERSION, "local"] {
-        let dir = base.join(version);
-        let file = dir.join("web/plugin/server.mjs");
-        if file.is_file()
-            && std::fs::read(dir.join("plugin.json"))
-                .ok()
-                .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-                .is_some_and(|v| v["name"] == "booksplice" && v["version"] == VERSION)
-        {
-            return Some(file);
-        }
+pub const VERSION: &str = "0.2.1";
+// Relays with the same major.minor speak the same tool protocol.
+fn compatible(version: &str) -> bool {
+    fn protocol(v: &str) -> Vec<&str> {
+        v.splitn(3, '.').take(2).collect()
     }
-    None
+    protocol(version) == protocol(VERSION)
+}
+/// The thin relay installed in ChatGPT, if its protocol matches.
+pub fn installed_relay() -> Option<PathBuf> {
+    let base = home()?.join("plugins/cache/booksplice-local/booksplice");
+    let mut dirs: Vec<_> = base.read_dir().ok()?.flatten().map(|e| e.path()).collect();
+    dirs.sort();
+    dirs.into_iter().rev().find_map(|dir| {
+        let file = dir.join("web/plugin/relay.mjs");
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("plugin.json")).ok()?).ok()?;
+        (file.is_file()
+            && manifest["name"] == "booksplice"
+            && manifest["version"].as_str().is_some_and(compatible))
+        .then_some(file)
+    })
+}
+/// Search sessions run from the app bundle, so app updates never need a plugin update.
+pub fn owner() -> Option<PathBuf> {
+    let file = resources()?.join("BookSplice-Runtime/owner/web/plugin/server.mjs");
+    file.is_file().then_some(file)
+}
+/// ChatGPT Desktop in /Applications or ~/Applications.
+#[cfg(not(windows))]
+fn chatgpt() -> Option<PathBuf> {
+    let user = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Applications"));
+    [Some(PathBuf::from("/Applications")), user]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("ChatGPT.app/Contents/Resources"))
+        .find(|p| p.is_dir())
 }
 #[cfg(windows)]
 fn find(exe: &str) -> Option<PathBuf> {
@@ -78,7 +99,7 @@ pub fn node() -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        let p = PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/node");
+        let p = chatgpt()?.join("node");
         p.is_file().then_some(p)
     }
 }
@@ -117,6 +138,12 @@ fn known_catalog(cli: &std::path::Path) -> Option<PathBuf> {
     let existing = PathBuf::from(row["root"].as_str()?);
     Some(existing)
 }
+fn cli() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return find("codex.exe");
+    #[cfg(not(windows))]
+    Some(chatgpt()?.join("codex-cli/bin/codex")).filter(|p| p.is_file())
+}
 fn install() -> Result<(), &'static str> {
     #[cfg(windows)]
     let cli = find("codex.exe").ok_or(tr!(
@@ -124,7 +151,7 @@ fn install() -> Result<(), &'static str> {
         "Install Codex CLI for Windows (codex.exe) and restart BookSplice."
     ))?;
     #[cfg(not(windows))]
-    let cli = PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+    let cli = cli().unwrap_or_default();
     if !cli.is_file() {
         return Err(tr!(
             "Установите ChatGPT Desktop в «Программы».",
@@ -192,7 +219,7 @@ fn can_upgrade(old: &std::path::Path, new: &std::path::Path) -> bool {
     let Some(home) = home() else { return false };
     let base = home.join("plugins/cache/booksplice-local/booksplice");
     [
-        "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10",
+        "0.1.3", "0.1.4", "0.1.5", "0.1.6", "0.1.7", "0.1.8", "0.1.9", "0.1.10", "0.1.11", "0.2.0",
     ]
     .iter()
     .any(|version| same_tree(&base.join(version), &old.join("plugins/booksplice")).unwrap_or(false))
@@ -232,7 +259,7 @@ fn register_and_install(
         .args(["plugin", "add", "booksplice@booksplice-local", "--json"])
         .output()
         .map_err(|_| fail)?;
-    if !result.status.success() || server().is_none() {
+    if !result.status.success() || installed_relay().is_none() {
         return Err(fail);
     }
     let check = command(cli)
@@ -260,6 +287,93 @@ fn register_and_install(
     }
     Ok(())
 }
+/// Step-by-step checks for the Diagnostics section. Never changes anything.
+pub type Report = Vec<(&'static str, bool, String)>;
+pub fn diagnose() -> Report {
+    let run = |p: &std::path::Path, arg: &str| {
+        command(p)
+            .arg(arg)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .chars()
+                    .take(80)
+                    .collect::<String>()
+            })
+    };
+    let show = |p: &Option<PathBuf>| {
+        p.as_ref()
+            .map_or(String::new(), |p| p.display().to_string())
+    };
+    let mut rows = vec![];
+    #[cfg(not(windows))]
+    rows.push((
+        tr!("ChatGPT Desktop", "ChatGPT Desktop"),
+        chatgpt().is_some(),
+        show(&chatgpt()),
+    ));
+    let cli = cli();
+    let version = cli.as_deref().and_then(|c| run(c, "--version"));
+    rows.push((
+        tr!("Codex CLI", "Codex CLI"),
+        version.is_some(),
+        version.unwrap_or(show(&cli)),
+    ));
+    let node = node();
+    let version = node.as_deref().and_then(|n| run(n, "--version"));
+    rows.push(("Node.js", version.is_some(), version.unwrap_or(show(&node))));
+    let catalog = cli.as_deref().and_then(known_catalog);
+    rows.push((
+        tr!("Каталог booksplice-local", "booksplice-local catalog"),
+        catalog.is_some(),
+        show(&catalog),
+    ));
+    let relay = installed_relay();
+    let installed = relay.as_ref().and_then(|r| {
+        r.ancestors()
+            .nth(3)?
+            .file_name()
+            .map(|v| v.to_string_lossy().into_owned())
+    });
+    rows.push((
+        tr!("Плагин установлен", "Plugin installed"),
+        installed.is_some(),
+        installed.unwrap_or_else(|| format!("{} {VERSION}", tr!("нужен", "need"))),
+    ));
+    let runtime = Runtime::check(false);
+    rows.push((
+        tr!("Плагин активен в ChatGPT", "Plugin active in ChatGPT"),
+        runtime == Runtime::Active,
+        match runtime {
+            Runtime::Active => String::new(),
+            Runtime::Stale(v) => v,
+            Runtime::Unknown => tr!("не подтверждено", "not confirmed").into(),
+        },
+    ));
+    rows.push((
+        tr!("Файлы поиска в приложении", "Search files in the app"),
+        owner().is_some(),
+        show(&owner()),
+    ));
+    let free = std::net::TcpListener::bind("127.0.0.1:37855").is_ok();
+    rows.push((
+        tr!("Порт 37855 свободен", "Port 37855 free"),
+        free,
+        if free {
+            String::new()
+        } else {
+            tr!(
+                "занят: идёт поиск или открыта другая копия BookSplice",
+                "busy: a search is running or another BookSplice window is open"
+            )
+            .into()
+        },
+    ));
+    rows
+}
 #[derive(Default, Debug, PartialEq)]
 enum Runtime {
     #[default]
@@ -273,9 +387,9 @@ impl Runtime {
             return Self::Unknown;
         };
         match (v["state"].as_str(), v["version"].as_str()) {
-            (Some("active"), Some(VERSION)) => Self::Active,
+            (Some("active"), Some(ver)) if compatible(ver) => Self::Active,
             (Some("stale"), Some(ver))
-                if ver != VERSION
+                if !compatible(ver)
                     && ver.len() <= 24
                     && ver.bytes().all(|b| b.is_ascii_digit() || b == b'.') =>
             {
@@ -307,6 +421,8 @@ pub struct Installer {
     runtime: Option<Runtime>,
     installing: bool,
     refresh_attempted: bool,
+    diagnosing: Option<mpsc::Receiver<Report>>,
+    report: Option<Report>,
 }
 impl Installer {
     pub fn invalidate(&mut self) {
@@ -328,7 +444,7 @@ impl Installer {
         });
     }
     pub fn show(&mut self, ui: &mut eframe::egui::Ui) -> bool {
-        let ready = server().is_some();
+        let ready = installed_relay().is_some() && owner().is_some();
         if ready && self.running.is_none() && self.runtime.is_none() {
             self.start(ui.ctx().clone(), false, false);
         }
@@ -363,30 +479,27 @@ impl Installer {
                 }
             }
         }
-        let mut blocked = false;
         if ready {
             match &self.runtime {
                 Some(Runtime::Active) => {
                     ui.label(tr!(
-                        "В ChatGPT активен BookSplice 0.1.11",
-                        "BookSplice 0.1.11 is active in ChatGPT"
+                        "В ChatGPT активен BookSplice 0.2",
+                        "BookSplice 0.2 is active in ChatGPT"
                     ));
                 }
                 Some(Runtime::Stale(old)) => {
-                    blocked = true;
+                    // Verified on ChatGPT 26.1212: a new chat starts the installed
+                    // relay without a restart. Old chats cannot reach protocol 0.2.
                     ui.label(crate::trf!(
-                        "Установлен BookSplice 0.1.11. ChatGPT использует {}.",
-                        "BookSplice 0.1.11 installed. ChatGPT is using {}.",
+                        "Установлен BookSplice 0.2. Открытые ранее чаты используют {}. Поиск откроет новый чат с новой версией.",
+                        "BookSplice 0.2 installed. Earlier chats use {}. The search opens a new chat with the new version.",
                         old
                     ));
-                    ui.label(if self.refresh_attempted {
-tr!("ChatGPT пока использует прежнюю версию. Полностью завершите ChatGPT, откройте снова и нажмите «Проверить версию».","ChatGPT is still using the previous version. Quit ChatGPT completely, reopen it and click Check version.")
-}else{tr!("Обновите плагин в запущенном ChatGPT перед поиском.","Refresh the plugin in ChatGPT before searching.")});
                 }
                 _ => {
                     ui.label(tr!(
-                        "Установлен BookSplice 0.1.11. Активная версия пока не подтверждена.",
-                        "BookSplice 0.1.11 installed. Active version not yet verified."
+                        "Установлен BookSplice 0.2. Активная версия пока не подтверждена.",
+                        "BookSplice 0.2 installed. Active version not yet verified."
                     ));
                 }
             }
@@ -398,18 +511,9 @@ tr!("ChatGPT пока использует прежнюю версию. Полн
         }
         ui.horizontal_wrapped(|ui| {
             if ready
-                && crate::theme::btn(
-                    ui,
-                    if self.refresh_attempted && blocked {
-                        tr!("Проверить версию", "Check version")
-                    } else {
-                        tr!("Обновить в ChatGPT", "Refresh in ChatGPT")
-                    },
-                    blocked,
-                )
-                .clicked()
+                && crate::theme::btn(ui, tr!("Проверить версию", "Check version"), false).clicked()
             {
-                self.start(ui.ctx().clone(), false, true);
+                self.start(ui.ctx().clone(), false, false);
             }
             if crate::theme::btn(
                 ui,
@@ -428,14 +532,67 @@ tr!("ChatGPT пока использует прежнюю версию. Полн
         if let Some(msg) = self.message {
             ui.label(msg);
         }
-        ready && !blocked && self.running.is_none()
+        self.diagnostics(ui);
+        ready && self.running.is_none()
+    }
+    fn diagnostics(&mut self, ui: &mut eframe::egui::Ui) {
+        if let Some(rows) = self.diagnosing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.diagnosing = None;
+            self.report = Some(rows);
+        }
+        ui.collapsing(tr!("Диагностика", "Diagnostics"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if self.diagnosing.is_some() {
+                    ui.spinner();
+                } else if ui
+                    .button(tr!("Проверить связь с ChatGPT", "Check ChatGPT connection"))
+                    .clicked()
+                {
+                    let (tx, rx) = mpsc::channel();
+                    let ctx = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(diagnose());
+                        ctx.request_repaint();
+                    });
+                    self.diagnosing = Some(rx);
+                }
+                if let Some(rows) = &self.report {
+                    if ui.button(tr!("Скопировать отчёт", "Copy report")).clicked()
+                    {
+                        let text = rows
+                            .iter()
+                            .map(|(k, ok, v)| format!("{} {k}: {v}", if *ok { "✓" } else { "✗" }))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        ui.ctx()
+                            .copy_text(format!("BookSplice {}\n{text}", env!("CARGO_PKG_VERSION")));
+                    }
+                }
+            });
+            for (k, ok, v) in self.report.iter().flatten() {
+                let color = if *ok {
+                    eframe::egui::Color32::from_rgb(0, 100, 71)
+                } else {
+                    eframe::egui::Color32::DARK_RED
+                };
+                ui.colored_label(color, format!("{} {k} {v}", if *ok { "✓" } else { "✗" }));
+            }
+        });
     }
 }
 #[test]
 fn distinguishes_active_and_installed() {
     assert_eq!(
-        Runtime::parse(br#"{"state":"active","version":"0.1.11"}"#),
+        Runtime::parse(br#"{"state":"active","version":"0.2.0"}"#),
         Runtime::Active
+    );
+    assert_eq!(
+        Runtime::parse(br#"{"state":"active","version":"0.2.7"}"#),
+        Runtime::Active
+    );
+    assert_eq!(
+        Runtime::parse(br#"{"state":"stale","version":"0.1.11"}"#),
+        Runtime::Stale("0.1.11".into())
     );
     assert_eq!(
         Runtime::parse(br#"{"state":"stale","version":"0.1.4"}"#),

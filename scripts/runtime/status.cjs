@@ -2,7 +2,6 @@
 // started by BookSplice itself can own the same IPC socket.
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs"),
-  net = require("node:net"),
   path = require("node:path"),
   os = require("node:os");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -130,69 +129,29 @@ function reload(socket) {
     });
   });
 }
-function probe(port) {
-  return new Promise((resolve) => {
-    const socket = net.createConnection(
-      windows
-        ? "\\\\.\\pipe\\booksplice-mcp-" + port
-        : path.join(os.homedir(), ".booksplice-local", "mcp-" + port + ".sock"),
-    );
-    function done(v) {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(v);
-    }
-    const timer = setTimeout(() => done(null), 1100);
-    socket.on("error", () => done(null));
-    socket.on("connect", () =>
-      socket.write(
-        JSON.stringify({
-          id: 1,
-          jsonrpc: "2.0",
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-11-25",
-            clientInfo: { name: "booksplice", version: "0.4.0" },
-            capabilities: {},
-          },
-        }) + "\n",
-      ),
-    );
-    let buf = "";
-    socket.on("data", (data) => {
-      buf += data;
-      if (buf.length > 8192) return done(null);
-      if (!buf.includes("\n")) return;
-      try {
-        const info = JSON.parse(buf.split("\n")[0]).result.serverInfo;
-        done(
-          info.name === "booksplice-local" &&
-            /^\d+\.\d+\.\d+$/.test(info.version)
-            ? info.version
-            : null,
-        );
-      } catch {
-        done(null);
-      }
-    });
-  });
-}
-async function status(rows, expected, read = probe) {
+// Plugin 0.2 and later is a stateless relay. Its version comes from the
+// cache path of the process ChatGPT launched. Only the protocol must match.
+const protocol = (v) => v.split(".").slice(0, 2).join(".");
+async function status(rows, expected) {
   const versions = new Set();
   for (const cmd of rows.flatMap((r) => r.commands)) {
     const v = cmd
       .replaceAll("\\", "/")
       .match(
-        /\/plugins\/cache\/booksplice-local\/booksplice\/(\d+\.\d+\.\d+|local)\/web\/plugin\/server\.mjs/,
+        /\/plugins\/cache\/booksplice-local\/booksplice\/(\d+\.\d+\.\d+|local)\/web\/plugin\/(?:server|relay)\.mjs/,
       );
     if (v) versions.add(v[1]);
   }
-  const old = [...versions].find((v) => v !== expected && v !== "local");
+  // Each new ChatGPT chat starts the installed relay. Plugin 0.1 processes of
+  // older chats use another port and cannot take over a search.
+  const current = [...versions].find(
+    (v) => v === "local" || protocol(v) === protocol(expected),
+  );
+  if (current)
+    return { state: "active", version: current === "local" ? expected : current };
+  const old = [...versions][0];
   if (old) return { state: "stale", version: old };
-  if (!versions.size) return { state: "unknown" };
-  const actual = await read(37854);
-  if (!actual) return { state: "unknown" };
-  return { state: actual === expected ? "active" : "stale", version: actual };
+  return { state: "unknown" };
 }
 async function check(expected, refresh) {
   const inspect = windows ? winRows : macRows;

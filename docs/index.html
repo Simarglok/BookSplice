@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="e2dbe1aeca4bf9a3" lang="en">
+<html data-build="2360a42dd789d965" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -324,7 +324,9 @@
       </div>
       <textarea id="request" rows="5" readonly></textarea>
       <div class="tools">
-        <button id="copyRequest"></button><button id="saveRequest"></button>
+        <button id="copyRequest"></button
+        ><button id="copyContinue" hidden></button
+        ><button id="saveRequest"></button>
         <a id="sendToChat" rel="noopener noreferrer" target="_blank"></a>
         <a
           id="openChatApp"
@@ -335,7 +337,8 @@
       </div>
       <textarea id="response" rows="4" maxlength="262145"></textarea>
       <div class="tools">
-        <button id="readResponse"></button><button id="loadResponse"></button>
+        <button id="pasteResponse" class="primary"></button
+        ><button id="readResponse"></button><button id="loadResponse"></button>
         <input type="file" hidden id="responseFile" accept=".json,.txt" />
       </div>
       <p role="status" id="feedback"></p>

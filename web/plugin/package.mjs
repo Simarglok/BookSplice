@@ -25,7 +25,7 @@ write(path.join(dir, ".agents/plugins/marketplace.json"), {
 write(path.join(plugin, "plugin.json"), {
   $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   name: "booksplice",
-  version: "0.1.11",
+  version: "0.2.1",
   description: "Find audiobook metadata for review in local BookSplice.",
   extensions: { "com.openai": { requires_local_executor: true } },
 });
@@ -36,7 +36,7 @@ write(path.join(plugin, "mcp.json"), {
       type: "stdio",
       command: "node",
       args: [
-        "${PLUGIN_ROOT}/web/plugin/server.mjs",
+        "${PLUGIN_ROOT}/web/plugin/relay.mjs",
         "booksplice@booksplice-local",
       ],
       cwd: "${PLUGIN_ROOT}",
@@ -44,28 +44,10 @@ write(path.join(plugin, "mcp.json"), {
   },
 });
 write(path.join(plugin, "web/package.json"), { private: true, type: "module" });
-for (const file of [
-  "web/metadata.js",
-  ...["server.mjs", "client.js", "panel.html", "bridge.mjs"].map(
-    (x) => "web/plugin/" + x,
-  ),
-  ...[
-    "index.html",
-    "app.css",
-    "app.js",
-    "covers.js",
-    "updates.js",
-    "exchange.js",
-    "picker.js",
-    "metadata.js",
-    "worker.js",
-    "credits.wasm",
-    "manifest.webmanifest",
-    "icon.png",
-    "icon-192.png",
-    "notices.txt",
-  ].map((x) => "docs/" + x),
-]) {
+// The plugin is a thin relay. Search logic ships inside the BookSplice app.
+for (const file of ["relay.mjs", "tools.mjs", "panel.html"].map(
+  (x) => "web/plugin/" + x,
+)) {
   fs.mkdirSync(path.dirname(path.join(plugin, file)), { recursive: true });
   fs.copyFileSync(path.join(root, file), path.join(plugin, file));
 }

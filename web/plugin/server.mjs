@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { bridge } from "./bridge.mjs";
+import { PORT } from "./tools.mjs";
 export function local(plugin, port = 0) {
   if (!/^[a-zA-Z0-9_-]{1,100}(?:@[a-zA-Z0-9_-]{1,100})?$/.test(plugin))
     throw Error("Pass the installed plugin ID, optionally @marketplace");
@@ -92,7 +93,7 @@ if (
   // Each Desktop thread can spawn a different stdio process. Keep the
   // session map in the one process that owns the loopback port.
   const plugin = process.argv[2],
-    port = Number(process.argv[3] ?? 37854);
+    port = Number(process.argv[3] ?? PORT);
   const lines = createInterface({ input: process.stdin });
   let stopped = false,
     handle,
