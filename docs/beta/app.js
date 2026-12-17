@@ -11,8 +11,8 @@ const dict = {
   updateApp: ["Check for updates", "Проверить обновления"],
   findCover: ["Find cover", "Найти обложку"],
   coverInfo: [
-    "Only the search text goes to Open Library. Check the edition before choosing.",
-    "В Open Library отправится только текст поиска. Проверьте издание перед выбором.",
+    "Open Library receives your search text. Images may load from Internet Archive. Check the edition.",
+    "Open Library получит текст поиска. Обложки могут загружаться из Internet Archive. Проверьте издание.",
   ],
   coverHint: ["Title and author", "Название и автор"],
   search: ["Search", "Найти"],
@@ -585,14 +585,28 @@ $("findCover").onclick = () => {
 $("closeCovers").onclick = () => coverDialog.close();
 coverDialog.onclose = resetCovers;
 query.oninput = resetCovers;
-async function coverData(url, job, max) {
+async function coverData(url, job, max, image = false) {
   const response = await fetch(url, {
     signal: job.signal,
     credentials: "omit",
     referrerPolicy: "no-referrer",
-    redirect: "error",
+    redirect: image ? "follow" : "error",
   });
   if (!response.ok) throw Error();
+  if (image) {
+    // Open Library redirects cover IDs through Internet Archive storage hosts.
+    const { protocol, hostname, port } = new URL(response.url);
+    if (
+      protocol !== "https:" ||
+      port ||
+      !(
+        hostname === "covers.openlibrary.org" ||
+        hostname === "archive.org" ||
+        hostname.endsWith(".archive.org")
+      )
+    )
+      throw Error("Unexpected cover origin");
+  }
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
@@ -638,6 +652,7 @@ $("coverForm").onsubmit = async (event) => {
           "https://covers.openlibrary.org/b/id/" + id + "-L.jpg?default=false",
           job,
           5242880,
+          true,
         );
         const bytes = new Uint8Array(await blob.arrayBuffer());
         if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) continue;
