@@ -31,6 +31,8 @@ const assets = [
   "index.html",
   "picker.js",
   "app.js",
+  "metadata.js",
+  "exchange.js",
   "app.css",
   "manifest.webmanifest",
   "icon.png",

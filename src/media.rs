@@ -41,6 +41,7 @@ pub struct Track {
 #[derive(Clone, Default)]
 pub struct Book {
     pub tracks: Vec<Track>,
+    pub renames: std::collections::BTreeMap<String, String>,
     pub title: String,
     pub author: String,
     pub narrator: String,
@@ -512,7 +513,7 @@ impl Book {
     }
 }
 
-fn chapter_list(book: &Book, lens: &[f64]) -> Vec<(f64, String)> {
+pub fn chapter_list(book: &Book, lens: &[f64]) -> Vec<(String, f64, String)> {
     let mut result = vec![];
     let mut offset = 0.;
     for (i, (t, &len)) in book.tracks.iter().zip(lens).enumerate() {
@@ -522,7 +523,7 @@ fn chapter_list(book: &Book, lens: &[f64]) -> Vec<(f64, String)> {
             } else {
                 name(&t.path)
             };
-            result.push((offset, title));
+            result.push((format!("c{i}-0"), offset, title));
         } else {
             for (j, (s, title)) in t.chapters.iter().enumerate() {
                 // A trailing marker duplicated at the next join is not another chapter.
@@ -538,7 +539,7 @@ fn chapter_list(book: &Book, lens: &[f64]) -> Vec<(f64, String)> {
                     continue;
                 }
                 if *s < len {
-                    result.push((offset + s, title.clone()))
+                    result.push((format!("c{i}-{j}"), offset + s, title.clone()))
                 }
             }
         }
@@ -791,7 +792,32 @@ pub fn convert(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f
     };
     check(stop)?;
     let total = lens.iter().sum::<f64>();
-    let marks = chapter_list(book, &lens);
+    let resolved = chapter_list(book, &lens);
+    if !book.renames.is_empty() {
+        let expected = chapter_list(
+            book,
+            &book.tracks.iter().map(|t| t.seconds).collect::<Vec<_>>(),
+        );
+        if !expected
+            .iter()
+            .map(|c| &c.0)
+            .eq(resolved.iter().map(|c| &c.0))
+            || book
+                .renames
+                .keys()
+                .any(|id| !resolved.iter().any(|c| &c.0 == id))
+        {
+            return Err(crate::tr!(
+                "Изменилась структура глав. Отмените правки глав.",
+                "Chapter structure changed. Undo chapter edits."
+            )
+            .into());
+        }
+    }
+    let marks: Vec<_> = resolved
+        .into_iter()
+        .map(|(id, start, name)| (start, book.renames.get(&id).cloned().unwrap_or(name)))
+        .collect();
     let meta = scratch.path().join("chapters.ffmeta");
     fs::write(&meta, metadata(&marks, total, rate)?).map_err(err)?;
     let parent = out.parent().ok_or(crate::tr!(
@@ -1187,6 +1213,12 @@ mod tests {
         assert!(!book.copy_audio());
         book.tracks[0].rate = 44100;
         for pass in 0..2 {
+            book.renames.clear();
+            book.renames.insert(
+                if pass == 0 { "c1-0" } else { "c0-1" }.into(),
+                format!("Selected {pass}"),
+            );
+            book.narrator = "Test Reader".into();
             let out = dir.path().join(format!("out{pass}.m4b"));
             convert(&book, &out, &stop, |_, _| {}).unwrap();
             assert_eq!(raw(&out), expected, "AAC packets changed");
@@ -1194,6 +1226,8 @@ mod tests {
             assert!((t.seconds - 4.11).abs() < 0.00002);
             assert_eq!(t.chapters.len(), 3);
             assert_eq!(t.part.as_ref().unwrap().spans.len(), 3);
+            assert_eq!(t.chapters[1].1, format!("Selected {pass}"));
+            assert_eq!(t.narrator, "Test Reader");
             book.tracks = vec![t];
         }
     }
@@ -1228,6 +1262,17 @@ mod tests {
         let t = probe(&out, &stop).unwrap();
         assert_eq!((t.seconds * 48000.).round() as u64, 306720);
         assert_eq!(t.chapters.len(), 3);
+        b.renames.insert("c1-0".into(), "Selected".into());
+        let changed = dir.path().join("selected.m4b");
+        convert(&b, &changed, &stop, |_, _| {}).unwrap();
+        let after = probe(&changed, &stop).unwrap();
+        assert_eq!(after.seconds, t.seconds);
+        assert_eq!(after.chapters[1].1, "Selected");
+        assert!(t
+            .chapters
+            .iter()
+            .zip(&after.chapters)
+            .all(|(a, b)| a.0 == b.0));
     }
     #[test]
     fn boundary() {

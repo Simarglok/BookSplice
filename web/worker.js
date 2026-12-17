@@ -1,3 +1,4 @@
+import { marks, overlay } from "./metadata.js";
 import { MPEGDecoder } from "mpg123-decoder";
 import { Input, BlobSource, ALL_FORMATS, AudioSampleSink } from "mediabunny";
 import { parseBlob } from "music-metadata";
@@ -111,6 +112,14 @@ async function probe(file, needCover) {
       file,
       stem,
       title: c.title || stem,
+      hints: {
+        language: c.language,
+        year: c.year,
+        publisher: c.label?.[0],
+        series: c.series,
+        seriesNumber: c.seriesNumber,
+        edition: c.edition,
+      },
       album: c.album,
       artist: author || "",
       narrator: narrator || "",
@@ -169,35 +178,16 @@ async function scan(files) {
     );
   postMessage({ type: "scan", tracks, skipped, cover });
 }
-function marks(list, t, start, len, rate) {
-  const arr = t.chapters.length
-    ? [...t.chapters]
-    : [{ name: t.title, start: 0 }];
-  if (arr[0].start > 0.025) arr.unshift({ name: t.title, start: 0 });
-  for (let i = 0; i < arr.length; i++) {
-    const a = arr[i],
-      delta = i === 0 ? 0 : Math.round(a.start * rate);
-    if (delta >= len || start + delta <= list.at(-1)?.start) continue;
-    const name = a.name || t.title;
-    if (
-      i === 0 &&
-      list.length &&
-      list.at(-1).name === name &&
-      start - list.at(-1).start < rate * 0.025
-    )
-      list.pop();
-    list.push({ name, start: start + delta });
-  }
-}
+
 async function copy(tracks, write) {
   const state = { count: 0, frames: 0, chapters: [], sizes: [], edits: [] };
   let done = 0,
     total = tracks.reduce((n, t) => n + t.file.size, 0);
-  for (const t of tracks) {
+  for (const [partIndex, t] of tracks.entries()) {
     const x = await inspect(t.file);
     state.entry ??= x.entry;
     state.rate ??= x.rate;
-    marks(state.chapters, t, state.frames, x.frames, state.rate);
+    marks(state.chapters, t, state.frames, x.frames, state.rate, partIndex);
     for (const [s, n] of x.edits) state.edits.push([s + state.count * 1024, n]);
     state.count += x.count;
     state.frames += x.frames;
@@ -414,7 +404,7 @@ async function encode(tracks, write) {
   }
   try {
     encoder.configure(config);
-    for (const t of tracks) {
+    for (const [partIndex, t] of tracks.entries()) {
       const input = source(t.file),
         start = state.frames + frame;
       try {
@@ -456,7 +446,7 @@ async function encode(tracks, write) {
           "Duration mismatch: " + t.file.name,
           "Расхождение длительности — " + t.file.name,
         );
-        marks(state.chapters, t, start, len, rate);
+        marks(state.chapters, t, start, len, rate, partIndex);
       } finally {
         input.dispose();
       }
@@ -561,6 +551,11 @@ async function convert({ tracks, info, handle }) {
     const s = await (lossless ? copy : encode)(tracks, write);
     checkStop();
     progress(1, say("Checking M4B", "Проверка M4B"), true);
+    assert(
+      overlay(s, info.edits),
+      "Chapter boundaries changed. Undo chapter edits and retry.",
+      "Границы глав изменились. Отмените правки глав и повторите.",
+    );
     const { body, moov, head } = finish({ ...s, offset, info });
     await write(body);
     await write(moov);

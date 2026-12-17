@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-const tmp = fs.mkdtempSync("../target-web-");
+fs.mkdirSync("../target", { recursive: true });
+const tmp = fs.mkdtempSync("../target/web-");
 for (const i of [1, 2])
   execFileSync("ffmpeg", [
     "-v",
@@ -197,6 +198,98 @@ try {
   assert.match(await first.innerText(), /Track 2/);
   await first.locator("button").nth(1).click();
   assert.match(await first.innerText(), /Track 1/);
+  await p.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async () => {
+          throw Error();
+        },
+      },
+    }),
+  );
+  await p.click("#lookup");
+  await p.waitForSelector("#exchange");
+  await p.click("#copyRequest");
+  assert.match(await p.innerText("#feedback"), /вручную/);
+  await p.check("#send-restore");
+  const req = JSON.parse((await p.inputValue("#request")).split("\n").pop());
+  assert.equal(req.count, 2);
+  await p.reload();
+  await p.setInputFiles("#files", [tmp + "/1.mp3", tmp + "/2.mp3"]);
+  await p.waitForSelector("#list li");
+  p.once("dialog", (d) => d.accept());
+  await p.click("#lookup");
+  await p.waitForSelector("#exchange");
+  assert.equal(
+    JSON.parse(
+      (await p.inputValue("#request")).split(String.fromCharCode(10)).pop(),
+    ).request,
+    req.request,
+  );
+  await p.click("#closeExchange");
+  await p.setInputFiles("#imageFile", "../icon.png");
+  await p.waitForSelector("#preview");
+  await p.click("#lookup");
+  await p.waitForSelector("#exchange");
+  assert.ok(!JSON.stringify(req).includes(".mp3"));
+  await p.fill("#response", "{");
+  await p.click("#readResponse");
+  assert.match(await p.innerText("#feedback"), /JSON/);
+  const { v, request, revision, batch, count } = req;
+  const change = {
+    source: "https://example.org/story",
+    reason: "Synthetic test",
+  };
+  const reply = JSON.stringify({
+    v,
+    request,
+    revision,
+    batch,
+    count,
+    changes: [
+      { ...change, id: "author", value: "Rejected" },
+      { ...change, id: "narrator", value: "New Reader" },
+      { ...change, id: "c1-0", position: 2, duration: 3, value: "Finale" },
+    ],
+  });
+  for (let i = 0; i < 2; i++) {
+    if (i) {
+      await p.click("#lookup");
+      await p.waitForSelector("#exchange");
+    }
+    if (i) {
+      await p.setInputFiles("#responseFile", {
+        name: "reply.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(reply),
+      });
+      await p.waitForSelector("#changes article");
+    } else {
+      await p.fill("#response", reply);
+      await p.click("#readResponse");
+    }
+    for (const width of [320, 1920]) {
+      await p.setViewportSize({ width, height: 800 });
+      assert.ok(
+        await p
+          .locator("#exchange")
+          .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+      );
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    const boxes = p.locator("#changes input[type=checkbox]");
+    assert.equal(await boxes.count(), 3);
+    await boxes.nth(1).check();
+    await boxes.nth(2).check();
+    await p.click("#applyChanges");
+    assert.equal(await p.inputValue("#narrator"), "New Reader");
+    if (!i) {
+      await p.click("#lookup");
+      await p.waitForSelector("#exchange");
+      await p.click("#undoChanges");
+      assert.equal(await p.inputValue("#narrator"), "Reader");
+    }
+  }
   if (!wk)
     await p.evaluate(() => {
       window.showSaveFilePicker = async () =>
@@ -227,8 +320,11 @@ try {
       ]),
     );
     assert.equal(info.chapters.length, 2);
+    assert.equal(Number(info.chapters[1].start_time), 3);
+    assert.equal(info.format.tags.title, "Story");
+    assert.equal(info.chapters[1].tags.title, "Finale");
     assert.equal(info.format.tags.artist, "Author");
-    assert.equal(info.format.tags.composer, "Reader");
+    assert.equal(info.format.tags.composer, "New Reader");
     assert.equal(Number(info.format.duration), 6);
   } else
     assert.ok(
@@ -243,6 +339,51 @@ try {
           ).size,
       )) > 0,
     );
+  // Simulate a long book without reading any local library files.
+  await p.reload();
+  const parts = Array.from({ length: 31 }, (_, i) => ({
+    name: String(i).padStart(2, "0") + ".mp3",
+    mimeType: "audio/mpeg",
+    buffer: fs.readFileSync(tmp + "/1.mp3"),
+  }));
+  await p.setInputFiles("#files", parts);
+  await p.waitForSelector("#list li");
+  await p.click("#lookup");
+  await p.waitForSelector("#exchange");
+  const getRequest = async () =>
+    JSON.parse(
+      (await p.inputValue("#request")).split(String.fromCharCode(10)).pop(),
+    );
+  const firstBatch = await getRequest();
+  assert.equal(firstBatch.chapters.length, 30);
+  await p.click("#next");
+  const last = await getRequest();
+  assert.equal(last.chapters[0].position, 31);
+  assert.equal(last.chapters[0].id, "c30-0");
+  assert.equal(last.request, firstBatch.request);
+  await p.click("#closeExchange");
+  await p.fill("#author", "Local correction");
+  await p.click("#lookup");
+  await p.waitForSelector("#exchange");
+  const conflict = JSON.stringify({
+    v: 1,
+    request: last.request,
+    revision: last.revision,
+    batch: 2,
+    count: 31,
+    changes: [{ ...change, id: "author", value: "Other" }],
+  });
+  await p.fill("#response", conflict);
+  await p.click("#readResponse");
+  assert.ok(await p.locator("#changes input[type=checkbox]").isDisabled());
+  await p.click("#closeExchange");
+  await p.locator("#list li").first().locator("button").nth(1).click();
+  await p.click("#lookup");
+  await p.waitForSelector("#exchange");
+  await p.fill("#response", conflict);
+  await p.click("#readResponse");
+  assert.match(await p.innerText("#feedback"), /JSON/);
+  assert.equal(await p.inputValue("#author"), "Local correction");
 } finally {
   await b.close();
   s.close();

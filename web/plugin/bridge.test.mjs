@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { bridge } from "./bridge.mjs";
+import example from "../example.json" with { type: "json" };
+import reply from "../reply.json" with { type: "json" };
+test("separate owners, one claim, one validated reply, expiry and cancellation", () => {
+  let now = 0;
+  const { client, rpc } = bridge(() => now);
+  const start = () => {
+    const request = {
+      ...example,
+      request: crypto.randomUUID(),
+      revision: crypto.randomUUID(),
+    };
+    return { ...client("start", { request }), request };
+  };
+  const a = start(),
+    b = start();
+  const tool = (name, args) =>
+    rpc({
+      id: 1,
+      method: "tools/call",
+      params: { name: "booksplice." + name, arguments: args },
+    }).result;
+  const claim = (pair) => tool("claim", { pair });
+  const message = claim(a.pair).content[0].text;
+  assert.ok(!message.includes(a.owner) && !message.includes(a.pair));
+  assert.ok(claim(a.pair).isError && claim(a.owner).isError);
+  const ticket = message.match(/ticket ([a-f0-9]{64})/)[1];
+  const submit = (j) =>
+    tool("submit", {
+      ticket,
+      reply: JSON.stringify({
+        ...reply,
+        request: j.request.request,
+        revision: j.request.revision,
+      }),
+    });
+  assert.ok(submit(b).isError);
+  assert.equal(submit(a).isError, undefined);
+  assert.ok(submit(a).isError);
+  assert.equal(client("result", b).reply, null);
+  assert.throws(() => client("result", { owner: ticket }));
+  assert.ok(client("result", a).reply);
+  client("cancel", a);
+  assert.throws(() => client("result", a));
+  now = 1800001;
+  assert.ok(claim(b.pair).isError);
+  assert.throws(() => client("result", b));
+  assert.throws(() =>
+    client("start", { request: { ...b.request, path: "blocked" } }),
+  );
+});
+test("a direct chat can retrieve the selected request and submit a reply", () => {
+  const { rpc } = bridge();
+  const tools = rpc({ id: 1, method: "tools/list" }).result.tools;
+  const available = tools
+    .filter(
+      (t) =>
+        !t._meta?.ui?.visibility || t._meta.ui.visibility.includes("model"),
+    )
+    .map((t) => t.name);
+  assert.deepEqual(available, ["booksplice.claim", "booksplice.submit"]);
+});

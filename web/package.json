@@ -1,10 +1,11 @@
 {
   "name": "booksplice-web",
-  "version": "0.3.0",
+  "version": "0.4.0-beta.1",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
+    "build:beta": "node build.mjs && node beta.mjs",
     "test": "node --test"
   },
   "dependencies": {

@@ -1,3 +1,4 @@
+import { exchange } from "./exchange.js";
 // Old installations may have cached the former root-to-app redirect.
 // The migration entry bypasses that HTTP cache once.
 if (location.search === "?migrate=web4") {
@@ -6,6 +7,23 @@ if (location.search === "?migrate=web4") {
 
 const $ = (id) => document.getElementById(id);
 const dict = {
+  findCover: ["Find cover", "Найти обложку"],
+  coverInfo: [
+    "Only the search text goes to Open Library. Check the edition before choosing.",
+    "В Open Library отправится только текст поиска. Проверьте издание перед выбором.",
+  ],
+  coverHint: ["Title and author", "Название и автор"],
+  search: ["Search", "Найти"],
+  searching: ["Searching…", "Идёт поиск…"],
+  noCovers: [
+    "No covers found. Try a shorter query.",
+    "Обложек нет. Попробуйте сократить запрос.",
+  ],
+  coverError: [
+    "Could not load covers. Try again.",
+    "Не удалось загрузить обложки. Повторите поиск.",
+  ],
+  applyCover: ["Use cover", "Выбрать"],
   new: ["New book", "Новая книга"],
   system: ["System", "Системный"],
   heading: ["Create an audiobook", "Создать аудиокнигу"],
@@ -177,7 +195,15 @@ function setCover(bytes) {
     );
   else $("preview").removeAttribute("src");
 }
+const lookup = exchange({
+  tracks: () => tracks,
+  editable,
+  render,
+  tr,
+  duration,
+});
 function render() {
+  lookup.sync(busy);
   const full = !!tracks.length;
   $("count").textContent = tracks.length;
   $("add").hidden = $("addFolder").hidden = !full || !!busy;
@@ -186,7 +212,8 @@ function render() {
   $("stage").textContent = tr(busy);
   $("list").hidden = !full || !!busy;
   $("reset").disabled = !!busy;
-  for (const id of [...fields, "cover", "clearCover"]) $(id).disabled = !!busy;
+  for (const id of [...fields, "cover", "clearCover", "findCover"])
+    $(id).disabled = !!busy;
   $("duration").textContent = duration(
     Math.round(tracks.reduce((sum, t) => sum + t.seconds, 0)),
   );
@@ -227,6 +254,7 @@ function render() {
       b.disabled = i + d < 0 || i + d >= tracks.length;
       b.onclick = () => {
         if (!editable()) return;
+        lookup.clear();
         tracks.splice(i, 1);
         if (d) tracks.splice(i + d, 0, t);
         if (!tracks.length) {
@@ -276,6 +304,7 @@ function receive({ data: d }) {
         (added.length > 1 && x.file.webkitRelativePath.split("/").at(-2)) ||
         x.title;
     }
+    if (added.length && tracks.length) lookup.clear();
     tracks.push(...added);
     $("author").value ||= tracks.find((x) => x.artist)?.artist || "";
     $("narrator").value ||= tracks.find((x) => x.narrator)?.narrator || "";
@@ -382,6 +411,7 @@ $("reset").onclick = () => {
   )
     return;
   clearDownload();
+  lookup.clear();
   tracks = [];
   setCover(null);
   review = false;
@@ -443,6 +473,7 @@ $("create").onclick = async () => {
       handle,
       tracks,
       info: {
+        edits: lookup.edits(),
         title: $("title").value.trim(),
         author: $("author").value.trim(),
         narrator: $("narrator").value.trim(),
@@ -505,3 +536,130 @@ window.addEventListener("pagehide", (e) => {
 language();
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("./sw.js").catch(console.error);
+
+// Search only after explicit confirmation. Never fetch URLs supplied by a result.
+const coverDialog = $("coverSearch"),
+  results = $("coverResults"),
+  query = $("coverQuery"),
+  statusLine = $("coverStatus");
+let coverJob;
+function resetCovers() {
+  coverJob?.abort();
+  coverJob = null;
+  for (const img of results.querySelectorAll("img"))
+    URL.revokeObjectURL(img.src);
+  results.replaceChildren();
+  statusLine.textContent = "";
+}
+$("findCover").onclick = () => {
+  resetCovers();
+  query.value = [$("title").value, $("author").value]
+    .join(" ")
+    .trim()
+    .slice(0, 250);
+  coverDialog.showModal();
+  query.focus();
+};
+$("closeCovers").onclick = () => coverDialog.close();
+coverDialog.onclose = resetCovers;
+query.oninput = resetCovers;
+async function coverData(url, job, max) {
+  const response = await fetch(url, {
+    signal: job.signal,
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    redirect: "error",
+  });
+  if (!response.ok) throw Error();
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if ((total += value.length) > max) {
+      await reader.cancel();
+      throw Error();
+    }
+    chunks.push(value);
+  }
+  return new Blob(chunks, { type: "image/jpeg" });
+}
+$("coverForm").onsubmit = async (event) => {
+  event.preventDefault();
+  resetCovers();
+  if (!query.value.trim()) return;
+  const job = (coverJob = new AbortController());
+  const timeout = setTimeout(() => job.abort(), 30000);
+  statusLine.textContent = tr("searching");
+  try {
+    const params = new URLSearchParams({
+      q: query.value.trim(),
+      fields: "title,author_name,cover_i",
+      limit: "12",
+    });
+    const data = await coverData(
+      "https://openlibrary.org/search.json?" + params,
+      job,
+      524288,
+    );
+    const { docs } = JSON.parse(await data.text());
+    const ids = new Set();
+    for (const item of docs) {
+      if (job !== coverJob || job.signal.aborted || ids.size >= 6) break;
+      const id = item.cover_i;
+      if (!Number.isSafeInteger(id) || id < 1 || ids.has(id)) continue;
+      ids.add(id);
+      let src;
+      try {
+        const blob = await coverData(
+          "https://covers.openlibrary.org/b/id/" + id + "-L.jpg?default=false",
+          job,
+          5242880,
+        );
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) continue;
+        const img = new Image();
+        src = img.src = URL.createObjectURL(blob);
+        img.alt = [item.title, item.author_name?.[0]]
+          .filter(Boolean)
+          .join(" · ")
+          .slice(0, 220);
+        await img.decode();
+        if (
+          job !== coverJob ||
+          img.naturalWidth < 32 ||
+          img.naturalHeight < 32 ||
+          img.naturalWidth * img.naturalHeight > 10000000
+        )
+          continue;
+        const card = document.createElement("article"),
+          caption = document.createElement("span"),
+          use = document.createElement("button");
+        caption.textContent = img.alt;
+        use.textContent = tr("applyCover");
+        use.onclick = () => {
+          if (job !== coverJob || busy || !editable()) return;
+          setCover(bytes);
+          coverDialog.close();
+          message();
+          render();
+        };
+        card.append(img, caption, use);
+        results.append(card);
+        src = null;
+      } catch {
+      } finally {
+        if (src) URL.revokeObjectURL(src);
+      }
+    }
+    if (job === coverJob)
+      statusLine.textContent = results.childElementCount
+        ? ""
+        : tr(ids.size ? "coverError" : "noCovers");
+  } catch {
+    if (job === coverJob) statusLine.textContent = tr("coverError");
+  } finally {
+    clearTimeout(timeout);
+  }
+};

@@ -23,9 +23,9 @@ with tempfile.TemporaryDirectory() as td:
             run("sips","-Z",str(n*multiplier),"icon.png","--out",icons/f"icon_{n}x{n}{suffix}.png")
     run("iconutil","-c","icns",icons,"-o",res/"BookSplice.icns")
 (contents/"Info.plist").write_bytes(plistlib.dumps(dict(
-    CFBundleIdentifier="local.booksplice.app",CFBundleName="BookSplice",
+    CFBundleIdentifier="local.booksplice.beta",CFBundleName="BookSplice",
     CFBundleExecutable="BookSplice",CFBundlePackageType="APPL",
-    CFBundleIconFile="BookSplice",CFBundleVersion="4",CFBundleShortVersionString="0.3.0", CFBundleLocalizations=["en","ru"],
+    CFBundleIconFile="BookSplice",CFBundleVersion="19",CFBundleShortVersionString="0.4.0", CFBundleDisplayName="BookSplice Beta", CFBundleLocalizations=["en","ru"],
     NSHighResolutionCapable=True,NSPrincipalClass="NSApplication")))
 seen={}
 def bundle(src,out):
@@ -56,6 +56,9 @@ for exe in ["ffmpeg","ffprobe"]:
 if os.getenv("BOOKSPLICE_NOTICES"):
     shutil.copytree(os.environ["BOOKSPLICE_NOTICES"], res/"Licenses", dirs_exist_ok=True)
 sign(bin/"BookSpliceVerify")
+market = subprocess.check_output(["node", "web/plugin/package.mjs"], text=True).strip()
+shutil.copytree(market, res/"BookSplice-Local", dirs_exist_ok=True)
+run("node", "scripts/runtime/bundle.cjs", res)
 sign(app)
 run("codesign","--verify","--deep","--strict",app)
 print("Ready",app,len(seen))

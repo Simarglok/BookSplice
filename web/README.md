@@ -1,5 +1,7 @@
 # BookSplice web
 
+For the beta channel, run `npm ci` and `npm run build:beta` in this directory. Publish only `docs/beta/` to the corresponding path on the Pages branch. The root build is also used by the desktop plugin. Keep its files out of the stable deployment.
+
 The PWA is a static client served from `docs/`. GitHub Pages publishes the repository's `docs` directory. No backend, remote fonts, analytics or CDN are required. The service worker caches only the app files. Imports and exports never enter the cache.
 
 ## Build

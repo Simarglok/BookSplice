@@ -10,7 +10,7 @@
     />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob:; object-src 'none'; base-uri 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob: https://openlibrary.org https://covers.openlibrary.org; object-src 'none'; base-uri 'none'"
     />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icon.png" />
@@ -86,12 +86,15 @@
               ><svg><use href="#image" /></svg><span data-t="cover"></span
             ></span>
           </button>
-          <button
-            id="clearCover"
-            class="link"
-            hidden
-            data-t="removeCover"
-          ></button>
+          <div id="coverActions">
+            <button class="link" id="findCover" data-t="findCover"></button>
+            <button
+              id="clearCover"
+              class="link"
+              hidden
+              data-t="removeCover"
+            ></button>
+          </div>
           <label
             ><span data-t="title"></span
             ><input
@@ -116,6 +119,7 @@
               maxlength="800"
               data-ph="narrator"
           /></label>
+          <button id="lookup" hidden></button>
         </section>
         <section id="parts">
           <div class="row">
@@ -248,6 +252,56 @@
         hidden
       />
     </main>
+    <dialog id="coverSearch" aria-labelledby="coverTitle">
+      <header>
+        <strong id="coverTitle" data-t="findCover"></strong
+        ><button id="closeCovers" aria-label="Close">×</button>
+      </header>
+      <p data-t="coverInfo"></p>
+      <form id="coverForm">
+        <input
+          id="coverQuery"
+          maxlength="250"
+          required
+          data-ph="coverHint"
+          aria-labelledby="coverTitle"
+        />
+        <button class="primary" data-t="search"></button>
+      </form>
+      <p id="coverStatus" role="status"></p>
+      <div id="coverResults"></div>
+    </dialog>
+    <dialog id="exchange" aria-labelledby="exchangeTitle">
+      <header>
+        <strong id="exchangeTitle"></strong
+        ><button id="closeExchange">×</button>
+      </header>
+      <p id="instructions"></p>
+      <p id="accepted"></p>
+      <div id="options"></div>
+      <div class="tools">
+        <button id="previous">‹</button><span id="batch"></span
+        ><button id="next">›</button>
+      </div>
+      <textarea id="request" rows="5" readonly></textarea>
+      <div class="tools">
+        <button id="copyRequest"></button><button id="saveRequest"></button>
+        <a href="https://chatgpt.com/" rel="noopener noreferrer" target="_blank"
+          >ChatGPT ↗</a
+        >
+      </div>
+      <textarea id="response" rows="4" maxlength="65537"></textarea>
+      <div class="tools">
+        <button id="readResponse"></button><button id="loadResponse"></button>
+        <input type="file" hidden id="responseFile" accept=".json,.txt" />
+      </div>
+      <p role="status" id="feedback"></p>
+      <div id="changes"></div>
+      <div class="tools">
+        <button class="primary" id="applyChanges"></button
+        ><button id="undoChanges"></button><button id="forget"></button>
+      </div>
+    </dialog>
     <script src="picker.js"></script>
     <script type="module" src="app.js"></script>
   </body>

@@ -1,0 +1,468 @@
+// Local Desktop metadata exchange. All identifiers are scoped to a local request.
+use crate::{
+    media::{self, Book},
+    tr,
+};
+use eframe::egui::*;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+const FIELDS: [&str; 3] = ["title", "author", "narrator"];
+fn valid(s: &str) -> bool {
+    !s.trim().is_empty()
+        && s.encode_utf16().count() <= 250
+        && !s.chars().any(|c| {
+            c.is_control() || matches!(c,'<'|'>'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+        })
+}
+fn safe(s: &str) -> bool {
+    valid(s)
+        && !s.contains(['/', '\\', '@'])
+        && ![
+            "sk-", "password", "secret", "token", "api_key", "bearer ", "www.",
+        ]
+        .iter()
+        .any(|x| s.to_lowercase().contains(x))
+}
+fn source(s: &str) -> bool {
+    let Ok(u) = url::Url::parse(s) else {
+        return false;
+    };
+    let Some(url::Host::Domain(host)) = u.host() else {
+        return false;
+    };
+    valid(s)
+        && s.starts_with("https://")
+        && s[8..].split_once('/').is_some_and(|(a, _)| {
+            a.chars()
+                .all(|x| x.is_ascii_alphanumeric() || ".-".contains(x))
+        })
+        && host.contains('.')
+        && ![".local", ".localhost", ".internal"]
+            .iter()
+            .any(|x| host.trim_end_matches('.').ends_with(x))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    v: u8,
+    request: String,
+    revision: String,
+    batch: usize,
+    count: usize,
+    note: Option<String>,
+    changes: Vec<Change>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    id: String,
+    value: String,
+    reason: String,
+    source: String,
+    position: Option<usize>,
+    duration: Option<usize>,
+    #[serde(skip)]
+    selected: bool,
+    #[serde(skip)]
+    blocked: bool,
+}
+fn parse(raw: &str, q: &Value) -> Option<Reply> {
+    if raw.len() > 65536 {
+        return None;
+    }
+    let s = raw.trim();
+    let s = if let Some(s) = s.strip_prefix("```") {
+        s.strip_prefix("json")
+            .unwrap_or(s)
+            .trim()
+            .strip_suffix("```")?
+    } else {
+        s
+    };
+    // An explicit null is not an omitted field.
+    let shape: Value = serde_json::from_str(s).ok()?;
+    if shape.get("note").is_some_and(Value::is_null)
+        || shape["changes"].as_array()?.iter().any(|c| {
+            ["position", "duration"]
+                .iter()
+                .any(|k| c.get(k).is_some_and(Value::is_null))
+        })
+    {
+        return None;
+    }
+    let mut r: Reply = serde_json::from_str(s).ok()?;
+    if r.v != 1
+        || q["request"] != r.request
+        || q["revision"] != r.revision
+        || q["batch"] != r.batch
+        || r.count > 10000
+        || r.changes.len() > 33
+        || r.note.as_deref().is_some_and(|s| !valid(s))
+    {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    for c in &mut r.changes {
+        if !seen.insert(&c.id) || !valid(&c.value) || !valid(&c.reason) || !source(&c.source) {
+            return None;
+        }
+        if FIELDS.contains(&c.id.as_str()) {
+            if c.position.is_some() || c.duration.is_some() {
+                return None;
+            }
+        } else {
+            let ch = q["chapters"].as_array()?.iter().find(|x| x["id"] == c.id)?;
+            let p = c.position?;
+            let d = c.duration?;
+            if p == 0 || p > r.count || d == 0 {
+                return None;
+            }
+            let secs = ch["seconds"].as_u64().unwrap_or(0) as usize;
+            c.blocked = secs == 0 || ch["position"] != p || secs.abs_diff(d) > 1.max(secs / 100);
+        }
+    }
+    Some(r)
+}
+type Values = BTreeMap<String, String>;
+#[derive(Default)]
+pub struct Exchange {
+    pub(crate) visible: bool,
+    installer: crate::install::Installer,
+    pending: Option<crate::desktop::Pending>,
+    problem: Option<&'static str>,
+    layout: Vec<(String, f64, String)>,
+    base: Values,
+    flags: [bool; 7],
+    batch: usize,
+    request: Value,
+    prompt: String,
+    result: Option<Reply>,
+    error: bool,
+    undo: Vec<Vec<(String, String, String)>>,
+}
+fn get<'a>(b: &'a Book, k: &str, layout: &'a [(String, f64, String)]) -> &'a str {
+    match k {
+        "title" => &b.title,
+        "author" => &b.author,
+        "narrator" => &b.narrator,
+        _ => b
+            .renames
+            .get(k)
+            .or_else(|| layout.iter().find(|x| x.0 == k).map(|x| &x.2))
+            .map_or("", String::as_str),
+    }
+}
+fn set(b: &mut Book, k: &str, v: String) {
+    match k {
+        "title" => b.title = v,
+        "author" => b.author = v,
+        "narrator" => b.narrator = v,
+        _ => {
+            b.renames.insert(k.into(), v);
+        }
+    }
+}
+fn filename(b: &Book, s: &str) -> bool {
+    b.tracks.iter().any(|t| {
+        media::name(&t.path) == s
+            || t.path
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|x| x == s)
+    })
+}
+impl Exchange {
+    pub fn open(&mut self, b: &Book) {
+        self.visible = true;
+        self.installer.invalidate();
+        if self.layout.is_empty() {
+            self.start(b)
+        }
+    }
+    fn start(&mut self, b: &Book) {
+        self.layout =
+            media::chapter_list(b, &b.tracks.iter().map(|t| t.seconds).collect::<Vec<_>>());
+        self.base = FIELDS
+            .into_iter()
+            .chain(self.layout.iter().map(|x| x.0.as_str()))
+            .map(|k| (k.to_owned(), get(b, k, &self.layout).to_owned()))
+            .collect();
+        self.flags = [
+            !filename(b, &b.title),
+            !filename(b, &b.author),
+            !filename(b, &b.narrator),
+            true,
+            true,
+            true,
+            false,
+        ];
+        self.batch = 0;
+        self.build(b, true)
+    }
+    fn build(&mut self, b: &Book, new: bool) {
+        self.pending = None;
+        self.problem = None;
+        self.result = None;
+        self.error = false;
+        let mut tags = json!({});
+        for (i, k) in FIELDS.iter().enumerate() {
+            let s = &self.base[*k];
+            if self.flags[i] && safe(s) {
+                tags[k] = json!(s)
+            }
+        }
+        if self.flags[3] {
+            tags["seconds"] = json!(b.seconds().round() as usize)
+        }
+        if self.flags[4] {
+            let t = &b.tracks[0];
+            if safe(&t.language) {
+                tags["language"] = json!(t.language)
+            }
+            if let Some((_, year)) = t.extra.iter().find(|(k, s)| k == "date" && safe(s)) {
+                tags["year"] = json!(year)
+            }
+        }
+        let chapters: Vec<_> =
+            self.layout
+                .iter()
+                .enumerate()
+                .skip(self.batch * 30)
+                .take(30)
+                .map(|(i, (id, start, _))| {
+                    let mut ch = json!({"id":id,"position":i+1});
+                    if self.flags[3] {
+                        ch["seconds"] =
+                            json!((self.layout.get(i + 1).map_or_else(|| b.seconds(), |x| x.1)
+                                - start)
+                                .round() as usize)
+                    }
+                    let name = &self.base[id];
+                    if self.flags[5] && safe(name) && (self.flags[6] || !filename(b, name)) {
+                        ch["name"] = json!(name)
+                    }
+                    ch
+                })
+                .collect();
+        let nonce = crate::desktop::id;
+        let (request, revision) = if new {
+            (json!(nonce()), json!(nonce()))
+        } else {
+            (
+                self.request["request"].clone(),
+                self.request["revision"].clone(),
+            )
+        };
+        self.request = json!({"v":1,"request":request,"revision":revision,"batch":self.batch+1,"count":self.layout.len(),"book":tags,"chapters":chapters});
+        self.prompt = serde_json::to_string_pretty(&self.request).unwrap();
+    }
+    pub fn show(&mut self, ctx: &Context, b: &mut Book, busy: bool) -> bool {
+        if !self.visible || busy {
+            return false;
+        }
+        let mut open = true;
+        let mut changed = false;
+        use crate::theme::*;
+        let mut edits = vec![];
+        let mut invalid = false;
+        let dialog = Modal::new(Id::new("metadata"))
+            .frame(Frame::NONE.fill(WHITE).corner_radius(18).inner_margin(20));
+        let modal = dialog.show(ctx, |ui| {
+            ui.set_width((ctx.screen_rect().width() * 0.92).min(880.) - 40.);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr!("Метаданные через ChatGPT", "Metadata with ChatGPT")).font(serif(26.)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("×").clicked() {
+                        open = false
+                    }
+                });
+            });
+            ui.separator();
+            if let Some(result) = self.pending.as_ref().and_then(|p| p.poll()) {
+                self.pending = None;
+                match result {
+                    Ok(raw) => {
+                        self.result = parse(&raw, &self.request);
+                        self.error = self.result.is_none();
+                    }
+                    Err(e) => self.problem = Some(e),
+                }
+            }
+            let scroll = ScrollArea::vertical().max_height(ctx.screen_rect().height() * 0.86 - 155.).auto_shrink([false, true]);
+            scroll.show(ui, |ui| {
+                if self.result.is_none() {
+                    let ready = ui.add_enabled_ui(self.pending.is_none(), |ui| self.installer.show(ui)).inner;
+                    ui.separator();
+                    ui.label(tr!("Выберите данные для поиска. В новом чате проверьте черновик и нажмите «Отправить». Аудиофайлы остаются на устройстве.", "Choose what to share. Review the draft in the new chat and press Send. Audio stays on this device."));
+                    ui.add_enabled_ui(self.pending.is_none(), |ui| {
+                        let mut rebuild = false;
+                        ui.horizontal_wrapped(|ui| {
+                            for (flag, label) in self.flags.iter_mut().zip([tr!("Название", "Title"), tr!("Автор", "Author"), tr!("Чтец", "Narrator"), tr!("Длительность", "Duration"), tr!("Издание", "Edition"), tr!("Главы", "Chapters"), tr!("Имена файлов", "File names")]) {
+                                rebuild |= ui.checkbox(flag, label).changed()
+                            }
+                        });
+                        if rebuild {
+                            self.build(b, true)
+                        }
+
+                        let preview = self.request["book"].as_object().unwrap().values().filter_map(Value::as_str).collect::<Vec<_>>().join(" · ");
+                        if !preview.is_empty() {
+                            ui.label(RichText::new(preview).font(bold(15.)));
+                        }
+                        ui.collapsing(tr!("Данные запроса", "Request details"), |ui| {
+                            ui.add(TextEdit::multiline(&mut self.prompt.as_str()).desired_width(f32::INFINITY));
+                        });
+                    });
+                    if let Some(pending)=&mut self.pending {
+                        pending.retry_ui(ui);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spinner();
+                            ui.label(tr!("Ответ ещё не получен. Отправьте черновик в ChatGPT.", "No reply yet. Make sure you sent the draft in ChatGPT."));
+                            if ui.button(tr!("Отменить поиск", "Cancel search")).clicked() {
+                                self.pending = None;
+                            }
+                        });
+                    } else if ui.add_enabled(ready, action(tr!("Открыть в ChatGPT ↗", "Open in ChatGPT ↗"), true)).clicked() {
+                        self.error = false;
+                        self.problem = None;
+                        self.result = None;
+                        self.pending = Some(crate::desktop::Pending::start(self.request.clone(), ctx.clone()));
+                    }
+                    if let Some(problem) = self.problem {
+                        ui.label(problem);
+                    }
+                    if self.error {
+                        ui.label(tr!("Неверный или неполный ответ. Повторите поиск.", "Invalid or incomplete reply. Try again."));
+                    }
+                } else if let Some(r) = &mut self.result {
+                    if let Some(note) = &r.note {
+                        ui.label(note);
+                    }
+                    if r.count != self.layout.len() {
+                        ui.label(tr!("Число глав отличается или неизвестно", "Chapter count differs or unknown"));
+                    }
+
+                    ui.add_space(8.);
+                    ui.columns(3, |cols| {
+                        for (col, text) in cols.iter_mut().zip([tr!("Сейчас", "Current"), tr!("Предложение", "Suggested"), tr!("Источник и обоснование", "Source and reason")]) {
+                            col.label(RichText::new(text).font(bold(14.)).color(MUTED));
+                        }
+                    });
+                    if r.changes.iter().all(|c| get(b, &c.id, &self.layout) == c.value) {
+                        ui.label(tr!("Нет новых изменений", "No new changes"));
+                    }
+                    for c in &mut r.changes {
+                        let old = get(b, &c.id, &self.layout);
+                        if old == c.value && !c.selected && self.base[&c.id] != old {
+                            continue;
+                        }
+                        let label = match c.id.as_str() {
+                            "title" => tr!("Название", "Title").into(),
+                            "author" => tr!("Автор", "Author").into(),
+                            "narrator" => tr!("Чтец", "Narrator").into(),
+                            _ => {
+                                let i = self.layout.iter().position(|x| x.0 == c.id).unwrap();
+                                format!("#{} · {}", i + 1, media::clock(self.layout[i].1))
+                            }
+                        };
+                        let allowed = !c.blocked && self.base[&c.id] == old;
+                        ui.separator();
+
+                        ui.push_id(&c.id, |ui| {
+                            ui.columns(3, |cols| {
+                                cols[0].add_enabled_ui(allowed, |ui| {
+                                    ui.checkbox(&mut c.selected, RichText::new(label).font(bold(14.)));
+                                    ui.label(if old.is_empty() { "—" } else { old });
+                                });
+                                cols[1].add_enabled_ui(allowed, |ui| {
+                                    ui.add(TextEdit::multiline(&mut c.value).desired_rows(1).desired_width(f32::INFINITY).margin(Margin::same(8)).char_limit(250));
+                                    if c.selected && !valid(&c.value) {
+                                        invalid = true;
+                                        ui.colored_label(Color32::DARK_RED, tr!("Проверьте значение", "Check this value"));
+                                    }
+                                });
+                                if let Ok(url) = url::Url::parse(&c.source) {
+                                    cols[2].hyperlink_to(url.host_str().unwrap_or("Source"), &c.source);
+                                }
+                                cols[2].label(RichText::new(&c.reason).size(14.).color(MUTED));
+                            })
+                        });
+                        if !allowed {
+                            ui.label(tr!("Конфликт или несовпадение главы", "Local conflict or chapter mismatch"));
+                        }
+                        if allowed && c.selected && old != c.value.trim() && valid(&c.value) {
+                            edits.push((c.id.clone(), old.to_string(), c.value.trim().to_string()))
+                        }
+                    }
+                }
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if self.result.is_some() && ui.add_enabled(!invalid && !edits.is_empty(), action(tr!("Применить выбранное", "Apply selected"), true)).clicked() {
+                    for (k, _, v) in &edits {
+                        set(b, k, v.clone())
+                    }
+                    self.undo.push(edits);
+                    changed = true
+                }
+                if ui.add_enabled(!self.undo.is_empty(), action(tr!("Отменить правки", "Undo changes"), false)).clicked() {
+                    for (k, old, v) in self.undo.pop().unwrap() {
+                        if get(b, &k, &self.layout) == v {
+                            if self.layout.iter().any(|x| x.0 == k && x.2 == old) {
+                                b.renames.remove(&k);
+                            } else {
+                                set(b, &k, old)
+                            }
+                        }
+                    }
+                    changed = true
+                }
+
+                if ui.add_enabled(self.pending.is_none(), action(tr!("Новый запрос", "New request"), false)).clicked() {
+                    self.start(b)
+                }
+                if self.layout.len() > 30 {
+                    if ui.add_enabled(self.batch > 0, Button::new("‹")).clicked() {
+                        self.batch -= 1;
+                        self.build(b, false)
+                    }
+                    ui.label(format!("{}/{}", self.batch + 1, self.layout.len().div_ceil(30)));
+                    if ui.add_enabled((self.batch + 1) * 30 < self.layout.len(), Button::new("›")).clicked() {
+                        self.batch += 1;
+                        self.build(b, false)
+                    }
+                }
+            });
+        });
+        self.visible = open && !changed && !modal.should_close();
+        if !self.visible {
+            self.pending = None;
+        }
+        if changed {
+            self.result = None
+        }
+        changed
+    }
+}
+#[test]
+fn shared_examples() {
+    let q: Value = serde_json::from_str(include_str!("../web/example.json")).unwrap();
+    let raw = include_str!("../web/reply.json");
+    assert_eq!(parse(raw, &q).unwrap().changes.len(), 2);
+    for bad in [
+        raw.replace("demo-42", "old"),
+        raw.replace("https:", "javascript:"),
+        raw.replace("c1-0", "narrator"),
+        raw.replace("The Bell", "<html>"),
+        raw.replace("\"position\"", "\"start\""),
+    ] {
+        assert!(parse(&bad, &q).is_none())
+    }
+    assert!(
+        parse(&raw.replace("\"duration\":60", "\"duration\":98"), &q)
+            .unwrap()
+            .changes[0]
+            .blocked
+    )
+}
