@@ -32,7 +32,7 @@ fn post(action: &str, body: &Value) -> Option<Value> {
             "--max-time",
             "4",
             "--max-filesize",
-            "262144",
+            "3145728", // Room for a 1 MiB reply escaped inside the local JSON envelope.
             "-H",
             &format!("Origin: {ORIGIN}"),
             "-H",
@@ -233,8 +233,8 @@ impl Pending {
             Ok(Some(raw)) => Some(Ok(raw)),
             Err(mpsc::TryRecvError::Empty) => None,
             _ => Some(Err(tr!(
-                "Проверьте ChatGPT Desktop и плагин BookSplice 0.1.9. Создайте новый запрос.",
-                "Check ChatGPT Desktop and BookSplice 0.1.9. Start a new request."
+                "Проверьте ChatGPT Desktop и плагин BookSplice 0.1.10. Создайте новый запрос.",
+                "Check ChatGPT Desktop and BookSplice 0.1.10. Start a new request."
             ))),
         }
     }

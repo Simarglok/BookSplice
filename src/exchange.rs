@@ -92,8 +92,9 @@ fn service_track(name: &str) -> bool {
     .iter()
     .any(|term| name.contains(term))
 }
+const BATCH_SIZE: usize = 256;
 fn parse(raw: &str, q: &Value) -> Option<Reply> {
-    if raw.len() > 65536 {
+    if raw.len() > 1_048_576 {
         return None;
     }
     let s = raw.trim();
@@ -122,7 +123,7 @@ fn parse(raw: &str, q: &Value) -> Option<Reply> {
         || q["revision"] != r.revision
         || q["batch"] != r.batch
         || r.count > 10000
-        || r.changes.len() > 33
+        || r.changes.len() > BATCH_SIZE + 3
         || r.note.as_deref().is_some_and(|s| !valid(s))
     {
         return None;
@@ -263,8 +264,8 @@ impl Exchange {
             self.layout
                 .iter()
                 .enumerate()
-                .skip(self.batch * 30)
-                .take(30)
+                .skip(self.batch * BATCH_SIZE)
+                .take(BATCH_SIZE)
                 .map(|(i, (id, start, _))| {
                     let mut ch = json!({"id":id,"position":i+1});
                     if self.flags[3] {
@@ -298,6 +299,7 @@ impl Exchange {
         }
         let mut open = true;
         let mut changed = false;
+        let mut continuing = false;
         use crate::theme::*;
         let mut edits = vec![];
         let mut invalid = false;
@@ -332,7 +334,24 @@ impl Exchange {
                     Err(e) => self.problem = Some(e),
                 }
             }
-            let scroll = ScrollArea::vertical().max_height(ctx.screen_rect().height() * 0.86 - 155.).auto_shrink([false, true]);
+            let first=self.batch*BATCH_SIZE+1;
+            let last=((self.batch+1)*BATCH_SIZE).min(self.layout.len());
+            ui.horizontal_wrapped(|ui|{
+             ui.label(format!("{} {first}–{last} / {} · {} {}",tr!("Дорожки","Tracks"),self.layout.len(),tr!("Переименовано","Renamed"),b.renames.len()));
+             if let Some(r)=&mut self.result {
+              let select=if ui.button(tr!("Совпавшие","Select matches")).clicked(){Some(1)}
+              else if ui.button(tr!("Выбрать все","Select all")).clicked(){Some(2)}
+              else if ui.button(tr!("Снять все","Clear")).clicked(){Some(0)}else{None};
+              if let Some(mode)=select{
+               for c in &mut r.changes{
+                let old=get(b,&c.id,&self.layout);
+                c.selected=!c.matched && !c.blocked && self.base[&c.id]==old && old!=c.value.trim() &&
+                (mode==2 || mode==1 && c.duration.is_some() && c.delta<=1 && r.count==self.layout.len());
+               }
+              }
+             }
+            });
+            let scroll = ScrollArea::vertical().id_salt((self.batch,self.result.is_some())).max_height(ctx.screen_rect().height() * 0.86 - 205.).auto_shrink([false, true]);
             scroll.show(ui, |ui| {
                 if self.result.is_none() {
                     let ready = ui.add_enabled_ui(self.pending.is_none(), |ui| self.installer.show(ui)).inner;
@@ -462,11 +481,14 @@ impl Exchange {
             });
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                if self.result.is_some() && ui.add_enabled(!invalid && !edits.is_empty(), action(tr!("Применить выбранное", "Apply selected"), true)).clicked() {
+                if self.result.is_some() && ui.add_enabled(!invalid && !edits.is_empty(), action(&format!("{} ({})",tr!("Применить выбранное","Apply selected"),edits.len()), true)).clicked() {
                     for (k, _, v) in &edits {
                         set(b, k, v.clone())
                     }
                     self.undo.push(edits);
+                    if last<self.layout.len(){
+                     self.batch+=1;self.build(b,false);continuing=true;
+                    }
                     changed = true
                 }
                 if ui.add_enabled(!self.undo.is_empty(), action(tr!("Отменить правки", "Undo changes"), false)).clicked() {
@@ -485,20 +507,20 @@ impl Exchange {
                 if ui.add_enabled(self.pending.is_none(), action(tr!("Новый запрос", "New request"), false)).clicked() {
                     self.start(b)
                 }
-                if self.layout.len() > 30 {
+                if !changed && self.pending.is_none() && self.layout.len() > BATCH_SIZE {
                     if ui.add_enabled(self.batch > 0, Button::new("‹")).clicked() {
                         self.batch -= 1;
                         self.build(b, false)
                     }
-                    ui.label(format!("{}/{}", self.batch + 1, self.layout.len().div_ceil(30)));
-                    if ui.add_enabled((self.batch + 1) * 30 < self.layout.len(), Button::new("›")).clicked() {
+                    ui.label(format!("{}/{}", self.batch + 1, self.layout.len().div_ceil(BATCH_SIZE)));
+                    if ui.add_enabled((self.batch + 1) * BATCH_SIZE < self.layout.len(), Button::new(tr!("Продолжить ›","Continue ›"))).clicked() {
                         self.batch += 1;
                         self.build(b, false)
                     }
                 }
             });
         });
-        self.visible = open && !changed && !modal.should_close();
+        self.visible = open && (!changed || continuing) && !modal.should_close();
         if !self.visible {
             self.pending = None;
         }
@@ -552,4 +574,27 @@ fn order_review() {
     }
     q["chapters"][1]["name"] = json!("Opening Credits");
     assert!(parse(&r.to_string(), &q).unwrap().changes[0].blocked);
+}
+
+#[test]
+fn long_book_reply() {
+    let mut q: Value = serde_json::from_str(include_str!("../web/example.json")).unwrap();
+    let mut r: Value = serde_json::from_str(include_str!("../web/reply.json")).unwrap();
+    q["count"] = json!(600);
+    r["count"] = json!(600);
+    for (batch, n) in [(1, 256), (2, 256), (3, 88)] {
+        let positions = ((batch - 1) * 256 + 1)..=((batch - 1) * 256 + n);
+        q["batch"] = json!(batch);
+        r["batch"] = json!(batch);
+        q["chapters"] = json!(positions
+            .clone()
+            .map(|i| json!({"position":i,"id":format!("c0-{}",i-1),"seconds":120}))
+            .collect::<Vec<_>>());
+        r["changes"]=json!(positions.map(|i|json!({"position":i,"id":format!("c0-{}",i-1),"duration":120,"value":format!("Title {i}"),"reason":"a".repeat(180),"source":"https://example.org/audio"})).collect::<Vec<_>>());
+        let parsed = parse(&r.to_string(), &q).unwrap();
+        assert_eq!(parsed.changes.len(), n);
+        assert!(parsed.changes.iter().all(|c| !c.blocked));
+        r["batch"] = json!(batch + 1);
+        assert!(parse(&r.to_string(), &q).is_none());
+    }
 }

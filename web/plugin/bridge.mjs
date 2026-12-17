@@ -7,6 +7,7 @@ import {
   safeTag,
   notices,
   coverage,
+  size,
   ReplyError,
 } from "../metadata.js";
 const key = () => randomBytes(32).toString("hex");
@@ -93,11 +94,11 @@ function validate(q) {
     duration(q.book.seconds) &&
       Object.entries(q.book).every(([k, v]) => k === "seconds" || safeTag(v)),
   );
-  const offset = (q.batch - 1) * 30;
+  const offset = (q.batch - 1) * size;
   requireThat(
     Array.isArray(q.chapters) &&
       q.chapters.length > 0 &&
-      q.chapters.length === Math.min(30, q.count - offset),
+      q.chapters.length === Math.min(size, q.count - offset),
   );
   const seen = new Set();
   q.chapters.forEach((c, i) => {
@@ -170,7 +171,7 @@ export function bridge(now = Date.now) {
       ...header,
       changes: changes.map(({ mismatch, ...c }) => c),
     });
-    if (Buffer.byteLength(canonical) > 65536)
+    if (Buffer.byteLength(canonical) > 1048576)
       throw new ReplyError(
         "Reply too large. Shorten the explanations.",
         "Сократите объяснения.",
@@ -190,7 +191,7 @@ export function bridge(now = Date.now) {
           out.result = {
             protocolVersion: "2025-11-25",
             capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "booksplice-local", version: "0.1.9" },
+            serverInfo: { name: "booksplice-local", version: "0.1.10" },
           };
           break;
         case "ping":

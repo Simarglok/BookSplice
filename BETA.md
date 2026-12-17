@@ -1,10 +1,11 @@
-## BookSplice 0.4.0 Beta 5
+## BookSplice 0.4.0 Beta 6
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Search up to 256 tracks per request. Long books continue in numbered batches. Web links adapt to the size of shared titles. Select matching tracks within one second or select all eligible changes, then review before applying.
 - Ask ChatGPT to validate its reply before sending. Web replies use one JSON code block. BookSplice can restore missing array brackets around a list of suggestions and reports missing track numbers and timing discrepancies by batch.
-- Matching fields now appear separately from chapter warnings and import errors. If verified timings are missing, review chapter candidates from a matching table of contents. Order-only suggestions require individual selection. No audio boundaries are changed.
-- Web 7 and Desktop plugin 0.1.9 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
+- Matching fields now appear separately from chapter warnings and import errors. If verified timings are missing, review chapter candidates from a matching table of contents. Order-only suggestions are excluded from matching tracks. No audio boundaries are changed.
+- Web 8 and Desktop plugin 0.1.10 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
 - Search checks full narrator credits even without a verified chapter list. Update the plugin from the metadata dialog on desktop.
 - Browse covers by edition and language in Open Library. Audio editions come first. Check publisher, date and image size before choosing. Images may load from Internet Archive.
 - Preview a square cover with a soft background or an adjustable crop, or keep the original. Select Edit to adjust a cover from your device.
@@ -23,11 +24,13 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
+До 256 дорожек за запрос. Для длинных книг доступны следующие части. Веб-версия учитывает размер ссылки. Можно выбрать совпадения с допуском в секунду или все доступные правки. Проверьте выбранное перед применением.
+
 ChatGPT получает инструкцию проверить JSON перед отправкой. Веб-версия запрашивает один блок кода. BookSplice восстанавливает пропущенные скобки массива предложений и показывает пропуски и расхождения времени по каждой части.
 
-Совпадения показаны отдельно от предупреждений и ошибок. Если нет подтверждённых длительностей, можно сверить названия по оглавлению. Такие предложения нужно выбирать вручную. Границы глав не меняются.
+Совпадения показаны отдельно от предупреждений и ошибок. Если нет подтверждённых длительностей, можно сверить названия по оглавлению. Такие предложения не входят в выбор совпадений. Границы глав не меняются.
 
-Web 7 и плагин 0.1.9 распознают типографские кавычки и одиночное предложение вместо массива. Ошибочные строки пропускаются с объяснением. Запрос, версия книги и номер части должны совпадать. Поиск проверяет всех чтецов даже без списка глав. На компьютере обновите плагин в окне поиска метаданных.
+Web 8 и плагин 0.1.10 распознают типографские кавычки и одиночное предложение вместо массива. Ошибочные строки пропускаются с объяснением. Запрос, версия книги и номер части должны совпадать. Поиск проверяет всех чтецов даже без списка глав. На компьютере обновите плагин в окне поиска метаданных.
 
 В галерее обложек доступны фильтры по формату и языку. Сначала показаны аудиоиздания. Изображения могут загружаться из Internet Archive. Выберите квадрат с размытым фоном, измените положение кадра или сохраните оригинал. Кнопка «Правка» доступна и для своей обложки. Поиск охватывает до 50 изданий произведения.
 

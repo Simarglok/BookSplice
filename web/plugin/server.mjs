@@ -31,7 +31,7 @@ export function local(plugin, port = 0) {
         const chunks = [];
         for await (const chunk of req) {
           size += chunk.length;
-          if (size > 98304) throw Error();
+          if (size > 524288) throw Error();
           chunks.push(chunk);
         }
         const data = state.client(

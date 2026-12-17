@@ -99,7 +99,7 @@ test("mobile quotes, a single edit and an unknown total", () => {
     /Duplicate/,
   );
   assert.throws(() => parse(raw.slice(0, -1), req), /Invalid JSON/);
-  assert.throws(() => parse(" ".repeat(65537), req), /64 KiB/);
+  assert.throws(() => parse(" ".repeat(262145), req), /256 KiB/);
 });
 test("Keep only independent valid edits and reject ambiguous identities", () => {
   const [chapter, narrator] = good.changes;
@@ -165,7 +165,7 @@ test("order suggestions need an explicit basis, the same track and a safe source
   assert.equal(parse(raw, q).changes[0].mismatch, false);
   assert.throws(() => parse(raw, req));
   assert.match(prompt(q, false), /table of contents/);
-  assert.match(prompt(q, false), /"basis":"order"/);
+  assert.match(prompt(q, false), /null,"alignment reason"/);
 });
 test("validate before answering, with different delivery formats", () => {
   for (const ru of [false, true]) {
@@ -205,14 +205,12 @@ test("coverage ignores book fields and unsupported claims in note", () => {
   const q = { ...req, count: 106, chapters };
   const changes = [
     good.changes[1],
-    ...chapters
-      .slice(0, 17)
-      .map(({ id, position }) => ({
-        ...good.changes[0],
-        id,
-        position,
-        duration: position === 1 ? 2382 : 2392,
-      })),
+    ...chapters.slice(0, 17).map(({ id, position }) => ({
+      ...good.changes[0],
+      id,
+      position,
+      duration: position === 1 ? 2382 : 2392,
+    })),
   ];
   const raw = JSON.stringify({
     ...good,
@@ -234,4 +232,82 @@ test("coverage ignores book fields and unsupported claims in note", () => {
     ),
     /31–32, 34/,
   );
+});
+
+import { batches, requestURL } from "./metadata.js";
+const longBook = (n) => ({
+  ...req,
+  count: n,
+  chapters: Array.from({ length: n }, (_, i) => ({
+    id: "c0-" + i,
+    position: i + 1,
+    seconds: 1200,
+    name: String(i + 1).padStart(3, "0") + ".Example",
+  })),
+});
+test("compact links retain global positions across 256-track boundaries", () => {
+  for (const n of [31, 106, 256, 257, 512, 600])
+    for (const ru of [true, false]) {
+      const q = longBook(n),
+        parts = batches(q, ru);
+      assert.equal(parts.length, Math.ceil(n / 256));
+      assert.deepEqual(
+        parts.flatMap((x) => x.chapters),
+        q.chapters,
+      );
+      for (const [i, part] of parts.entries()) {
+        const p = prompt(part, ru),
+          wire = JSON.parse(p.split("\n").at(-1));
+        assert.ok(requestURL(p).length <= 8000);
+        assert.equal(wire.first, 1 + i * 256);
+        assert.equal(wire.last, Math.min(n, (i + 1) * 256));
+        assert.equal(wire.seconds.length, part.chapters.length);
+        assert.equal(wire.batch, i + 1);
+      }
+    }
+  const q = longBook(106);
+  q.chapters.forEach((c, i) => (c.name = "Длинное название ".repeat(8) + i));
+  const parts = batches(q, true);
+  assert.ok(parts.length > 1);
+  assert.deepEqual(parts, batches(q, false));
+  assert.deepEqual(
+    parts.flatMap((x) => x.chapters),
+    q.chapters,
+  );
+  assert.ok(parts.every((x) => requestURL(prompt(x, true)).length <= 8000));
+});
+test("shared evidence, duplicates, invalid URLs and stale replies", () => {
+  const [first, second] = batches(longBook(257), false);
+  const payload = {
+    ...good,
+    count: 257,
+    trackSource: "https://example.org/toc",
+    trackReason: "Index",
+    changes: first.chapters.map((c) => [
+      c.position,
+      "Chapter " + c.position,
+      1200,
+    ]),
+  };
+  const read = (q, patch = {}) =>
+    parse(JSON.stringify({ ...payload, ...patch }), q);
+  assert.equal(read(first).changes.length, 256);
+  assert.throws(() => read(first, { trackSource: "javascript:bad" }));
+  assert.throws(() =>
+    read(first, {
+      changes: [
+        [1, "A", 1200],
+        [1, "B", 1200],
+      ],
+    }),
+  );
+  assert.throws(() => read(second));
+  assert.throws(() => read(second, { batch: 2, changes: [[1, "A", 1200]] }));
+  const result = read(second, {
+    batch: 2,
+    changes: [[257, "Finale", null, "Contents"]],
+  });
+  assert.equal(result.changes[0].id, "c0-256");
+  assert.equal(result.changes[0].basis, "order");
+  assert.equal(result.changes[0].source, payload.trackSource);
 });

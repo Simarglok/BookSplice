@@ -134,3 +134,46 @@ test("order-only proposals reach desktop without invented timings", () => {
   assert.match(result.coverage, /1 of 3/);
   assert.deepEqual(JSON.parse(result.reply), payload);
 });
+test("desktop accepts 256 compact rows and a final partial batch", () => {
+  const { rpc, client } = bridge();
+  for (const batch of [1, 2]) {
+    const request = {
+      ...example,
+      request: crypto.randomUUID(),
+      revision: crypto.randomUUID(),
+      batch,
+      count: 257,
+      chapters: Array.from({ length: batch === 1 ? 256 : 1 }, (_, i) => ({
+        id: "c0-" + (i + (batch - 1) * 256),
+        position: i + 1 + (batch - 1) * 256,
+        seconds: 120,
+      })),
+    };
+    const job = client("start", { request });
+    const tool = (name, args) =>
+      rpc({
+        id: 1,
+        method: "tools/call",
+        params: { name: "booksplice." + name, arguments: args },
+      }).result;
+    const message = tool("claim", { pair: job.pair }).content[0].text;
+    const ticket = message.match(/ticket ([a-f0-9]{64})/)[1];
+    const payload = {
+      ...reply,
+      request: request.request,
+      revision: request.revision,
+      batch,
+      count: 257,
+      trackSource: "https://example.org/index",
+      trackReason: "A".repeat(190),
+      changes: request.chapters.map((c) => [c.position, "Title", 120]),
+    };
+    assert.ok(
+      !tool("submit", { ticket, reply: JSON.stringify(payload) }).isError,
+    );
+    const r = JSON.parse(client("result", job).reply);
+    assert.equal(r.changes.length, request.chapters.length);
+    assert.equal(r.changes.at(-1).id, request.chapters.at(-1).id);
+    assert.ok(!("trackSource" in r));
+  }
+});

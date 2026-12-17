@@ -25,7 +25,7 @@ write(path.join(dir, ".agents/plugins/marketplace.json"), {
 write(path.join(plugin, "plugin.json"), {
   $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   name: "booksplice",
-  version: "0.1.9",
+  version: "0.1.10",
   description: "Find audiobook metadata for review in local BookSplice.",
   extensions: { "com.openai": { requires_local_executor: true } },
 });

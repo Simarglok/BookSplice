@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="b90501c1896e0159" lang="en">
+<html data-build="e47aa56b52dfc731" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -333,16 +333,25 @@
           target="_blank"
         ></a>
       </div>
-      <textarea id="response" rows="4" maxlength="65537"></textarea>
+      <textarea id="response" rows="4" maxlength="262145"></textarea>
       <div class="tools">
         <button id="readResponse"></button><button id="loadResponse"></button>
         <input type="file" hidden id="responseFile" accept=".json,.txt" />
       </div>
       <p role="status" id="feedback"></p>
       <div id="changes"></div>
+      <div id="reviewBar">
+        <div id="bulk" hidden>
+          <button id="matching"></button><button id="allEdits"></button
+          ><button id="none"></button>
+        </div>
+        <div class="tools">
+          <button class="primary" id="applyChanges"></button
+          ><button id="continueBatch" hidden></button>
+        </div>
+      </div>
       <div class="tools">
-        <button class="primary" id="applyChanges"></button
-        ><button id="undoChanges"></button><button id="forget"></button>
+        <button id="undoChanges"></button><button id="forget"></button>
       </div>
     </dialog>
     <script src="picker.js"></script>

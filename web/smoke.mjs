@@ -400,7 +400,7 @@ try {
     );
   // Simulate a long book without reading any local library files.
   await p.reload();
-  const parts = Array.from({ length: 31 }, (_, i) => ({
+  const parts = Array.from({ length: 257 }, (_, i) => ({
     name: String(i).padStart(2, "0") + ".mp3",
     mimeType: "audio/mpeg",
     buffer: fs.readFileSync(tmp + "/1.mp3"),
@@ -414,11 +414,38 @@ try {
       (await p.inputValue("#request")).split(String.fromCharCode(10)).pop(),
     );
   const firstBatch = await getRequest();
-  assert.equal(firstBatch.chapters.length, 30);
-  await p.click("#next");
+  assert.equal(firstBatch.last, 256);
+  {
+    const { v, request: requestId, revision: rev, batch, count } = firstBatch;
+    const raw = JSON.stringify({
+      v,
+      request: requestId,
+      revision: rev,
+      batch,
+      count,
+      trackSource: "https://example.org/toc",
+      trackReason: "Table",
+      changes: firstBatch.seconds.map((d, i) =>
+        i === 0
+          ? [1, "Candidate", null, "Order"]
+          : [i + 1, "Track " + (i + 1), i === 1 ? d + 100 : d],
+      ),
+    });
+    await p.fill("#response", raw);
+    await p.click("#readResponse");
+    await p.click("#matching");
+    assert.equal(await p.locator("#changes input:checked").count(), 254);
+    await p.click("#allEdits");
+    assert.equal(await p.locator("#changes input:checked").count(), 255);
+    await p.click("#none");
+    assert.ok(await p.isDisabled("#applyChanges"));
+    await p.click("#matching");
+    await p.click("#applyChanges");
+  }
   const last = await getRequest();
-  assert.equal(last.chapters[0].position, 31);
-  assert.equal(last.chapters[0].id, "c30-0");
+  assert.equal(last.first, 257);
+  assert.equal(last.last, 257);
+  assert.match(await p.innerText("#accepted"), /254/);
   assert.equal(last.request, firstBatch.request);
   await p.click("#closeExchange");
   await p.fill("#author", "Local correction");
@@ -429,7 +456,7 @@ try {
     request: last.request,
     revision: last.revision,
     batch: 2,
-    count: 31,
+    count: 257,
     changes: [{ ...change, id: "author", value: "Other" }],
   });
   await p.fill("#response", conflict);

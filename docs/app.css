@@ -962,3 +962,36 @@ footer {
 #updateStatus:empty {
   display: none;
 }
+
+#reviewBar {
+  position: sticky;
+  bottom: -1px;
+  background: white;
+  border-top: 1px solid #d5e2df;
+  padding: 6px 0;
+  z-index: 2;
+}
+#bulk:not([hidden]) {
+  display: flex;
+  gap: 5px;
+}
+#bulk button {
+  flex: 1;
+  font-size: 14px;
+  padding: 5px;
+}
+#reviewBar .tools {
+  margin: 4px 0 0;
+}
+#reviewBar .tools button {
+  flex: 1;
+  padding: 5px;
+}
+#exchange {
+  scroll-padding-bottom: 145px;
+}
+@media (max-height: 450px) {
+  #reviewBar {
+    position: static;
+  }
+}

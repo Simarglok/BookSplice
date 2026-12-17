@@ -2,7 +2,9 @@ import {
   keys,
   valid,
   safeTag,
-  size,
+  batches,
+  requestURL,
+  linkLimit,
   timeline,
   prompt,
   parse,
@@ -48,6 +50,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     names = {},
     history = [],
     batch = 0,
+    pages = [],
     request,
     rows = [],
     generation = 0;
@@ -100,7 +103,9 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     $("changes").replaceChildren();
     feedback.textContent = "";
     delete feedback.dataset.state;
-    $("applyChanges").disabled = true;
+    $("bulk").hidden = true;
+    $("continueBatch").hidden = true;
+    updateSelection();
     $("undoChanges").disabled = !history.length;
   }
   function option(id, en, ru, checked) {
@@ -113,7 +118,10 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     $("options").append(l);
     box.onchange = () => {
       session.flags[id] = box.checked;
-      if (id !== "restore") session.request = uid();
+      if (id !== "restore") {
+        session.request = uid();
+        batch = 0;
+      }
       build();
     };
   }
@@ -129,34 +137,37 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         if (v != null && safeTag(String(v))) book[k] = String(v);
     if (flags.time)
       book.seconds = Math.round(files.reduce((n, t) => n + t.seconds, 0));
-    const chapters = layout
-      .slice(batch * size, (batch + 1) * size)
-      .map((c, i) => {
-        const name = session.names[c.id] ?? c.name;
-        return {
-          id: c.id,
-          position: batch * size + i + 1,
-          ...(flags.time ? { seconds: Math.round(c.seconds) } : {}),
-          ...(flags.names && safeTag(name) && (flags.files || !fromFile(name))
-            ? { name }
-            : {}),
-        };
-      });
-    request = {
-      v: 1,
-      request: session.request,
-      revision: session.revision,
-      batch: batch + 1,
-      book,
-      count: layout.length,
-      chapters,
-    };
-    output.value = prompt(request, document.documentElement.lang === "ru");
-    const destination =
-      "https://chatgpt.com/?q=" + encodeURIComponent(output.value);
+    const chapters = layout.map((c, i) => {
+      const name = session.names[c.id] ?? c.name;
+      return {
+        id: c.id,
+        position: i + 1,
+        ...(flags.time ? { seconds: Math.round(c.seconds) } : {}),
+        ...(flags.names && safeTag(name) && (flags.files || !fromFile(name))
+          ? { name }
+          : {}),
+      };
+    });
+    const ru = document.documentElement.lang === "ru";
+    pages = batches(
+      {
+        v: 1,
+        request: session.request,
+        revision: session.revision,
+        batch: batch + 1,
+        book,
+        count: layout.length,
+        chapters,
+      },
+      ru,
+    );
+    batch = Math.min(batch, pages.length - 1);
+    request = pages[batch];
+    output.value = prompt(request, ru);
+    const destination = requestURL(output.value);
     const link = $("sendToChat");
     // Keep the tap a real universal-link navigation. Never truncate a request.
-    const fits = destination.length <= 8000;
+    const fits = destination.length <= linkLimit;
     link.hidden = !fits;
     link.textContent = say("Open with request ↗", "Открыть с запросом ↗");
     if (fits) link.href = destination;
@@ -168,12 +179,28 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       );
     }
     $("previous").disabled = !batch;
-    $("next").disabled = (batch + 1) * size >= layout.length;
+    $("next").disabled = !pages[batch + 1];
     $("batch").textContent =
-      batch + 1 + " / " + Math.ceil(layout.length / size);
+      batch +
+      1 +
+      " / " +
+      pages.length +
+      " · " +
+      range(request) +
+      " / " +
+      layout.length;
+    $("accepted").textContent =
+      say("Renamed tracks", "Переименовано дорожек") +
+      " · " +
+      Object.keys(names).length +
+      " / " +
+      layout.length;
     if (flags.restore) {
       try {
-        localStorage.setItem(storage, JSON.stringify({ ...session, batch }));
+        localStorage.setItem(
+          storage,
+          JSON.stringify({ ...session, batch, format: 2 }),
+        );
       } catch {
         feedback.textContent = say(
           "Cannot save draft",
@@ -218,7 +245,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         draft.names &&
         Number.isInteger(draft.batch) &&
         draft.batch >= 0 &&
-        draft.batch * size < layout.length &&
+        draft.batch < layout.length &&
+        draft.format === 2 &&
         confirm(
           say(
             "Restore the pending request for these files?",
@@ -259,6 +287,9 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       ["saveRequest", "Save TXT", "Сохранить TXT"],
       ["readResponse", "Preview", "Сравнить"],
       ["loadResponse", "Import file", "Из файла"],
+      ["matching", "Select matches", "Совпавшие"],
+      ["allEdits", "Select all", "Выбрать все"],
+      ["none", "Clear", "Снять все"],
       ["applyChanges", "Apply selected", "Применить выбранное"],
       ["undoChanges", "Undo", "Отменить правки"],
       ["forget", "New request", "Новый запрос"],
@@ -286,13 +317,11 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       ],
     ])
       option(k, en, ru, !!session.flags[k]);
-    $("accepted").textContent = Object.entries(names)
-      .map(([id, v]) => label(id) + " → " + v)
-      .join(" · ");
     const previous = input.value;
     build();
     input.value = previous;
     dialog.showModal();
+    dialog.scrollTop = 0;
   };
   $("closeExchange").onclick = () => dialog.close();
   $("forget").onclick = () => {
@@ -349,9 +378,12 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     const f = e.target.files[0];
     e.target.value = "";
     if (!f) return;
-    if (f.size > 65536)
+    if (f.size > 262144)
       return invalid(
-        new ReplyError("JSON file exceeds 64 KiB.", "Файл JSON больше 64 КиБ."),
+        new ReplyError(
+          "JSON file exceeds 256 KiB.",
+          "Файл JSON больше 256 КиБ.",
+        ),
       );
     try {
       input.value = await f.text();
@@ -449,9 +481,26 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         reason.append(badge, c.reason, " ", link);
         row.append(l, edit, reason);
         $("changes").append(row);
-        rows.push({ id: c.id, old, box, edit });
-        box.onchange = () =>
-          ($("applyChanges").disabled = !rows.some((x) => x.box.checked));
+        rows.push({
+          id: c.id,
+          old,
+          box,
+          edit,
+          match:
+            !!seconds &&
+            !!c.duration &&
+            !order &&
+            delta <= 1 &&
+            r.count === layout.length,
+        });
+        box.onchange = updateSelection;
+      }
+      $("bulk").hidden = !rows.some((x) => !x.box.disabled);
+      updateSelection();
+      if (pages[batch + 1]) {
+        $("continueBatch").hidden = false;
+        $("continueBatch").textContent =
+          say("Continue", "Продолжить") + " · " + range(pages[batch + 1]);
       }
       const available = rows.some((x) => !x.box.disabled);
       const unchanged = matched.length && !rows.length;
@@ -512,6 +561,32 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       invalid(error);
     }
   }
+  function range(q) {
+    return q.chapters[0].position + "–" + q.chapters.at(-1).position;
+  }
+  function updateSelection() {
+    const count = rows.filter((x) => x.box.checked && !x.box.disabled).length;
+    $("applyChanges").disabled = !count;
+    $("applyChanges").textContent =
+      say("Apply selected", "Применить выбранное") + " (" + count + ")";
+    $("matching").disabled = !rows.some((x) => x.match && !x.box.disabled);
+    $("continueBatch").disabled = !!count;
+  }
+  for (const mode of ["matching", "allEdits", "none"])
+    $(mode).onclick = () => {
+      for (const x of rows)
+        x.box.checked =
+          !x.box.disabled &&
+          (mode === "allEdits" || (mode === "matching" && x.match));
+      updateSelection();
+    };
+  $("continueBatch").onclick = () => {
+    if (pages[batch + 1]) {
+      batch++;
+      build();
+      dialog.scrollTop = 0;
+    }
+  };
   $("readResponse").onclick = preview;
   $("applyChanges").onclick = () => {
     const changes = rows
@@ -533,7 +608,12 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     for (const c of changes) write(c.id, c.value);
     reset();
     render();
-    dialog.close();
+    input.value = "";
+    if (pages[batch + 1]) {
+      batch++;
+      build();
+      dialog.scrollTop = 0;
+    } else dialog.close();
   };
   $("undoChanges").onclick = () => {
     if (!history.length || !editable()) return;
