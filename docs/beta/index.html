@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="90c49773c96b1ac4" lang="en">
+<html data-build="bdb98b31fedd4f0f" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -232,9 +232,9 @@
         </button>
       </section>
       <footer>
-        <span>BookSplice 0.4.0-beta.6 · Web 8</span
+        <span>BookSplice 0.4.0-beta.7 · Web 9</span
         ><a
-          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.6"
+          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.7"
           data-t="native"
           target="_blank"
           rel="noopener"
@@ -321,7 +321,7 @@
       <div id="options"></div>
       <div class="tools">
         <button id="previous">‹</button><span id="batch"></span
-        ><button id="next">›</button>
+        ><button id="next">›</button><button id="splitBatch" hidden></button>
       </div>
       <textarea id="request" rows="5" readonly></textarea>
       <div class="tools">
@@ -352,7 +352,8 @@
         </div>
       </div>
       <div class="tools">
-        <button id="undoChanges"></button><button id="forget"></button>
+        <button id="gaps" hidden></button><button id="undoChanges"></button
+        ><button id="forget"></button>
       </div>
     </dialog>
     <script src="picker.js"></script>
