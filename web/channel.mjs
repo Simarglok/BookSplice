@@ -35,5 +35,5 @@ if (process.argv.includes("--beta")) {
       .readFileSync(path.join(base, "../docs/beta/sw.js"), "utf8")
       .match(/const files = (\[.*?\]);/)[1],
   );
-  channel(true, [...new Set([...files, "updates.js"])]);
+  channel(true, [...new Set([...files, "updates.js", "covers.js"])]);
 }

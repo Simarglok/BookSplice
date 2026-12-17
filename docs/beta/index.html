@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="a066f1cb195bed20" lang="en">
+<html data-build="1639916dc489b376" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -88,6 +88,12 @@
             ></span>
           </button>
           <div id="coverActions">
+            <button
+              class="link"
+              id="editCover"
+              hidden
+              data-t="editCover"
+            ></button>
             <button class="link" id="findCover" data-t="findCover"></button>
             <button
               id="clearCover"
@@ -226,9 +232,9 @@
         </button>
       </section>
       <footer>
-        <span>BookSplice 0.4.0-beta.1 · Web 3</span
+        <span>BookSplice 0.4.0-beta.2 · Web 4</span
         ><a
-          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.1"
+          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.2"
           data-t="native"
           target="_blank"
           rel="noopener"
@@ -271,8 +277,39 @@
         />
         <button class="primary" data-t="search"></button>
       </form>
+      <select id="coverWork" aria-label="Book / Книга" hidden></select>
+      <div id="coverFilters" hidden>
+        <select id="coverFormat" aria-label="Edition / Издание">
+          <option value="" data-t="allFormats"></option>
+          <option value="audio" data-t="audioOnly"></option>
+          <option value="print" data-t="printOnly"></option>
+        </select>
+        <select id="coverLanguage" aria-label="Language / Язык"></select>
+      </div>
       <p id="coverStatus" role="status"></p>
       <div id="coverResults"></div>
+      <button id="coverMore" hidden data-t="moreCovers"></button>
+    </dialog>
+    <dialog id="coverEditor" aria-labelledby="previewHeading">
+      <header>
+        <strong id="previewHeading" data-t="previewCover"></strong
+        ><button id="coverBack" data-t="backCover"></button>
+      </header>
+      <p id="coverDetails"></p>
+      <canvas id="coverCanvas"></canvas>
+      <select id="coverMode" aria-label="Layout / Компоновка">
+        <option value="blur" data-t="blurCover"></option>
+        <option value="crop" data-t="cropCover"></option>
+        <option value="original" data-t="originalCover"></option>
+      </select>
+      <label hidden
+        ><span data-t="positionCover"></span
+        ><input type="range" min="0" max="100" id="coverOffset"
+      /></label>
+      <footer>
+        <span id="coverDimensions"></span
+        ><button id="coverApply" class="primary" data-t="applyImage"></button>
+      </footer>
     </dialog>
     <dialog id="exchange" aria-labelledby="exchangeTitle">
       <header>
@@ -290,7 +327,12 @@
       <div class="tools">
         <button id="copyRequest"></button><button id="saveRequest"></button>
         <a id="sendToChat" rel="noopener noreferrer" target="_blank"></a>
-        <a id="openChatApp" href="https://chatgpt.com/open-app" rel="noopener noreferrer" target="_blank"></a>
+        <a
+          id="openChatApp"
+          href="https://chatgpt.com/open-app"
+          rel="noopener noreferrer"
+          target="_blank"
+        ></a>
       </div>
       <textarea id="response" rows="4" maxlength="65537"></textarea>
       <div class="tools">
