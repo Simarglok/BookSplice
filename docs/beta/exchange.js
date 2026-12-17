@@ -1,0 +1,439 @@
+import {
+  keys,
+  valid,
+  safeTag,
+  size,
+  timeline,
+  prompt,
+  parse,
+} from "./metadata.js";
+const $ = (id) => document.getElementById(id);
+const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
+const storage = "beta-booksplice-request-v1";
+const uid = () => crypto.randomUUID();
+async function fingerprint(files) {
+  const list = await Promise.all(
+    files.map(async (t) => {
+      const f = t.file;
+      const sample = new Blob([f.slice(0, 4096), f.slice(-4096)]);
+      return [
+        f.name,
+        f.size,
+        f.lastModified,
+        t.chapters,
+        Array.from(
+          new Uint8Array(
+            await crypto.subtle.digest("SHA-256", await sample.arrayBuffer()),
+          ),
+        ),
+      ];
+    }),
+  );
+  return Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify(list)),
+      ),
+    ),
+  ).join(".");
+}
+export function exchange({ tracks, editable, render, tr, duration }) {
+  let session,
+    layout = [],
+    names = {},
+    history = [],
+    batch = 0,
+    request,
+    rows = [],
+    generation = 0;
+  const dialog = $("exchange"),
+    input = $("response"),
+    output = $("request"),
+    feedback = $("feedback");
+  const values = () => Object.fromEntries(keys.map((k) => [k, $(k).value]));
+  const current = (id) =>
+    keys.includes(id)
+      ? $(id).value
+      : (names[id] ?? layout.find((x) => x.id === id).name);
+  const write = (id, v) => {
+    if (keys.includes(id)) $(id).value = v;
+    else if (layout.find((x) => x.id === id)?.name === v) delete names[id];
+    else names[id] = v;
+  };
+  const label = (id) =>
+    keys.includes(id)
+      ? tr(id)
+      : "#" +
+        (layout.findIndex((x) => x.id === id) + 1) +
+        " · " +
+        duration(Math.round(layout.find((x) => x.id === id).start));
+  function sync(busy) {
+    $("lookup").hidden = !tracks().length || !!busy;
+    $("lookup").textContent =
+      say("Find metadata with ChatGPT", "Найти метаданные через ChatGPT") +
+      (history.length ? " ✓" : "");
+  }
+  function forget() {
+    try {
+      localStorage.removeItem(storage);
+    } catch {}
+  }
+  function clear() {
+    generation++;
+    forget();
+    session = null;
+    names = {};
+    layout = [];
+    history = [];
+    batch = 0;
+    input.value = output.value = "";
+    dialog.close();
+    reset();
+  }
+  function reset() {
+    rows = [];
+    $("changes").replaceChildren();
+    feedback.textContent = "";
+    $("applyChanges").disabled = true;
+    $("undoChanges").disabled = !history.length;
+  }
+  function option(id, en, ru, checked) {
+    const box = document.createElement("input"),
+      l = document.createElement("label");
+    box.type = "checkbox";
+    box.id = "send-" + id;
+    box.checked = checked;
+    l.append(box, say(en, ru));
+    $("options").append(l);
+    box.onchange = () => {
+      session.flags[id] = box.checked;
+      if (id !== "restore") session.request = uid();
+      build();
+    };
+  }
+  function build() {
+    reset();
+    input.value = "";
+    const { flags, base } = session,
+      files = tracks(),
+      book = {};
+    for (const k of keys) if (flags[k] && safeTag(base[k])) book[k] = base[k];
+    if (flags.hints)
+      for (const [k, v] of Object.entries(files[0].hints || {}))
+        if (v != null && safeTag(String(v))) book[k] = String(v);
+    if (flags.time)
+      book.seconds = Math.round(files.reduce((n, t) => n + t.seconds, 0));
+    const chapters = layout
+      .slice(batch * size, (batch + 1) * size)
+      .map((c, i) => {
+        const name = session.names[c.id] ?? c.name;
+        return {
+          id: c.id,
+          position: batch * size + i + 1,
+          ...(flags.time ? { seconds: Math.round(c.seconds) } : {}),
+          ...(flags.names && safeTag(name) && (flags.files || !fromFile(name))
+            ? { name }
+            : {}),
+        };
+      });
+    request = {
+      v: 1,
+      request: session.request,
+      revision: session.revision,
+      batch: batch + 1,
+      book,
+      count: layout.length,
+      chapters,
+    };
+    output.value = prompt(request, document.documentElement.lang === "ru");
+    $("previous").disabled = !batch;
+    $("next").disabled = (batch + 1) * size >= layout.length;
+    $("batch").textContent =
+      batch + 1 + " / " + Math.ceil(layout.length / size);
+    if (flags.restore) {
+      try {
+        localStorage.setItem(storage, JSON.stringify({ ...session, batch }));
+      } catch {
+        feedback.textContent = say(
+          "Cannot save draft",
+          "Не удалось сохранить черновик",
+        );
+      }
+    } else forget();
+  }
+  function fromFile(s) {
+    return tracks().some(
+      (t) =>
+        t.stem === s ||
+        t.file.webkitRelativePath.split("/").slice(0, -1).includes(s),
+    );
+  }
+  $("lookup").onclick = async () => {
+    const token = ++generation;
+    if (!session) {
+      let hash;
+      try {
+        hash = await fingerprint(tracks());
+      } catch {
+        if (token === generation)
+          alert(
+            say(
+              "Cannot verify these files. Select them again.",
+              "Не удалось проверить файлы. Выберите их снова.",
+            ),
+          );
+        return;
+      }
+      if (token !== generation || $("lookup").hidden) return;
+      layout = timeline(tracks());
+      let draft;
+      try {
+        draft = JSON.parse(localStorage.getItem(storage));
+      } catch {}
+      if (
+        draft?.hash === hash &&
+        draft.flags?.restore &&
+        draft.base &&
+        draft.names &&
+        Number.isInteger(draft.batch) &&
+        draft.batch >= 0 &&
+        draft.batch * size < layout.length &&
+        confirm(
+          say(
+            "Restore the pending request for these files?",
+            "Восстановить запрос для этих файлов?",
+          ),
+        )
+      ) {
+        session = draft;
+        batch = draft.batch;
+      } else
+        session = {
+          hash,
+          request: uid(),
+          revision: uid(),
+          base: values(),
+          names: { ...names },
+          flags: {
+            title: !fromFile($("title").value),
+            author: !fromFile($("author").value),
+            narrator: !fromFile($("narrator").value),
+            hints: true,
+            time: true,
+            names: true,
+          },
+        };
+    }
+    $("exchangeTitle").textContent = $("lookup").textContent;
+    $("instructions").textContent = say(
+      "Review the text, copy it into ChatGPT with web search, then paste the JSON below. Only share tags you trust. No audio or artwork is sent. Start a new request after editing. Changing options invalidates earlier replies.",
+      "Проверьте текст, скопируйте его в ChatGPT с веб-поиском и вставьте JSON ниже. Проверьте теги на личные данные. Аудио и обложка не передаются. После правок начните новый запрос. Смена параметров отменяет прежние ответы.",
+    );
+    for (const [id, en, ru] of [
+      ["copyRequest", "Copy", "Скопировать"],
+      ["saveRequest", "Save TXT", "Сохранить TXT"],
+      ["readResponse", "Preview", "Сравнить"],
+      ["loadResponse", "Import file", "Из файла"],
+      ["applyChanges", "Apply selected", "Применить выбранное"],
+      ["undoChanges", "Undo", "Отменить правки"],
+      ["forget", "New request", "Новый запрос"],
+    ])
+      $(id).textContent = say(en, ru);
+    input.placeholder = say("Paste ChatGPT reply", "Вставьте ответ ChatGPT");
+    output.setAttribute("aria-label", say("Request", "Запрос"));
+    $("closeExchange").setAttribute("aria-label", say("Close", "Закрыть"));
+    $("options").replaceChildren();
+    for (const k of keys) {
+      const l =
+        tr(k) +
+        (fromFile(session.base[k]) ? say(" (filename)", " (имя файла)") : "");
+      option(k, l, l, session.flags[k]);
+    }
+    for (const [k, en, ru] of [
+      ["hints", "Edition tags", "Издание"],
+      ["time", "Durations", "Длительности"],
+      ["names", "Chapter titles", "Названия глав"],
+      ["files", "Include filename titles", "Включить названия из имён файлов"],
+      [
+        "restore",
+        "Save request locally for reopening",
+        "Хранить запрос на устройстве для восстановления",
+      ],
+    ])
+      option(k, en, ru, !!session.flags[k]);
+    $("accepted").textContent = Object.entries(names)
+      .map(([id, v]) => label(id) + " → " + v)
+      .join(" · ");
+    const previous = input.value;
+    build();
+    input.value = previous;
+    dialog.showModal();
+  };
+  $("closeExchange").onclick = () => dialog.close();
+  $("forget").onclick = () => {
+    forget();
+    session = null;
+    input.value = "";
+    batch = 0;
+    dialog.close();
+    $("lookup").click();
+  };
+  $("previous").onclick = () => {
+    batch--;
+    build();
+  };
+  $("next").onclick = () => {
+    batch++;
+    build();
+  };
+  $("copyRequest").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(output.value);
+      feedback.textContent = say("Copied", "Скопировано");
+    } catch {
+      output.select();
+      feedback.textContent = say(
+        "Copy the selected text manually",
+        "Скопируйте выделенный текст вручную",
+      );
+    }
+  };
+  $("saveRequest").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([output.value], { type: "text/plain" }),
+    );
+    a.download = "BookSplice-" + (batch + 1) + ".txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  };
+  const invalid = () => {
+    reset();
+    feedback.textContent = say(
+      "Incomplete, unsafe or unrelated reply. Return the complete JSON for this batch and retry.",
+      "Неполный, небезопасный или чужой ответ. Вставьте полный JSON для этой части и повторите.",
+    );
+  };
+  input.oninput = reset;
+  $("loadResponse").onclick = () => $("responseFile").click();
+  $("responseFile").onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > 65536) return invalid();
+    try {
+      input.value = await f.text();
+      preview();
+    } catch {
+      invalid();
+    }
+  };
+  function preview() {
+    reset();
+    try {
+      const r = parse(input.value, request);
+      const warning = say(
+        "Check edition, roles and order against each source. No changes selected.",
+        "Сверьте издание, роли и порядок с источниками. Ничего не выбрано.",
+      );
+      feedback.textContent = [
+        r.note,
+        r.count !== layout.length
+          ? say(
+              "Chapter count differs or unknown.",
+              "Число глав отличается или неизвестно.",
+            )
+          : "",
+        warning,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      for (const c of r.changes) {
+        const old = current(c.id);
+        if (old === c.value) continue;
+        const conflict =
+          old !==
+          (keys.includes(c.id)
+            ? session.base[c.id]
+            : (session.names[c.id] ?? layout.find((x) => x.id === c.id).name));
+        const row = document.createElement("article"),
+          l = document.createElement("label"),
+          box = document.createElement("input"),
+          edit = document.createElement("input"),
+          reason = document.createElement("div"),
+          link = document.createElement("a");
+        box.type = "checkbox";
+        box.disabled = c.mismatch || conflict;
+        l.append(box, label(c.id) + " · " + (old || "—"));
+        edit.value = c.value;
+        edit.maxLength = 250;
+        edit.disabled = box.disabled;
+        edit.setAttribute("aria-label", label(c.id));
+        link.href = c.source;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = new URL(c.source).hostname;
+        reason.append(
+          conflict
+            ? say(
+                "Local edit. Restart request. ",
+                "Локальная правка. Обновите запрос. ",
+              )
+            : c.mismatch
+              ? say(
+                  "Position or duration unverified. ",
+                  "Порядок или длительность не подтверждены. ",
+                )
+              : "",
+          c.reason,
+          " ",
+          link,
+        );
+        row.append(l, edit, reason);
+        $("changes").append(row);
+        rows.push({ id: c.id, old, box, edit });
+        box.onchange = () =>
+          ($("applyChanges").disabled = !rows.some((x) => x.box.checked));
+      }
+      if (!rows.length)
+        feedback.textContent = [
+          r.note,
+          say("No differences", "Нет отличий"),
+        ].join(" ");
+    } catch {
+      invalid();
+    }
+  }
+  $("readResponse").onclick = preview;
+  $("applyChanges").onclick = () => {
+    const changes = rows
+      .filter((x) => x.box.checked && !x.box.disabled)
+      .map(({ id, old, edit }) => ({ id, old, value: edit.value.trim() }));
+    if (changes.some((x) => current(x.id) !== x.old || !valid(x.value)))
+      return invalid();
+    if (!changes.length || !editable()) return;
+    history.push(changes);
+    if (session.flags.restore) {
+      forget();
+      session.flags.restore = false;
+    }
+    for (const c of changes) write(c.id, c.value);
+    reset();
+    render();
+    dialog.close();
+  };
+  $("undoChanges").onclick = () => {
+    if (!history.length || !editable()) return;
+    for (const c of history.pop())
+      if (current(c.id) === c.value) write(c.id, c.old);
+    reset();
+    render();
+    dialog.close();
+  };
+  return {
+    sync,
+    clear,
+    edits: () => (Object.keys(names).length ? { layout, names } : null),
+  };
+}
