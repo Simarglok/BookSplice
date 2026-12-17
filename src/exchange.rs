@@ -159,6 +159,54 @@ fn parse(raw: &str, q: &Value) -> Option<Reply> {
     Some(r)
 }
 type Values = BTreeMap<String, String>;
+// Compact list such as "3, 7–9, 50". Long lists end with an ellipsis.
+fn ranges(list: &[usize], limit: usize) -> String {
+    let mut spans = vec![];
+    let mut i = 0;
+    while i < list.len() && spans.len() < limit {
+        let start = list[i];
+        while i + 1 < list.len() && list[i + 1] == list[i] + 1 {
+            i += 1
+        }
+        spans.push(if start == list[i] {
+            start.to_string()
+        } else {
+            format!("{start}–{}", list[i])
+        });
+        i += 1
+    }
+    if i < list.len() {
+        spans.push("…".into())
+    }
+    spans.join(", ")
+}
+// Positions per part. Groups come from follow-up or split requests.
+fn pages(len: usize, groups: Option<&Vec<Vec<usize>>>) -> Vec<Vec<usize>> {
+    let all = [(1..=len).collect::<Vec<_>>()];
+    groups
+        .map_or(&all[..], Vec::as_slice)
+        .iter()
+        .flat_map(|g| g.chunks(BATCH_SIZE).map(<[usize]>::to_vec))
+        .filter(|g| !g.is_empty())
+        .collect()
+}
+fn halve(pages: &[Vec<usize>], index: usize) -> Option<Vec<Vec<usize>>> {
+    let page = pages.get(index).filter(|p| p.len() > 1)?;
+    let (a, b) = page.split_at(page.len().div_ceil(2));
+    let mut groups = pages.to_vec();
+    groups.splice(index..=index, [a.to_vec(), b.to_vec()]);
+    Some(groups)
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum State {
+    Matched,
+    Renamed,
+    Review,
+    Missing,
+}
+fn done(s: Option<&State>) -> bool {
+    matches!(s, Some(State::Matched | State::Renamed))
+}
 #[derive(Default)]
 pub struct Exchange {
     pub(crate) visible: bool,
@@ -176,6 +224,8 @@ pub struct Exchange {
     coverage: Option<String>,
     error: bool,
     undo: Vec<Vec<(String, String, String)>>,
+    groups: Option<Vec<Vec<usize>>>,
+    states: BTreeMap<String, State>,
 }
 fn get<'a>(b: &'a Book, k: &str, layout: &'a [(String, f64, String)]) -> &'a str {
     match k {
@@ -234,7 +284,75 @@ impl Exchange {
             false,
         ];
         self.batch = 0;
+        self.groups = None;
+        self.states.clear();
         self.build(b, true)
+    }
+    fn pages(&self) -> Vec<Vec<usize>> {
+        pages(self.layout.len(), self.groups.as_ref())
+    }
+    // Replies to the previous layout fail closed under a new request id.
+    fn regroup(&mut self, b: &Book, groups: Vec<Vec<usize>>, batch: usize) {
+        self.groups = Some(groups);
+        self.batch = batch;
+        self.build(b, false);
+        self.request["request"] = json!(crate::desktop::id());
+        self.prompt = serde_json::to_string_pretty(&self.request).unwrap();
+    }
+    fn record(&mut self) {
+        let Some(r) = &self.result else { return };
+        for ch in self.request["chapters"].as_array().into_iter().flatten() {
+            let id = ch["id"].as_str().unwrap_or_default().to_owned();
+            let state = self.states.get(&id).copied();
+            let next = match r.changes.iter().find(|c| c.id == id) {
+                None if done(state.as_ref()) => continue,
+                None => State::Missing,
+                Some(_) if state == Some(State::Renamed) => continue,
+                Some(c) if c.matched => State::Matched,
+                Some(_) => State::Review,
+            };
+            self.states.insert(id, next);
+        }
+    }
+    fn unfinished(&self) -> Vec<usize> {
+        (1..=self.layout.len())
+            .filter(|&p| !done(self.states.get(&self.layout[p - 1].0)))
+            .collect()
+    }
+    fn summary(&self) -> String {
+        let count = |s| self.states.values().filter(|x| **x == s).count();
+        let pending = self.layout.len() - self.states.len();
+        let mut parts = vec![format!(
+            "{} {} / {}",
+            tr!("Готово", "Done"),
+            count(State::Matched) + count(State::Renamed),
+            self.layout.len()
+        )];
+        for (n, label) in [
+            (count(State::Renamed), tr!("переименовано", "renamed")),
+            (count(State::Matched), tr!("совпало", "already match")),
+            (count(State::Review), tr!("проверить", "to review")),
+            (count(State::Missing), tr!("без ответа", "no reply")),
+            (pending, tr!("не запрошено", "not requested")),
+        ] {
+            if n > 0 {
+                parts.push(format!("{label} {n}"))
+            }
+        }
+        let gaps: Vec<_> = self
+            .unfinished()
+            .into_iter()
+            .filter(|&p| self.states.contains_key(&self.layout[p - 1].0))
+            .collect();
+        let mut text = parts.join(" · ");
+        if !gaps.is_empty() {
+            text += &format!(
+                ". {} — {}",
+                tr!("Нужно внимание", "Needs attention"),
+                ranges(&gaps, 12)
+            );
+        }
+        text
     }
     fn build(&mut self, b: &Book, new: bool) {
         self.pending = None;
@@ -260,27 +378,29 @@ impl Exchange {
                 tags["year"] = json!(year)
             }
         }
-        let chapters: Vec<_> =
-            self.layout
-                .iter()
-                .enumerate()
-                .skip(self.batch * BATCH_SIZE)
-                .take(BATCH_SIZE)
-                .map(|(i, (id, start, _))| {
-                    let mut ch = json!({"id":id,"position":i+1});
-                    if self.flags[3] {
-                        ch["seconds"] =
-                            json!((self.layout.get(i + 1).map_or_else(|| b.seconds(), |x| x.1)
-                                - start)
-                                .round() as usize)
-                    }
-                    let name = &self.base[id];
-                    if self.flags[5] && safe(name) && (self.flags[6] || !filename(b, name)) {
-                        ch["name"] = json!(name)
-                    }
-                    ch
-                })
-                .collect();
+        let pages = self.pages();
+        self.batch = self.batch.min(pages.len().saturating_sub(1));
+        let chapters: Vec<_> = pages
+            .get(self.batch)
+            .into_iter()
+            .flatten()
+            .map(|&p| (p - 1, &self.layout[p - 1]))
+            .map(|(i, (id, start, _))| {
+                let mut ch = json!({"id":id,"position":i+1});
+                if self.flags[3] {
+                    ch["seconds"] =
+                        json!(
+                            (self.layout.get(i + 1).map_or_else(|| b.seconds(), |x| x.1) - start)
+                                .round() as usize
+                        )
+                }
+                let name = &self.base[id];
+                if self.flags[5] && safe(name) && (self.flags[6] || !filename(b, name)) {
+                    ch["name"] = json!(name)
+                }
+                ch
+            })
+            .collect();
         let nonce = crate::desktop::id;
         let (request, revision) = if new {
             (json!(nonce()), json!(nonce()))
@@ -330,14 +450,17 @@ impl Exchange {
                                 c.matched = !c.blocked && c.basis.is_none() && old==c.value;
                             }
                         }
+                        self.record();
                     }
                     Err(e) => self.problem = Some(e),
                 }
             }
-            let first=self.batch*BATCH_SIZE+1;
-            let last=((self.batch+1)*BATCH_SIZE).min(self.layout.len());
+            let page_count=self.pages().len();
+            let more=self.batch+1<page_count;
+            let part:Vec<usize>=self.request["chapters"].as_array().into_iter().flatten().filter_map(|c|c["position"].as_u64()).map(|p|p as usize).collect();
+            ui.label(self.summary());
             ui.horizontal_wrapped(|ui|{
-             ui.label(format!("{} {first}–{last} / {} · {} {}",tr!("Дорожки","Tracks"),self.layout.len(),tr!("Переименовано","Renamed"),b.renames.len()));
+             ui.label(format!("{} {} / {}",tr!("Дорожки","Tracks"),ranges(&part,8),self.layout.len()));
              if let Some(r)=&mut self.result {
               let select=if ui.button(tr!("Совпавшие","Select matches")).clicked(){Some(1)}
               else if ui.button(tr!("Выбрать все","Select all")).clicked(){Some(2)}
@@ -396,6 +519,9 @@ impl Exchange {
                     }
                     if self.error {
                         ui.colored_label(Color32::DARK_RED,tr!("Неверный или неполный ответ. Повторите поиск.", "Invalid or incomplete reply. Try again."));
+                        if part.len()>1 {
+                            ui.label(tr!("Если ответ оборвался, нажмите «Разделить часть» и отправьте запрос меньшего размера.","If the reply was cut off, use Split part and send the smaller request."));
+                        }
                     }
                 } else if let Some(r) = &mut self.result {
                     let amber=Color32::from_rgb(146,64,0);
@@ -483,10 +609,13 @@ impl Exchange {
             ui.horizontal_wrapped(|ui| {
                 if self.result.is_some() && ui.add_enabled(!invalid && !edits.is_empty(), action(&format!("{} ({})",tr!("Применить выбранное","Apply selected"),edits.len()), true)).clicked() {
                     for (k, _, v) in &edits {
-                        set(b, k, v.clone())
+                        set(b, k, v.clone());
+                        if !FIELDS.contains(&k.as_str()) {
+                            self.states.insert(k.clone(), State::Renamed);
+                        }
                     }
                     self.undo.push(edits);
-                    if last<self.layout.len(){
+                    if more{
                      self.batch+=1;self.build(b,false);continuing=true;
                     }
                     changed = true
@@ -494,6 +623,9 @@ impl Exchange {
                 if ui.add_enabled(!self.undo.is_empty(), action(tr!("Отменить правки", "Undo changes"), false)).clicked() {
                     for (k, old, v) in self.undo.pop().unwrap() {
                         if get(b, &k, &self.layout) == v {
+                            if self.states.get(&k) == Some(&State::Renamed) {
+                                self.states.insert(k.clone(), State::Review);
+                            }
                             if self.layout.iter().any(|x| x.0 == k && x.2 == old) {
                                 b.renames.remove(&k);
                             } else {
@@ -507,13 +639,26 @@ impl Exchange {
                 if ui.add_enabled(self.pending.is_none(), action(tr!("Новый запрос", "New request"), false)).clicked() {
                     self.start(b)
                 }
-                if !changed && self.pending.is_none() && self.layout.len() > BATCH_SIZE {
+                if !changed && self.pending.is_none() {
+                    let open = self.unfinished();
+                    if !self.states.is_empty() && !open.is_empty()
+                        && ui.button(format!("{} ({})", tr!("Дозапросить оставшиеся", "Request remaining"), open.len())).clicked()
+                    {
+                        self.regroup(b, vec![open], 0);
+                    } else if part.len() > 1 && ui.button(tr!("Разделить часть", "Split part")).clicked() {
+                        if let Some(groups) = halve(&self.pages(), self.batch) {
+                            let batch = self.batch;
+                            self.regroup(b, groups, batch);
+                        }
+                    }
+                }
+                if !changed && self.pending.is_none() && page_count > 1 {
                     if ui.add_enabled(self.batch > 0, Button::new("‹")).clicked() {
                         self.batch -= 1;
                         self.build(b, false)
                     }
-                    ui.label(format!("{}/{}", self.batch + 1, self.layout.len().div_ceil(BATCH_SIZE)));
-                    if ui.add_enabled((self.batch + 1) * BATCH_SIZE < self.layout.len(), Button::new(tr!("Продолжить ›","Continue ›"))).clicked() {
+                    ui.label(format!("{}/{}", self.batch + 1, page_count));
+                    if ui.add_enabled(more, Button::new(tr!("Продолжить ›","Continue ›"))).clicked() {
                         self.batch += 1;
                         self.build(b, false)
                     }
@@ -597,4 +742,34 @@ fn long_book_reply() {
         r["batch"] = json!(batch + 1);
         assert!(parse(&r.to_string(), &q).is_none());
     }
+}
+
+#[test]
+fn follow_up_and_split_parts() {
+    assert_eq!(ranges(&[3, 7, 8, 9, 50], 8), "3, 7–9, 50");
+    assert_eq!(ranges(&[1, 3, 5], 2), "1, 3, …");
+    let all = pages(600, None);
+    assert_eq!(all.iter().map(Vec::len).collect::<Vec<_>>(), [256, 256, 88]);
+    let split = halve(&all, 2).unwrap();
+    assert_eq!(
+        split.iter().map(Vec::len).collect::<Vec<_>>(),
+        [256, 256, 44, 44]
+    );
+    assert_eq!(split.concat(), (1..=600).collect::<Vec<_>>());
+    assert!(halve(&[vec![5]], 0).is_none());
+    let gaps = pages(106, Some(&vec![vec![31, 47, 106]]));
+    assert_eq!(gaps, [vec![31, 47, 106]]);
+    // A follow-up reply maps by local id and rejects tracks outside the part.
+    let mut q: Value = serde_json::from_str(include_str!("../web/example.json")).unwrap();
+    let mut r: Value = serde_json::from_str(include_str!("../web/reply.json")).unwrap();
+    q["count"] = json!(106);
+    r["count"] = json!(106);
+    q["chapters"] =
+        json!([31, 47].map(|p| json!({"position":p,"id":format!("c0-{}",p-1),"seconds":120})));
+    r["changes"] = json!([
+        json!({"position":47,"id":"c0-46","duration":120,"value":"Interlude","reason":"Index","source":"https://example.org/audio"})
+    ]);
+    assert!(!parse(&r.to_string(), &q).unwrap().changes[0].blocked);
+    r["changes"][0]["id"] = json!("c0-47");
+    assert!(parse(&r.to_string(), &q).is_none());
 }

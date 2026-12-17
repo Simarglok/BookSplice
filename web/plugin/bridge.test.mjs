@@ -177,3 +177,29 @@ test("desktop accepts 256 compact rows and a final partial batch", () => {
     assert.ok(!("trackSource" in r));
   }
 });
+test("desktop accepts follow-up parts with gaps but not reordered positions", () => {
+  const { client } = bridge();
+  const request = {
+    ...example,
+    request: crypto.randomUUID(),
+    revision: crypto.randomUUID(),
+    batch: 1,
+    count: 106,
+    chapters: [31, 47, 106].map((position) => ({
+      id: "c0-" + (position - 1),
+      position,
+      seconds: 120,
+    })),
+  };
+  assert.ok(client("start", { request }).pair);
+  for (const chapters of [
+    [...request.chapters].reverse(),
+    [request.chapters[0], request.chapters[0]],
+    [{ ...request.chapters[0], position: 107 }],
+  ])
+    assert.throws(() =>
+      client("start", {
+        request: { ...request, request: crypto.randomUUID(), chapters },
+      }),
+    );
+});

@@ -2,7 +2,6 @@ import {
   keys,
   valid,
   safeTag,
-  batches,
   requestURL,
   linkLimit,
   timeline,
@@ -12,6 +11,12 @@ import {
   notices,
   serviceTrack,
   coverage,
+  paginate,
+  halve,
+  record,
+  progress,
+  summary,
+  ranges,
 } from "./metadata.js";
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
@@ -53,6 +58,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     pages = [],
     request,
     rows = [],
+    states = {},
     generation = 0;
   const dialog = $("exchange"),
     input = $("response"),
@@ -93,6 +99,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     names = {};
     layout = [];
     history = [];
+    states = {};
     batch = 0;
     input.value = output.value = "";
     dialog.close();
@@ -149,7 +156,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       };
     });
     const ru = document.documentElement.lang === "ru";
-    pages = batches(
+    pages = paginate(
       {
         v: 1,
         request: session.request,
@@ -159,6 +166,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         count: layout.length,
         chapters,
       },
+      session.groups,
       ru,
     );
     batch = Math.min(batch, pages.length - 1);
@@ -180,6 +188,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     }
     $("previous").disabled = !batch;
     $("next").disabled = !pages[batch + 1];
+    $("splitBatch").hidden = request.chapters.length < 2;
     $("batch").textContent =
       batch +
       1 +
@@ -189,12 +198,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       range(request) +
       " / " +
       layout.length;
-    $("accepted").textContent =
-      say("Renamed tracks", "Переименовано дорожек") +
-      " · " +
-      Object.keys(names).length +
-      " / " +
-      layout.length;
+    showProgress();
     if (flags.restore) {
       try {
         localStorage.setItem(
@@ -208,6 +212,27 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         );
       }
     } else forget();
+  }
+  function showProgress() {
+    const ru = document.documentElement.lang === "ru",
+      p = progress(layout, states),
+      requested = p.total - p.pending;
+    let text = summary(p, ru);
+    const gaps = p.open.filter((n) => states[layout[n - 1].id]);
+    if (gaps.length)
+      text +=
+        ". " +
+        (ru ? "Нужно внимание — " : "Needs attention — ") +
+        ranges(gaps.slice(0, 40)) +
+        (gaps.length > 40 ? "…" : "");
+    $("accepted").textContent = text;
+    // Follow-up covers every track without an accepted or matching title.
+    $("gaps").hidden = !requested || !p.open.length;
+    $("gaps").textContent =
+      say("Request remaining", "Дозапросить оставшиеся") +
+      " (" +
+      p.open.length +
+      ")";
   }
   function fromFile(s) {
     return tracks().some(
@@ -247,6 +272,19 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         draft.batch >= 0 &&
         draft.batch < layout.length &&
         draft.format === 2 &&
+        (draft.groups === undefined ||
+          (Array.isArray(draft.groups) &&
+            draft.groups.some((g) => g.length) &&
+            draft.groups.every(
+              (g) =>
+                Array.isArray(g) &&
+                g.every(
+                  (n, i) =>
+                    Number.isInteger(n) &&
+                    n > (g[i - 1] ?? 0) &&
+                    n <= layout.length,
+                ),
+            ))) &&
         confirm(
           say(
             "Restore the pending request for these files?",
@@ -293,6 +331,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       ["applyChanges", "Apply selected", "Применить выбранное"],
       ["undoChanges", "Undo", "Отменить правки"],
       ["forget", "New request", "Новый запрос"],
+      ["splitBatch", "Split part", "Разделить часть"],
     ])
       $(id).textContent = say(en, ru);
     input.placeholder = say("Paste ChatGPT reply", "Вставьте ответ ChatGPT");
@@ -327,6 +366,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
   $("forget").onclick = () => {
     forget();
     session = null;
+    states = {};
     input.value = "";
     batch = 0;
     dialog.close();
@@ -339,6 +379,33 @@ export function exchange({ tracks, editable, render, tr, duration }) {
   $("next").onclick = () => {
     batch++;
     build();
+  };
+  // A new request id makes replies to the previous layout fail closed.
+  $("splitBatch").onclick = () => {
+    const groups = halve(pages, batch);
+    if (!groups) return;
+    session.groups = groups;
+    session.request = uid();
+    build();
+    feedback.textContent = [
+      say(
+        "Part split. Send the new request for " + range(request) + ".",
+        "Часть разделена. Отправьте новый запрос для " + range(request) + ".",
+      ),
+      feedback.textContent,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+  $("gaps").onclick = () => {
+    const open = progress(layout, states).open;
+    if (!open.length) return;
+    session.groups = [open];
+    session.request = uid();
+    batch = 0;
+    input.value = "";
+    build();
+    dialog.scrollTop = 0;
   };
   $("copyRequest").onclick = async () => {
     try {
@@ -371,6 +438,13 @@ export function exchange({ tracks, editable, render, tr, duration }) {
             "Could not read the JSON reply. Check the file or paste the text.",
             "Не удалось прочитать ответ JSON. Проверьте файл или вставьте текст.",
           );
+    if (error?.broken && request?.chapters.length > 1)
+      feedback.textContent +=
+        " " +
+        say(
+          "If the reply was cut off, use Split part and send the smaller request.",
+          "Если ответ оборвался, нажмите «Разделить часть» и отправьте запрос меньшего размера.",
+        );
   };
   input.oninput = reset;
   $("loadResponse").onclick = () => $("responseFile").click();
@@ -396,6 +470,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     reset();
     try {
       const r = parse(input.value, request);
+      record(states, request, r.changes, current);
+      showProgress();
       const matched = [];
       const line = (state, text) => {
         if (!text) return;
@@ -562,7 +638,13 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     }
   }
   function range(q) {
-    return q.chapters[0].position + "–" + q.chapters.at(-1).position;
+    const list = q.chapters.map((c) => c.position);
+    if (list.at(-1) - list[0] + 1 === list.length)
+      return list[0] + "–" + list.at(-1);
+    const text = ranges(list);
+    return text.length > 60
+      ? text.slice(0, text.lastIndexOf(",", 60)) + "…"
+      : text;
   }
   function updateSelection() {
     const count = rows.filter((x) => x.box.checked && !x.box.disabled).length;
@@ -605,7 +687,10 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       forget();
       session.flags.restore = false;
     }
-    for (const c of changes) write(c.id, c.value);
+    for (const c of changes) {
+      write(c.id, c.value);
+      if (!keys.includes(c.id)) states[c.id] = "renamed";
+    }
     reset();
     render();
     input.value = "";
@@ -618,7 +703,10 @@ export function exchange({ tracks, editable, render, tr, duration }) {
   $("undoChanges").onclick = () => {
     if (!history.length || !editable()) return;
     for (const c of history.pop())
-      if (current(c.id) === c.value) write(c.id, c.old);
+      if (current(c.id) === c.value) {
+        write(c.id, c.old);
+        if (states[c.id] === "renamed") states[c.id] = "review";
+      }
     reset();
     render();
     dialog.close();

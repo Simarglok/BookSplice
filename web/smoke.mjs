@@ -447,15 +447,37 @@ try {
   assert.equal(last.last, 257);
   assert.match(await p.innerText("#accepted"), /254/);
   assert.equal(last.request, firstBatch.request);
+  // Follow-up lists the open positions with global numbers.
+  assert.match(await p.innerText("#gaps"), /\(3\)/);
+  await p.click("#gaps");
+  const followUp = await getRequest();
+  assert.deepEqual(followUp.positions, [1, 2, 257]);
+  assert.notEqual(followUp.request, last.request);
+  // Split halves the part. Replies to the previous layout fail closed.
+  await p.click("#splitBatch");
+  const half = await getRequest();
+  assert.deepEqual(half.positions ?? [half.first, half.last], [1, 2]);
+  assert.match(await p.innerText("#batch"), /^1 \/ 2/);
+  await p.fill(
+    "#response",
+    JSON.stringify({
+      ...followUp,
+      count: 257,
+      changes: [[257, "Finale", 1]],
+    }).slice(0, -40),
+  );
+  await p.click("#readResponse");
+  assert.match(await p.innerText("#feedback"), /Split part|Разделить часть/);
+  const current = await getRequest();
   await p.click("#closeExchange");
   await p.fill("#author", "Local correction");
   await p.click("#lookup");
   await p.waitForSelector("#exchange");
   const conflict = JSON.stringify({
     v: 1,
-    request: last.request,
-    revision: last.revision,
-    batch: 2,
+    request: current.request,
+    revision: current.revision,
+    batch: current.batch,
     count: 257,
     changes: [{ ...change, id: "author", value: "Other" }],
   });

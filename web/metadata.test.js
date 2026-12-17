@@ -311,3 +311,115 @@ test("shared evidence, duplicates, invalid URLs and stale replies", () => {
   assert.equal(result.changes[0].basis, "order");
   assert.equal(result.changes[0].source, payload.trackSource);
 });
+
+import { paginate, halve, record, progress, summary } from "./metadata.js";
+test("follow-up and split parts keep global positions and fail closed", () => {
+  const q = longBook(106);
+  // 82 of 106 answered. The follow-up lists the 24 open positions.
+  const states = {};
+  const answered = q.chapters.slice(0, 82);
+  const current = (id) => q.chapters.find((c) => c.id === id).name;
+  record(
+    states,
+    q,
+    answered.map((c) => ({ id: c.id, value: "New " + c.position })),
+    current,
+  );
+  const p = progress(q.chapters, states);
+  assert.equal(p.review, 82);
+  assert.equal(p.missing, 24);
+  for (const c of answered.slice(0, 80)) states[c.id] = "renamed";
+  const open = progress(q.chapters, states).open;
+  assert.deepEqual(open, [
+    81,
+    82,
+    ...Array.from({ length: 24 }, (_, i) => 83 + i),
+  ]);
+  const [gap] = paginate(q, [[3, 7, 8, 9, 50]], false);
+  const wire = JSON.parse(prompt(gap, false).split("\n").at(-1));
+  assert.deepEqual(wire.positions, [3, 7, 8, 9, 50]);
+  assert.equal(wire.first, undefined);
+  assert.deepEqual(wire.numberedTitles, {
+    first: "003.Example",
+    last: "050.Example",
+  });
+  assert.equal(gap.batch, 1);
+  // Compact rows map to local ids. Positions outside the part are rejected.
+  const reply = (changes, batch = 1) =>
+    JSON.stringify({
+      ...good,
+      batch,
+      count: 106,
+      trackSource: "https://example.org/toc",
+      trackReason: "Index",
+      changes,
+    });
+  const r = parse(
+    reply([
+      [7, "Seven", 1200],
+      [50, "Fifty", 1200],
+    ]),
+    gap,
+  );
+  assert.deepEqual(
+    r.changes.map((c) => c.id),
+    ["c0-6", "c0-49"],
+  );
+  assert.equal(
+    parse(
+      reply([
+        [7, "Seven", 1200],
+        [4, "Four", 1200],
+      ]),
+      gap,
+    ).issues.length,
+    1,
+  );
+  // Halving yields consecutive numbers and the same coverage.
+  const pages = paginate(q, [open], false);
+  const groups = halve(pages, 0);
+  assert.deepEqual(groups.flat(), open);
+  const halves = paginate(q, groups, false);
+  assert.deepEqual(
+    halves.map((x) => x.batch),
+    [1, 2],
+  );
+  assert.equal(halves[0].chapters.length, 13);
+  assert.equal(
+    halve(
+      [halves[1]].map((x) => ({ ...x, chapters: x.chapters.slice(0, 1) })),
+      0,
+    ),
+    null,
+  );
+  assert.throws(() => parse(reply([[81, "A", 1200]], 2), halves[0]));
+  // Never downgrade accepted titles when a later reply omits them.
+  record(states, { chapters: q.chapters.slice(0, 2) }, [], current);
+  assert.equal(states["c0-0"], "renamed");
+  assert.match(
+    summary(progress(q.chapters, states), true),
+    /^Готово 80 \/ 106/,
+  );
+});
+test("truncated replies are flagged for splitting", () => {
+  try {
+    parse(JSON.stringify(good).slice(0, -20), req);
+    assert.fail();
+  } catch (e) {
+    assert.equal(e.broken, true);
+  }
+});
+test("accepted titles stay renamed when a later reply repeats them", () => {
+  const q = longBook(2),
+    states = { "c0-0": "renamed" };
+  record(
+    states,
+    q,
+    [
+      { id: "c0-0", value: "001.Example" },
+      { id: "c0-1", value: "X" },
+    ],
+    (id) => q.chapters.find((c) => c.id === id).name,
+  );
+  assert.deepEqual(states, { "c0-0": "renamed", "c0-1": "review" });
+});

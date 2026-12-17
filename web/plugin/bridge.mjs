@@ -94,24 +94,28 @@ function validate(q) {
     duration(q.book.seconds) &&
       Object.entries(q.book).every(([k, v]) => k === "seconds" || safeTag(v)),
   );
-  const offset = (q.batch - 1) * size;
   requireThat(
     Array.isArray(q.chapters) &&
       q.chapters.length > 0 &&
-      q.chapters.length === Math.min(size, q.count - offset),
+      q.chapters.length <= size,
   );
+  // Follow-up and split parts may skip positions but never reorder them.
   const seen = new Set();
-  q.chapters.forEach((c, i) => {
+  let previous = 0;
+  q.chapters.forEach((c) => {
     fields(c, ["id", "position", "name", "seconds"]);
     requireThat(
       /^c\d+-\d+$/.test(c.id) &&
         typeof c.id === "string" &&
         !seen.has(c.id) &&
-        c.position === offset + i + 1 &&
+        Number.isInteger(c.position) &&
+        c.position > previous &&
+        c.position <= q.count &&
         duration(c.seconds) &&
         (c.name === undefined || safeTag(c.name)),
     );
     seen.add(c.id);
+    previous = c.position;
   });
 }
 export function bridge(now = Date.now) {
@@ -191,7 +195,7 @@ export function bridge(now = Date.now) {
           out.result = {
             protocolVersion: "2025-11-25",
             capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "booksplice-local", version: "0.1.10" },
+            serverInfo: { name: "booksplice-local", version: "0.1.11" },
           };
           break;
         case "ping":

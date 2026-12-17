@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="e47aa56b52dfc731" lang="en">
+<html data-build="e2dbe1aeca4bf9a3" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -320,7 +320,7 @@
       <div id="options"></div>
       <div class="tools">
         <button id="previous">‹</button><span id="batch"></span
-        ><button id="next">›</button>
+        ><button id="next">›</button><button id="splitBatch" hidden></button>
       </div>
       <textarea id="request" rows="5" readonly></textarea>
       <div class="tools">
@@ -351,7 +351,8 @@
         </div>
       </div>
       <div class="tools">
-        <button id="undoChanges"></button><button id="forget"></button>
+        <button id="gaps" hidden></button><button id="undoChanges"></button
+        ><button id="forget"></button>
       </div>
     </dialog>
     <script src="picker.js"></script>
