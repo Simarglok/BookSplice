@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html data-build="31db37614df2ef4b" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -226,13 +226,15 @@
         </button>
       </section>
       <footer>
-        <span>BookSplice 0.4.0-beta.1</span
+        <span>BookSplice 0.4.0-beta.1 · Web 2</span
         ><a
           href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.1"
           data-t="native"
           target="_blank"
           rel="noopener"
         ></a>
+        <button id="updateApp" class="link" data-t="updateApp"></button>
+        <span id="updateStatus" role="status"></span>
       </footer>
       <input
         type="file"
@@ -287,9 +289,8 @@
       <textarea id="request" rows="5" readonly></textarea>
       <div class="tools">
         <button id="copyRequest"></button><button id="saveRequest"></button>
-        <a href="https://chatgpt.com/" rel="noopener noreferrer" target="_blank"
-          >ChatGPT ↗</a
-        >
+        <a id="sendToChat" rel="noopener noreferrer" target="_blank"></a>
+        <a id="openChatApp" href="https://chatgpt.com/open-app" rel="noopener noreferrer" target="_blank"></a>
       </div>
       <textarea id="response" rows="4" maxlength="65537"></textarea>
       <div class="tools">

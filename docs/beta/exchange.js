@@ -147,6 +147,21 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       chapters,
     };
     output.value = prompt(request, document.documentElement.lang === "ru");
+    const destination =
+      "https://chatgpt.com/?q=" + encodeURIComponent(output.value);
+    const link = $("sendToChat");
+    // Keep the tap a real universal-link navigation. Never truncate a request.
+    const fits = destination.length <= 8000;
+    link.hidden = !fits;
+    link.textContent = say("Open with request ↗", "Открыть с запросом ↗");
+    if (fits) link.href = destination;
+    else {
+      link.removeAttribute("href");
+      feedback.textContent = say(
+        "Request too long for a link. Use Copy or Save TXT.",
+        "Запрос слишком длинный для ссылки. Скопируйте его или сохраните TXT.",
+      );
+    }
     $("previous").disabled = !batch;
     $("next").disabled = (batch + 1) * size >= layout.length;
     $("batch").textContent =
@@ -227,8 +242,12 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     }
     $("exchangeTitle").textContent = $("lookup").textContent;
     $("instructions").textContent = say(
-      "Review the text, copy it into ChatGPT with web search, then paste the JSON below. Only share tags you trust. No audio or artwork is sent. Start a new request after editing. Changing options invalidates earlier replies.",
-      "Проверьте текст, скопируйте его в ChatGPT с веб-поиском и вставьте JSON ниже. Проверьте теги на личные данные. Аудио и обложка не передаются. После правок начните новый запрос. Смена параметров отменяет прежние ответы.",
+      "Review the selected text. Open with request puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local.",
+      "Проверьте выбранные данные. «Открыть с запросом» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве.",
+    );
+    $("openChatApp").textContent = say(
+      "Open app only ↗",
+      "Только приложение ↗",
     );
     for (const [id, en, ru] of [
       ["copyRequest", "Copy", "Скопировать"],

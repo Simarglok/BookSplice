@@ -678,3 +678,22 @@ progress {
     min-width: 0;
   }
 }
+
+footer {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+#updateApp {
+  font-size: inherit;
+  min-height: 40px;
+  padding: 4px 6px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#updateStatus:not(:empty) {
+  flex-basis: 100%;
+  color: var(--green);
+}
+#updateStatus:empty {
+  display: none;
+}

@@ -1,3 +1,4 @@
+import { updates } from "./updates.js";
 import { exchange } from "./exchange.js";
 // Old installations may have cached the former root-to-app redirect.
 // The migration entry bypasses that HTTP cache once.
@@ -7,6 +8,7 @@ if (location.search === "?migrate=web4") {
 
 const $ = (id) => document.getElementById(id);
 const dict = {
+  updateApp: ["Check for updates", "Проверить обновления"],
   findCover: ["Find cover", "Найти обложку"],
   coverInfo: [
     "Only the search text goes to Open Library. Check the edition before choosing.",
@@ -381,6 +383,7 @@ for (const id of ["files", "folderFiles"])
     add(e.target.files);
     e.target.value = "";
   };
+let coverReads = 0;
 $("imageFile").onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = "";
@@ -393,7 +396,12 @@ $("imageFile").onchange = async (e) => {
     render();
     return;
   }
-  setCover(new Uint8Array(await f.arrayBuffer()));
+  coverReads++;
+  try {
+    setCover(new Uint8Array(await f.arrayBuffer()));
+  } finally {
+    coverReads--;
+  }
   message();
   render();
 };
@@ -534,8 +542,22 @@ window.addEventListener("pagehide", (e) => {
   if (!e.persisted) worker?.postMessage({ type: "clean" });
 });
 language();
-if ("serviceWorker" in navigator)
-  navigator.serviceWorker.register("./sw.js").catch(console.error);
+updates(
+  () =>
+    !!(
+      busy ||
+      coverReads ||
+      tracks.length ||
+      cover ||
+      download ||
+      fields.some((id) => $(id).value) ||
+      document.querySelector("dialog[open]") ||
+      [...document.querySelectorAll("input[type=file]")].some(
+        (el) => el.files.length,
+      ) ||
+      document.body.classList.contains("drag")
+    ),
+);
 
 // Search only after explicit confirmation. Never fetch URLs supplied by a result.
 const coverDialog = $("coverSearch"),
