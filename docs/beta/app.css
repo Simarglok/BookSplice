@@ -826,5 +826,44 @@ progress {
   }
 }
 
-.beta-mark{display:inline-block;vertical-align:middle;font:600 11px/1.5 system-ui;letter-spacing:0;color:#006b60;background:#daeee5;padding:1px 6px;border-radius:6px}
-@media(max-width:480px){.bar strong{font-size:16px;white-space:nowrap}.bar img{display:none}.lang select{max-width:100px}}
+.beta-mark {
+  display: inline-block;
+  vertical-align: middle;
+  font: 600 11px/1.5 system-ui;
+  letter-spacing: 0;
+  color: #006b60;
+  background: #daeee5;
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+@media (max-width: 480px) {
+  .bar strong {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+  .bar img {
+    display: none;
+  }
+  .lang select {
+    max-width: 100px;
+  }
+}
+
+footer {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+#updateApp {
+  font-size: inherit;
+  min-height: 40px;
+  padding: 4px 6px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#updateStatus:not(:empty) {
+  flex-basis: 100%;
+  color: var(--green);
+}
+#updateStatus:empty {
+  display: none;
+}
