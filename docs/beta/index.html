@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="bdb98b31fedd4f0f" lang="en">
+<html data-build="7f83a7b57cc99bba" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -232,9 +232,9 @@
         </button>
       </section>
       <footer>
-        <span>BookSplice 0.4.0-beta.7 · Web 9</span
+        <span>BookSplice 0.4.0-beta.8 · Web 10</span
         ><a
-          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.7"
+          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.8"
           data-t="native"
           target="_blank"
           rel="noopener"
@@ -325,7 +325,9 @@
       </div>
       <textarea id="request" rows="5" readonly></textarea>
       <div class="tools">
-        <button id="copyRequest"></button><button id="saveRequest"></button>
+        <button id="copyRequest"></button
+        ><button id="copyContinue" hidden></button
+        ><button id="saveRequest"></button>
         <a id="sendToChat" rel="noopener noreferrer" target="_blank"></a>
         <a
           id="openChatApp"
@@ -336,7 +338,8 @@
       </div>
       <textarea id="response" rows="4" maxlength="262145"></textarea>
       <div class="tools">
-        <button id="readResponse"></button><button id="loadResponse"></button>
+        <button id="pasteResponse" class="primary"></button
+        ><button id="readResponse"></button><button id="loadResponse"></button>
         <input type="file" hidden id="responseFile" accept=".json,.txt" />
       </div>
       <p role="status" id="feedback"></p>
