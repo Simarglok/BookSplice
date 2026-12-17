@@ -963,5 +963,38 @@ footer {
   display: none;
 }
 
+#reviewBar {
+  position: sticky;
+  bottom: -1px;
+  background: white;
+  border-top: 1px solid #d5e2df;
+  padding: 6px 0;
+  z-index: 2;
+}
+#bulk:not([hidden]) {
+  display: flex;
+  gap: 5px;
+}
+#bulk button {
+  flex: 1;
+  font-size: 14px;
+  padding: 5px;
+}
+#reviewBar .tools {
+  margin: 4px 0 0;
+}
+#reviewBar .tools button {
+  flex: 1;
+  padding: 5px;
+}
+#exchange {
+  scroll-padding-bottom: 145px;
+}
+@media (max-height: 450px) {
+  #reviewBar {
+    position: static;
+  }
+}
+
 .beta-mark{display:inline-block;vertical-align:middle;font:600 11px/1.5 system-ui;letter-spacing:0;color:#006b60;background:#daeee5;padding:1px 6px;border-radius:6px}
 @media(max-width:480px){.bar strong{font-size:16px;white-space:nowrap}.bar img{display:none}.lang select{max-width:100px}}
