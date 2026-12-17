@@ -9,6 +9,7 @@ import {
   ReplyError,
   notices,
   serviceTrack,
+  coverage,
 } from "./metadata.js";
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
@@ -408,8 +409,11 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         edit.disabled = box.disabled;
         edit.setAttribute("aria-label", label(c.id));
         const badge = document.createElement("strong");
+        const seconds = request.chapters.find((ch) => ch.id === c.id)?.seconds;
+        const delta =
+          seconds && c.duration ? Math.abs(seconds - c.duration) : 0;
         badge.dataset.state =
-          box.disabled || order
+          box.disabled || order || delta > 1
             ? "warning"
             : keys.includes(c.id)
               ? "info"
@@ -431,12 +435,17 @@ export function exchange({ tracks, editable, render, tr, duration }) {
                     "By order only · check before applying",
                     "По порядку · проверьте вручную",
                   )
-                : keys.includes(c.id)
-                  ? say("Source provided", "Есть источник")
-                  : say(
-                      "Position and duration match",
-                      "Порядок и длительность совпадают",
-                    );
+                : delta > 1
+                  ? say(
+                      "Timing differs by " + delta + " s · review",
+                      "Разница " + delta + " с · проверьте",
+                    )
+                  : keys.includes(c.id)
+                    ? say("Source provided", "Есть источник")
+                    : say(
+                        "Position and duration match",
+                        "Порядок и длительность совпадают",
+                      );
         reason.append(badge, c.reason, " ", link);
         row.append(l, edit, reason);
         $("changes").append(row);
@@ -487,7 +496,14 @@ export function exchange({ tracks, editable, render, tr, duration }) {
             "Для сопоставлений по порядку время не подтверждено. Сверьте каждое название с аудио перед выбором.",
           ),
         );
-      line("note", r.note);
+      line(
+        "note",
+        coverage(r.changes, request, document.documentElement.lang === "ru"),
+      );
+      line(
+        "note",
+        r.note ? say("ChatGPT note · ", "Комментарий ChatGPT · ") + r.note : "",
+      );
       line(
         r.issues.length ? "warning" : "note",
         notices(r, document.documentElement.lang === "ru"),
