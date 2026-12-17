@@ -1,6 +1,6 @@
 // Run after build.mjs. Only docs/beta/ is copied to the Pages branch.
 import fs from "node:fs";
-import { createHash } from "node:crypto";
+import { channel } from "./channel.mjs";
 const out = "../docs/beta/";
 const version = JSON.parse(fs.readFileSync("package.json")).version;
 if (!/^\d+\.\d+\.\d+-beta\.\d+$/.test(version))
@@ -32,7 +32,11 @@ change(
   ">BookSplice</strong",
   '>BookSplice <small class="beta-mark">Beta</small></strong',
 );
-change("index.html", "BookSplice 0.3.0 · Web 4", "BookSplice " + version);
+change(
+  "index.html",
+  "BookSplice 0.3.0 · Web 4",
+  "BookSplice " + version + " · Web 4",
+);
 change("index.html", "releases/tag/v0.3.0", "releases/tag/v" + version);
 fs.appendFileSync(
   out + "app.css",
@@ -43,15 +47,5 @@ change("notices.txt", "/tree/main/web", "/tree/v" + version + "/web");
 change("app.js", "booksplice-language", "beta-booksplice-language");
 change("exchange.js", "booksplice-request-v1", "beta-booksplice-request-v1");
 change("worker.js", "booksplice-", "beta-booksplice-");
-const sw = fs
-  .readFileSync("sw.js", "utf8")
-  .replaceAll('"booksplice-', '"beta-booksplice-');
-const hash = createHash("sha256");
-for (const file of files) hash.update(fs.readFileSync(out + file));
-fs.writeFileSync(
-  out + "sw.js",
-  sw
-    .replace("__VERSION__", hash.update(sw).digest("hex").slice(0, 16))
-    .replace("__FILES__", JSON.stringify(files)),
-);
+channel(true, files);
 fs.writeFileSync(out + ".gitattributes", "worker.js -whitespace\n");

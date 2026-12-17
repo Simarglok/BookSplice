@@ -1,3 +1,5 @@
+import { gallery } from "./covers.js";
+import { updates } from "./updates.js";
 import { exchange } from "./exchange.js";
 // Old installations may have cached the former root-to-app redirect.
 // The migration entry bypasses that HTTP cache once.
@@ -7,10 +9,23 @@ if (location.search === "?migrate=web4") {
 
 const $ = (id) => document.getElementById(id);
 const dict = {
+  updateApp: ["Check for updates", "Проверить обновления"],
+  editCover: ["Edit", "Правка"],
+  allFormats: ["All editions", "Все издания"],
+  audioOnly: ["Audiobooks", "Аудиокниги"],
+  printOnly: ["Print", "Печатные"],
+  moreCovers: ["Show more", "Показать ещё"],
+  originalCover: ["Original proportions", "Исходные пропорции"],
+  blurCover: ["Square · soft background", "Квадрат · размытый фон"],
+  cropCover: ["Square · crop", "Квадрат · обрезка"],
+  positionCover: ["Crop position", "Положение кадра"],
+  backCover: ["Back", "Назад"],
+  applyImage: ["Apply", "Применить"],
+  previewCover: ["Cover preview", "Предпросмотр обложки"],
   findCover: ["Find cover", "Найти обложку"],
   coverInfo: [
-    "Only the search text goes to Open Library. Check the edition before choosing.",
-    "В Open Library отправится только текст поиска. Проверьте издание перед выбором.",
+    "Open Library receives your search text. Images may load from Internet Archive. Check the edition.",
+    "Open Library получит текст поиска. Обложки могут загружаться из Internet Archive. Проверьте издание.",
   ],
   coverHint: ["Title and author", "Название и автор"],
   search: ["Search", "Найти"],
@@ -186,7 +201,7 @@ function setCover(bytes) {
   if ($("preview").src) URL.revokeObjectURL($("preview").src);
   cover = bytes;
   $("coverText").hidden = !!cover;
-  $("preview").hidden = $("clearCover").hidden = !cover;
+  $("preview").hidden = $("clearCover").hidden = $("editCover").hidden = !cover;
   if (bytes)
     $("preview").src = URL.createObjectURL(
       new Blob([bytes], {
@@ -212,7 +227,7 @@ function render() {
   $("stage").textContent = tr(busy);
   $("list").hidden = !full || !!busy;
   $("reset").disabled = !!busy;
-  for (const id of [...fields, "cover", "clearCover", "findCover"])
+  for (const id of [...fields, "cover", "clearCover", "findCover", "editCover"])
     $(id).disabled = !!busy;
   $("duration").textContent = duration(
     Math.round(tracks.reduce((sum, t) => sum + t.seconds, 0)),
@@ -381,6 +396,7 @@ for (const id of ["files", "folderFiles"])
     add(e.target.files);
     e.target.value = "";
   };
+let coverReads = 0;
 $("imageFile").onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = "";
@@ -393,7 +409,12 @@ $("imageFile").onchange = async (e) => {
     render();
     return;
   }
-  setCover(new Uint8Array(await f.arrayBuffer()));
+  coverReads++;
+  try {
+    setCover(new Uint8Array(await f.arrayBuffer()));
+  } finally {
+    coverReads--;
+  }
   message();
   render();
 };
@@ -534,132 +555,32 @@ window.addEventListener("pagehide", (e) => {
   if (!e.persisted) worker?.postMessage({ type: "clean" });
 });
 language();
-if ("serviceWorker" in navigator)
-  navigator.serviceWorker.register("./sw.js").catch(console.error);
+updates(
+  () =>
+    !!(
+      busy ||
+      coverReads ||
+      tracks.length ||
+      cover ||
+      download ||
+      fields.some((id) => $(id).value) ||
+      document.querySelector("dialog[open]") ||
+      [...document.querySelectorAll("input[type=file]")].some(
+        (el) => el.files.length,
+      ) ||
+      document.body.classList.contains("drag")
+    ),
+);
 
-// Search only after explicit confirmation. Never fetch URLs supplied by a result.
-const coverDialog = $("coverSearch"),
-  results = $("coverResults"),
-  query = $("coverQuery"),
-  statusLine = $("coverStatus");
-let coverJob;
-function resetCovers() {
-  coverJob?.abort();
-  coverJob = null;
-  for (const img of results.querySelectorAll("img"))
-    URL.revokeObjectURL(img.src);
-  results.replaceChildren();
-  statusLine.textContent = "";
-}
-$("findCover").onclick = () => {
-  resetCovers();
-  query.value = [$("title").value, $("author").value]
-    .join(" ")
-    .trim()
-    .slice(0, 250);
-  coverDialog.showModal();
-  query.focus();
-};
-$("closeCovers").onclick = () => coverDialog.close();
-coverDialog.onclose = resetCovers;
-query.oninput = resetCovers;
-async function coverData(url, job, max) {
-  const response = await fetch(url, {
-    signal: job.signal,
-    credentials: "omit",
-    referrerPolicy: "no-referrer",
-    redirect: "error",
-  });
-  if (!response.ok) throw Error();
-  const reader = response.body.getReader();
-  const chunks = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if ((total += value.length) > max) {
-      await reader.cancel();
-      throw Error();
-    }
-    chunks.push(value);
-  }
-  return new Blob(chunks, { type: "image/jpeg" });
-}
-$("coverForm").onsubmit = async (event) => {
-  event.preventDefault();
-  resetCovers();
-  if (!query.value.trim()) return;
-  const job = (coverJob = new AbortController());
-  const timeout = setTimeout(() => job.abort(), 30000);
-  statusLine.textContent = tr("searching");
-  try {
-    const params = new URLSearchParams({
-      q: query.value.trim(),
-      fields: "title,author_name,cover_i",
-      limit: "12",
-    });
-    const data = await coverData(
-      "https://openlibrary.org/search.json?" + params,
-      job,
-      524288,
-    );
-    const { docs } = JSON.parse(await data.text());
-    const ids = new Set();
-    for (const item of docs) {
-      if (job !== coverJob || job.signal.aborted || ids.size >= 6) break;
-      const id = item.cover_i;
-      if (!Number.isSafeInteger(id) || id < 1 || ids.has(id)) continue;
-      ids.add(id);
-      let src;
-      try {
-        const blob = await coverData(
-          "https://covers.openlibrary.org/b/id/" + id + "-L.jpg?default=false",
-          job,
-          5242880,
-        );
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) continue;
-        const img = new Image();
-        src = img.src = URL.createObjectURL(blob);
-        img.alt = [item.title, item.author_name?.[0]]
-          .filter(Boolean)
-          .join(" · ")
-          .slice(0, 220);
-        await img.decode();
-        if (
-          job !== coverJob ||
-          img.naturalWidth < 32 ||
-          img.naturalHeight < 32 ||
-          img.naturalWidth * img.naturalHeight > 10000000
-        )
-          continue;
-        const card = document.createElement("article"),
-          caption = document.createElement("span"),
-          use = document.createElement("button");
-        caption.textContent = img.alt;
-        use.textContent = tr("applyCover");
-        use.onclick = () => {
-          if (job !== coverJob || busy || !editable()) return;
-          setCover(bytes);
-          coverDialog.close();
-          message();
-          render();
-        };
-        card.append(img, caption, use);
-        results.append(card);
-        src = null;
-      } catch {
-      } finally {
-        if (src) URL.revokeObjectURL(src);
-      }
-    }
-    if (job === coverJob)
-      statusLine.textContent = results.childElementCount
-        ? ""
-        : tr(ids.size ? "coverError" : "noCovers");
-  } catch {
-    if (job === coverJob) statusLine.textContent = tr("coverError");
-  } finally {
-    clearTimeout(timeout);
-  }
-};
+gallery({
+  tr,
+  language: () => tracks.find((t) => t.hints?.language)?.hints.language,
+  current: () => cover,
+  apply: (bytes) => {
+    if (!editable()) return false;
+    setCover(bytes);
+    message();
+    render();
+    return true;
+  },
+});

@@ -2,7 +2,7 @@ import "./licenses.mjs";
 import { build } from "esbuild";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { channel } from "./channel.mjs";
 const out = "../docs/";
 fs.mkdirSync(out, { recursive: true });
 execFileSync("rustc", [
@@ -31,6 +31,8 @@ const assets = [
   "index.html",
   "picker.js",
   "app.js",
+  "covers.js",
+  "updates.js",
   "metadata.js",
   "exchange.js",
   "app.css",
@@ -57,12 +59,4 @@ fs.writeFileSync(
   legacy + "manifest.webmanifest",
   JSON.stringify(manifest, null, 2) + "\n",
 );
-const hash = createHash("sha256");
-for (let p of assets) hash.update(fs.readFileSync(out + p));
-const sw = fs.readFileSync("sw.js", "utf8");
-fs.writeFileSync(
-  out + "sw.js",
-  sw
-    .replace("__VERSION__", hash.update(sw).digest("hex").slice(0, 16))
-    .replace("__FILES__", JSON.stringify(assets)),
-);
+channel(false, assets);

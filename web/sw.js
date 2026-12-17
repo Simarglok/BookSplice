@@ -1,5 +1,13 @@
 const cacheName = "booksplice-__VERSION__";
 const files = __FILES__;
+const hashes = __HASHES__;
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "BOOKSPLICE_VERSION")
+    event.source?.postMessage({
+      type: "BOOKSPLICE_VERSION",
+      build: "__VERSION__",
+    });
+});
 self.addEventListener("install", (e) =>
   e.waitUntil(
     (async () => {
@@ -12,6 +20,13 @@ self.addEventListener("install", (e) =>
             cache: "reload",
           });
           if (!res.ok) throw Error(f);
+          // A partially propagated deployment must not replace the working app.
+          const raw = await res.clone().arrayBuffer();
+          const hash = Array.from(
+            new Uint8Array(await crypto.subtle.digest("SHA-256", raw)),
+            (b) => b.toString(16).padStart(2, "0"),
+          ).join("");
+          if (hash !== hashes[f]) throw Error("Mixed build: " + f);
           await cache.put("./" + f, res);
         }),
       );

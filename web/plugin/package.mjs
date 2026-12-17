@@ -53,6 +53,8 @@ for (const file of [
     "index.html",
     "app.css",
     "app.js",
+    "covers.js",
+    "updates.js",
     "exchange.js",
     "picker.js",
     "metadata.js",

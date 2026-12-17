@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html data-build="ea6dd1f2097f5941" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,7 +10,7 @@
     />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob: https://openlibrary.org https://covers.openlibrary.org; object-src 'none'; base-uri 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob: https://openlibrary.org https://covers.openlibrary.org https://archive.org https://*.archive.org; object-src 'none'; base-uri 'none'"
     />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icon.png" />
@@ -87,6 +87,12 @@
             ></span>
           </button>
           <div id="coverActions">
+            <button
+              class="link"
+              id="editCover"
+              hidden
+              data-t="editCover"
+            ></button>
             <button class="link" id="findCover" data-t="findCover"></button>
             <button
               id="clearCover"
@@ -232,6 +238,8 @@
           target="_blank"
           rel="noopener"
         ></a>
+        <button id="updateApp" class="link" data-t="updateApp"></button>
+        <span id="updateStatus" role="status"></span>
       </footer>
       <input
         type="file"
@@ -268,8 +276,39 @@
         />
         <button class="primary" data-t="search"></button>
       </form>
+      <select id="coverWork" aria-label="Book / Книга" hidden></select>
+      <div id="coverFilters" hidden>
+        <select id="coverFormat" aria-label="Edition / Издание">
+          <option value="" data-t="allFormats"></option>
+          <option value="audio" data-t="audioOnly"></option>
+          <option value="print" data-t="printOnly"></option>
+        </select>
+        <select id="coverLanguage" aria-label="Language / Язык"></select>
+      </div>
       <p id="coverStatus" role="status"></p>
       <div id="coverResults"></div>
+      <button id="coverMore" hidden data-t="moreCovers"></button>
+    </dialog>
+    <dialog id="coverEditor" aria-labelledby="previewHeading">
+      <header>
+        <strong id="previewHeading" data-t="previewCover"></strong
+        ><button id="coverBack" data-t="backCover"></button>
+      </header>
+      <p id="coverDetails"></p>
+      <canvas id="coverCanvas"></canvas>
+      <select id="coverMode" aria-label="Layout / Компоновка">
+        <option value="blur" data-t="blurCover"></option>
+        <option value="crop" data-t="cropCover"></option>
+        <option value="original" data-t="originalCover"></option>
+      </select>
+      <label hidden
+        ><span data-t="positionCover"></span
+        ><input type="range" min="0" max="100" id="coverOffset"
+      /></label>
+      <footer>
+        <span id="coverDimensions"></span
+        ><button id="coverApply" class="primary" data-t="applyImage"></button>
+      </footer>
     </dialog>
     <dialog id="exchange" aria-labelledby="exchangeTitle">
       <header>
@@ -286,9 +325,13 @@
       <textarea id="request" rows="5" readonly></textarea>
       <div class="tools">
         <button id="copyRequest"></button><button id="saveRequest"></button>
-        <a href="https://chatgpt.com/" rel="noopener noreferrer" target="_blank"
-          >ChatGPT ↗</a
-        >
+        <a id="sendToChat" rel="noopener noreferrer" target="_blank"></a>
+        <a
+          id="openChatApp"
+          href="https://chatgpt.com/open-app"
+          rel="noopener noreferrer"
+          target="_blank"
+        ></a>
       </div>
       <textarea id="response" rows="4" maxlength="65537"></textarea>
       <div class="tools">

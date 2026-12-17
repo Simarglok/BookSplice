@@ -251,7 +251,18 @@ impl App {
                 .small_button(crate::tr!("Найти обложку", "Find cover"))
                 .clicked()
             {
-                self.covers.open(&self.book.title, &self.book.author);
+                let language = self
+                    .book
+                    .tracks
+                    .iter()
+                    .find(|t| !t.language.is_empty())
+                    .map_or("", |t| t.language.as_str());
+                self.covers
+                    .open(&self.book.title, &self.book.author, language);
+            }
+            if self.cover.is_some() && ui.small_button(crate::tr!("Правка", "Edit")).clicked()
+            {
+                self.covers.edit(&self.book.cover);
             }
             if self.cover.is_some() && ui.small_button(crate::tr!("Убрать", "Remove")).clicked()
             {
