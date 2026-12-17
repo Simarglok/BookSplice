@@ -1,11 +1,11 @@
-const cacheName = "beta-booksplice-1639916dc489b376";
+const cacheName = "beta-booksplice-f00280d6943784b4";
 const files = ["index.html","picker.js","app.js","covers.js","updates.js","metadata.js","exchange.js","app.css","manifest.webmanifest","icon.png","icon-192.png","credits.wasm","worker.js","notices.txt"];
-const hashes = {"index.html":"68211b30e66b3f3253f489d489b61e677893d189d1a69f455f3e54d4f65ffe43","picker.js":"ced98d7d3967d4cdc177e8f0cb6d9cedef3b3a948883c82921b536fbf3fea8a2","app.js":"4c5f685c8484628069b05bef9ec34da5754093ad889c13d1365d5b9236c7a1c9","covers.js":"07ec390167fa2dac1007f892d65d73d979252a57d3d99b81b13619e82e05be16","updates.js":"56bd309de6f8a804b0c45bc812a91dddf739889df2188a47bd144656fcb2466f","metadata.js":"eed076d17e0871f6701575e59a068f56ef26c1a5f17e3cdd6f93396157b528b5","exchange.js":"63122dd7686ca416da81d8504902397b52b61fd335f6c88d60803d31781308ca","app.css":"71451f517ca62b0b7936ca400567c388fa562e8c14ebdaace870e94e20e5d674","manifest.webmanifest":"888e18a312f7337afff21f97ba969637dbafc8b05f11f0481451d6a98bfc9116","icon.png":"2967bb5965645a2bd891acb3b4ac8e3a46a8fedcc516e63c1e8c3ada9a4e0337","icon-192.png":"8a40c3b326276933b7c86244eefe735f8350cb91ba1afccc8c7805a4c3a22b7a","credits.wasm":"3a9894ca47ba1da77ea3afd8d05e022dabcfc45bbab4fd8e863304b2469b8aaf","worker.js":"589241aa818b8220dcbff3316b8deef0487f3bac299cc8c099fce70b7451c1a2","notices.txt":"b3ea90e2f05d38fdea86df8ed9cc46fcb1b99adf1585a1b00b6e3d2fc82e22ea"};
+const hashes = {"index.html":"6dbe86c5f11fdd686fced4214d669ac448ede5a3026c4f197700b77bc9f0d4f0","picker.js":"ced98d7d3967d4cdc177e8f0cb6d9cedef3b3a948883c82921b536fbf3fea8a2","app.js":"4c5f685c8484628069b05bef9ec34da5754093ad889c13d1365d5b9236c7a1c9","covers.js":"07ec390167fa2dac1007f892d65d73d979252a57d3d99b81b13619e82e05be16","updates.js":"56bd309de6f8a804b0c45bc812a91dddf739889df2188a47bd144656fcb2466f","metadata.js":"005cd826498ab6dfbc1c6d9f6c7d846857df088db112ceeaf42d03b0e9d094b6","exchange.js":"eb097c57cbb45de62bf01efae5e68ab0d87797f4e7507ed2a3f23db793c878cf","app.css":"71451f517ca62b0b7936ca400567c388fa562e8c14ebdaace870e94e20e5d674","manifest.webmanifest":"888e18a312f7337afff21f97ba969637dbafc8b05f11f0481451d6a98bfc9116","icon.png":"2967bb5965645a2bd891acb3b4ac8e3a46a8fedcc516e63c1e8c3ada9a4e0337","icon-192.png":"8a40c3b326276933b7c86244eefe735f8350cb91ba1afccc8c7805a4c3a22b7a","credits.wasm":"3a9894ca47ba1da77ea3afd8d05e022dabcfc45bbab4fd8e863304b2469b8aaf","worker.js":"d3a4aeb9863727dd3cdcded7bd1e5a901b426a58b34e23d141113c79c559e953","notices.txt":"c69909e7de605ffe18c81b7d3d61cc91277d780f80e746ec9747d8184aec3556"};
 self.addEventListener("message", (event) => {
   if (event.data?.type === "BOOKSPLICE_VERSION")
     event.source?.postMessage({
       type: "BOOKSPLICE_VERSION",
-      build: "1639916dc489b376",
+      build: "f00280d6943784b4",
     });
 });
 self.addEventListener("install", (e) =>
