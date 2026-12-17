@@ -28,7 +28,7 @@ fn home() -> Option<PathBuf> {
             )
         })
 }
-const VERSION: &str = "0.1.6";
+const VERSION: &str = "0.1.7";
 pub fn server() -> Option<PathBuf> {
     let base = home()?.join("plugins/cache/booksplice-local/booksplice");
     for version in [VERSION, "local"] {
@@ -191,7 +191,7 @@ fn can_upgrade(old: &std::path::Path, new: &std::path::Path) -> bool {
     }
     let Some(home) = home() else { return false };
     let base = home.join("plugins/cache/booksplice-local/booksplice");
-    ["0.1.3", "0.1.4", "0.1.5"].iter().any(|version| {
+    ["0.1.3", "0.1.4", "0.1.5", "0.1.6"].iter().any(|version| {
         same_tree(&base.join(version), &old.join("plugins/booksplice")).unwrap_or(false)
     })
 }
@@ -366,15 +366,15 @@ impl Installer {
             match &self.runtime {
                 Some(Runtime::Active) => {
                     ui.label(tr!(
-                        "В ChatGPT активен BookSplice 0.1.6",
-                        "BookSplice 0.1.6 is active in ChatGPT"
+                        "В ChatGPT активен BookSplice 0.1.7",
+                        "BookSplice 0.1.7 is active in ChatGPT"
                     ));
                 }
                 Some(Runtime::Stale(old)) => {
                     blocked = true;
                     ui.label(crate::trf!(
-                        "Установлен BookSplice 0.1.6. ChatGPT использует {}.",
-                        "BookSplice 0.1.6 installed. ChatGPT is using {}.",
+                        "Установлен BookSplice 0.1.7. ChatGPT использует {}.",
+                        "BookSplice 0.1.7 installed. ChatGPT is using {}.",
                         old
                     ));
                     ui.label(if self.refresh_attempted {
@@ -383,8 +383,8 @@ tr!("ChatGPT пока использует прежнюю версию. Полн
                 }
                 _ => {
                     ui.label(tr!(
-                        "Установлен BookSplice 0.1.6. Активная версия пока не подтверждена.",
-                        "BookSplice 0.1.6 installed. Active version not yet verified."
+                        "Установлен BookSplice 0.1.7. Активная версия пока не подтверждена.",
+                        "BookSplice 0.1.7 installed. Active version not yet verified."
                     ));
                 }
             }
@@ -432,7 +432,7 @@ tr!("ChatGPT пока использует прежнюю версию. Полн
 #[test]
 fn distinguishes_active_and_installed() {
     assert_eq!(
-        Runtime::parse(br#"{"state":"active","version":"0.1.6"}"#),
+        Runtime::parse(br#"{"state":"active","version":"0.1.7"}"#),
         Runtime::Active
     );
     assert_eq!(

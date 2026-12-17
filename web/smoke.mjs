@@ -240,6 +240,42 @@ try {
     source: "https://example.org/story",
     reason: "Synthetic test",
   };
+  const same = {
+    v,
+    request,
+    revision,
+    batch,
+    count: 0,
+    changes: { ...change, id: "title", value: await p.inputValue("#title") },
+  };
+  await p.fill("#response", JSON.stringify(same).replace(/"([^"]*)"/g, "“$1”"));
+  await p.click("#readResponse");
+  assert.match(await p.innerText("#feedback"), /Исправлен формат JSON/);
+  assert.match(await p.innerText("#feedback"), /Применять нечего/);
+  assert.ok(await p.isDisabled("#applyChanges"));
+  await p.fill(
+    "#response",
+    JSON.stringify({
+      ...same,
+      changes: [
+        {
+          ...change,
+          id: "author",
+          source: "javascript:bad",
+          value: "Rejected",
+        },
+        { ...change, id: "narrator", value: "Sample Reader" },
+      ],
+    }),
+  );
+  await p.click("#readResponse");
+  assert.equal(await p.locator("#changes article").count(), 1);
+  assert.match(await p.innerText("#feedback"), /HTTPS/);
+  assert.ok(await p.isDisabled("#applyChanges"));
+  await p.fill("#response", JSON.stringify({ ...same, batch: 2 }));
+  await p.click("#readResponse");
+  assert.match(await p.innerText("#feedback"), /часть 1/);
+  assert.equal(await p.locator("#changes article").count(), 0);
   const reply = JSON.stringify({
     v,
     request,

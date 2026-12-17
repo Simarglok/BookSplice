@@ -62,3 +62,44 @@ test("a direct chat can retrieve the selected request and submit a reply", () =>
     .map((t) => t.name);
   assert.deepEqual(available, ["booksplice.claim", "booksplice.submit"]);
 });
+test("repair one mobile suggestion and keep retry available after invalid input", () => {
+  const { rpc, client } = bridge();
+  const request = {
+    ...example,
+    request: crypto.randomUUID(),
+    revision: crypto.randomUUID(),
+  };
+  const job = client("start", { request });
+  const tool = (name, args) =>
+    rpc({
+      id: 1,
+      method: "tools/call",
+      params: { name: "booksplice." + name, arguments: args },
+    }).result;
+  const message = tool("claim", { pair: job.pair }).content[0].text;
+  const ticket = message.match(/ticket ([a-f0-9]{64})/)[1];
+  const payload = {
+    ...reply,
+    request: request.request,
+    revision: request.revision,
+    changes: reply.changes[1],
+  };
+  const bad = tool("submit", {
+    ticket,
+    reply: JSON.stringify({ ...payload, batch: 2 }),
+  });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /batch/);
+  assert.equal(client("result", job).reply, null);
+  const ok = tool("submit", {
+    ticket,
+    reply: JSON.stringify(payload).replace(/"([^"]*)"/g, "“$1”"),
+  });
+  assert.ok(!ok.isError);
+  const result = client("result", job);
+  assert.match(result.notice, /repaired/);
+  assert.deepEqual(JSON.parse(result.reply), {
+    ...payload,
+    changes: [payload.changes],
+  });
+});

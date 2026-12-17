@@ -84,12 +84,16 @@ fn chat_link(pair: &str, ru: bool) -> String {
     link.query_pairs_mut().append_pair("prompt", &prompt);
     link.to_string().replace('+', "%20")
 }
+pub struct Returned {
+    pub raw: String,
+    pub notice: Option<String>,
+}
 fn run(
     q: Value,
     ru: bool,
     stop: mpsc::Receiver<Retry>,
     mut open: impl FnMut(&str) -> bool,
-) -> Option<String> {
+) -> Option<Returned> {
     // A fresh Desktop thread can join this process through the plugin's private socket.
     let mut child = launch_server()?;
     let result = (|| {
@@ -125,10 +129,21 @@ fn run(
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
-                match post("result", &auth).and_then(|x| x.get("reply").cloned()) {
+                let response = post("result", &auth)?;
+                match response.get("reply") {
                     Some(Value::Null) => continue,
                     Some(Value::String(s)) => {
-                        reply = Some(s);
+                        reply = Some(Returned {
+                            raw: s.clone(),
+                            notice: response["notice"]
+                                .as_str()
+                                .filter(|x| {
+                                    !x.is_empty()
+                                        && x.len() <= 2048
+                                        && !x.chars().any(char::is_control)
+                                })
+                                .map(str::to_owned),
+                        });
                         break;
                     }
                     _ => break,
@@ -145,7 +160,7 @@ fn run(
 pub struct Pending {
     retry: mpsc::Sender<Retry>,
     opened: std::time::Instant,
-    rx: mpsc::Receiver<Option<String>>,
+    rx: mpsc::Receiver<Option<Returned>>,
 }
 impl Pending {
     pub fn start(request: Value, ctx: eframe::egui::Context) -> Self {
@@ -204,13 +219,13 @@ impl Pending {
             }
         });
     }
-    pub fn poll(&self) -> Option<Result<String, &'static str>> {
+    pub fn poll(&self) -> Option<Result<Returned, &'static str>> {
         match self.rx.try_recv() {
             Ok(Some(raw)) => Some(Ok(raw)),
             Err(mpsc::TryRecvError::Empty) => None,
             _ => Some(Err(tr!(
-                "Проверьте ChatGPT Desktop и плагин BookSplice 0.1.6. Создайте новый запрос.",
-                "Check ChatGPT Desktop and BookSplice 0.1.6. Start a new request."
+                "Проверьте ChatGPT Desktop и плагин BookSplice 0.1.7. Создайте новый запрос.",
+                "Check ChatGPT Desktop and BookSplice 0.1.7. Start a new request."
             ))),
         }
     }
@@ -280,7 +295,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            serde_json::from_str::<Value>(&result).unwrap()["request"],
+            serde_json::from_str::<Value>(&result.raw).unwrap()["request"],
             q["request"]
         );
     }

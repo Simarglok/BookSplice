@@ -138,6 +138,7 @@ pub struct Exchange {
     request: Value,
     prompt: String,
     result: Option<Reply>,
+    notice: Option<String>,
     error: bool,
     undo: Vec<Vec<(String, String, String)>>,
 }
@@ -282,8 +283,9 @@ impl Exchange {
             if let Some(result) = self.pending.as_ref().and_then(|p| p.poll()) {
                 self.pending = None;
                 match result {
-                    Ok(raw) => {
-                        self.result = parse(&raw, &self.request);
+                    Ok(returned) => {
+                        self.notice=returned.notice;
+                        self.result = parse(&returned.raw, &self.request);
                         self.error = self.result.is_none();
                     }
                     Err(e) => self.problem = Some(e),
@@ -336,6 +338,7 @@ impl Exchange {
                         ui.label(tr!("Неверный или неполный ответ. Повторите поиск.", "Invalid or incomplete reply. Try again."));
                     }
                 } else if let Some(r) = &mut self.result {
+                    if let Some(notice) = &self.notice {ui.label(notice);}
                     if let Some(note) = &r.note {
                         ui.label(note);
                     }
@@ -350,7 +353,7 @@ impl Exchange {
                         }
                     });
                     if r.changes.iter().all(|c| get(b, &c.id, &self.layout) == c.value) {
-                        ui.label(tr!("Нет новых изменений", "No new changes"));
+                        ui.label(if r.changes.is_empty(){tr!("Нет подтверждённых изменений","No verified changes returned")}else{tr!("Все предложения совпадают с данными книги","All suggestions match the current book")});
                     }
                     for c in &mut r.changes {
                         let old = get(b, &c.id, &self.layout);

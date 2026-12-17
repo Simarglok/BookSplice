@@ -59,13 +59,15 @@ async function check() {
   clearTimeout(job.timer);
   job.checking = true;
   try {
-    const { reply } = await post("result", { owner: job.owner });
+    const { reply, notice } = await post("result", { owner: job.owner });
     if (job !== active) return;
     if (!dialog.open || output.value !== job.snapshot) return stop();
     if (reply !== null) {
       stop();
       $("response").value = reply;
       $("readResponse").click();
+      if (notice)
+        $("feedback").textContent = notice + " " + $("feedback").textContent;
       return;
     }
     job.timer = setTimeout(check, 2500);

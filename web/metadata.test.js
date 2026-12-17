@@ -63,3 +63,64 @@ test("join markers resolved before renaming, changed structure fails closed", ()
   s.chapters[1].offset += 0.04;
   assert.ok(!overlay(s, edits));
 });
+test("mobile quotes, a single edit and an unknown total", () => {
+  const raw = JSON.stringify({
+    ...good,
+    count: 0,
+    note: "Verified.",
+    changes: good.changes[1],
+  });
+  const smart = raw.replace(/"([^"]*)"/g, "“$1”");
+  for (const s of [
+    smart,
+    raw,
+    smart.replace(/“id”.*$/, raw.slice(raw.indexOf('"id"'))),
+  ]) {
+    const result = parse(s, req);
+    assert.equal(result.repaired, true);
+    assert.equal(result.changes[0].id, "narrator");
+    assert.equal(result.changes.length, 1);
+  }
+  const note = 'Keep “quoted text” and "straight" quotes';
+  assert.equal(read({ ...good, note }).note, note);
+  assert.throws(
+    () => parse(smart.replace("demo-42", "other"), req),
+    /another request/,
+  );
+  assert.throws(
+    () => parse(raw.replace('"v":1', '"v":1,"\\u0076":1'), req),
+    /Duplicate/,
+  );
+  assert.throws(() => parse(raw.slice(0, -1), req), /Invalid JSON/);
+  assert.throws(() => parse(" ".repeat(65537), req), /64 KiB/);
+});
+test("Keep only independent valid edits and reject ambiguous identities", () => {
+  const [chapter, narrator] = good.changes;
+  for (const bad of [
+    { ...chapter, source: "http://example.org/a" },
+    { ...chapter, position: 0 },
+    { ...chapter, reason: "x".repeat(251) },
+    { ...chapter, id: "foreign" },
+    null,
+  ]) {
+    const r = read({ ...good, changes: [bad, narrator] });
+    assert.deepEqual(
+      r.changes.map((c) => c.id),
+      ["narrator"],
+    );
+    assert.equal(r.issues.length, 1);
+  }
+  const r = read({ ...good, changes: [chapter, narrator, chapter] });
+  assert.deepEqual(
+    r.changes.map((c) => c.id),
+    ["narrator"],
+  );
+  assert.equal(r.issues.length, 2);
+  for (const key of ["request", "revision", "batch", "v", "count"])
+    assert.throws(() =>
+      read({ ...good, [key]: null, changes: [null, narrator] }),
+    );
+  assert.equal(read({ ...good, changes: [] }).changes.length, 0);
+  assert.match(prompt(req, false), /complete narrator cast/);
+  assert.match(prompt(req, false), /MUST be an array/);
+});

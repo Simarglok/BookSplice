@@ -6,6 +6,8 @@ import {
   timeline,
   prompt,
   parse,
+  ReplyError,
+  notices,
 } from "./metadata.js";
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
@@ -327,12 +329,15 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   };
-  const invalid = () => {
+  const invalid = (error) => {
     reset();
-    feedback.textContent = say(
-      "Incomplete, unsafe or unrelated reply. Return the complete JSON for this batch and retry.",
-      "Неполный, небезопасный или чужой ответ. Вставьте полный JSON для этой части и повторите.",
-    );
+    feedback.textContent =
+      error instanceof ReplyError
+        ? error.local(document.documentElement.lang === "ru")
+        : say(
+            "Could not read the JSON reply. Check the file or paste the text.",
+            "Не удалось прочитать ответ JSON. Проверьте файл или вставьте текст.",
+          );
   };
   input.oninput = reset;
   $("loadResponse").onclick = () => $("responseFile").click();
@@ -340,7 +345,10 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     const f = e.target.files[0];
     e.target.value = "";
     if (!f) return;
-    if (f.size > 65536) return invalid();
+    if (f.size > 65536)
+      return invalid(
+        new ReplyError("JSON file exceeds 64 KiB.", "Файл JSON больше 64 КиБ."),
+      );
     try {
       input.value = await f.text();
       preview();
@@ -356,7 +364,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         "Check edition, roles and order against each source. No changes selected.",
         "Сверьте издание, роли и порядок с источниками. Ничего не выбрано.",
       );
-      feedback.textContent = [
+      const details = [
+        notices(r, document.documentElement.lang === "ru"),
         r.note,
         r.count !== layout.length
           ? say(
@@ -364,10 +373,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
               "Число глав отличается или неизвестно.",
             )
           : "",
-        warning,
-      ]
-        .filter(Boolean)
-        .join(" ");
+      ];
       for (const c of r.changes) {
         const old = current(c.id);
         if (old === c.value) continue;
@@ -415,13 +421,22 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         box.onchange = () =>
           ($("applyChanges").disabled = !rows.some((x) => x.box.checked));
       }
-      if (!rows.length)
-        feedback.textContent = [
-          r.note,
-          say("No differences", "Нет отличий"),
-        ].join(" ");
-    } catch {
-      invalid();
+      details.push(
+        rows.length
+          ? warning
+          : r.changes.length
+            ? say(
+                "All valid suggestions match the current book. Nothing to apply.",
+                "Все проверенные предложения совпадают с данными книги. Применять нечего.",
+              )
+            : say(
+                "No verified changes returned.",
+                "Нет подтверждённых изменений.",
+              ),
+      );
+      feedback.textContent = details.filter(Boolean).join(" ");
+    } catch (error) {
+      invalid(error);
     }
   }
   $("readResponse").onclick = preview;
@@ -430,7 +445,12 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       .filter((x) => x.box.checked && !x.box.disabled)
       .map(({ id, old, edit }) => ({ id, old, value: edit.value.trim() }));
     if (changes.some((x) => current(x.id) !== x.old || !valid(x.value)))
-      return invalid();
+      return invalid(
+        new ReplyError(
+          "The book changed or edited text is invalid. Preview again.",
+          "Книга изменилась или правка недопустима. Повторите сравнение.",
+        ),
+      );
     if (!changes.length || !editable()) return;
     history.push(changes);
     if (session.flags.restore) {

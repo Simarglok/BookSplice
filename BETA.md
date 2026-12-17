@@ -1,7 +1,9 @@
-## BookSplice 0.4.0 Beta 2
+## BookSplice 0.4.0 Beta 3
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Web 5 and Desktop plugin 0.1.7 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
+- Search checks full narrator credits even without a verified chapter list. Update the plugin from the metadata dialog on desktop.
 - Browse covers by edition and language in Open Library. Audio editions come first. Check publisher, date and image size before choosing. Images may load from Internet Archive.
 - Preview a square cover with a soft background or an adjustable crop, or keep the original. Select Edit to adjust a cover from your device.
 - The gallery checks up to 50 editions per work and loads images in groups of eight.
@@ -18,6 +20,8 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+Web 5 и плагин 0.1.7 распознают типографские кавычки и одиночное предложение вместо массива. Ошибочные строки пропускаются с объяснением. Запрос, версия книги и номер части должны совпадать. Поиск проверяет всех чтецов даже без списка глав. На компьютере обновите плагин в окне поиска метаданных.
 
 В галерее обложек доступны фильтры по формату и языку. Сначала показаны аудиоиздания. Изображения могут загружаться из Internet Archive. Выберите квадрат с размытым фоном, измените положение кадра или сохраните оригинал. Кнопка «Правка» доступна и для своей обложки. Поиск охватывает до 50 изданий произведения.
 
