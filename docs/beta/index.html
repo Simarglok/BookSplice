@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="f8314479414ba5ff" lang="en">
+<html data-build="fd637c6ad37caa7a" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -232,9 +232,9 @@
         </button>
       </section>
       <footer>
-        <span>BookSplice 0.4.0-beta.23 · Web 25</span
+        <span>BookSplice 0.4.0-beta.24 · Web 26</span
         ><a
-          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.23"
+          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.24"
           data-t="native"
           target="_blank"
           rel="noopener"
@@ -317,15 +317,24 @@
         ><button id="closeExchange">×</button>
       </header>
       <p id="instructions"></p>
+      <details id="about">
+        <summary id="aboutTitle"></summary>
+        <ol id="aboutSteps"></ol>
+        <p id="aboutPrivacy"></p>
+      </details>
       <p id="accepted"></p>
       <details class="step" id="stepRequest">
       <summary><span class="number">1</span><span id="requestStep"></span></summary>
-      <div id="options"></div>
-      <div class="tools">
+      <div class="tools" id="pager">
         <button id="previous">‹</button><span id="batch"></span
-        ><button id="next">›</button><button id="splitBatch" hidden></button>
+        ><button id="next">›</button>
       </div>
-      <textarea id="request" rows="5" readonly></textarea>
+      <details id="requestSettings">
+        <summary id="settingsTitle"></summary>
+        <div id="options"></div>
+        <textarea id="request" rows="5" readonly></textarea>
+        <div class="tools"><button id="splitBatch" hidden></button></div>
+      </details>
       <div class="tools" id="sendTools">
         <a id="sendToChat" class="primary" rel="noopener noreferrer" target="_blank"></a
         ><button id="copyRequest"></button

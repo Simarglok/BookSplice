@@ -220,17 +220,26 @@ export function progress(layout, states) {
   return { ...count, total: layout.length, open, ask };
 }
 export function summary(p, ru) {
+  // Plain words: what is finished, what waits for the user, what is left.
+  if (p.pending === p.total)
+    return ru
+      ? "Глав: " + p.total + ". Запрос ещё не отправлен"
+      : p.total + " chapters. Request not sent yet";
   const parts = [
-    (ru ? "Готово " : "Done ") + (p.matched + p.renamed) + " / " + p.total,
+    (ru ? "Готово " : "Done ") +
+      (p.matched + p.renamed) +
+      (ru ? " из " : " of ") +
+      p.total +
+      (ru ? " глав" : " chapters"),
   ];
   for (const [k, en, r] of [
     ["renamed", "renamed", "переименовано"],
-    ["matched", "already match", "совпало"],
-    ["review", "to review", "проверить"],
-    ["missing", "no reply", "без ответа"],
-    ["pending", "not requested", "не запрошено"],
+    ["matched", "already correct", "уже верно"],
+    ["review", "waiting for your review", "ждут вашей проверки"],
+    ["missing", "not found by ChatGPT", "ChatGPT не нашёл"],
+    ["pending", "not requested yet", "ещё не запрошено"],
   ])
-    if (p[k]) parts.push((ru ? r : en) + " " + p[k]);
+    if (p[k]) parts.push((ru ? r : en) + ": " + p[k]);
   return parts.join(" · ");
 }
 

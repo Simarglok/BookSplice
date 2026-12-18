@@ -221,9 +221,10 @@ try {
   assert.match(await p.getAttribute("#sendToChat", "href"), /^https:\/\/chatgpt\.com\//);
   assert.equal(await p.locator("#saveRequest, #openChatApp").count(), 0);
   if (process.env.SCREEN)
-    await p.locator("#stepRequest").screenshot({ path: "../target/request-" + (wk ? "wk" : "cr") + ".png" });
+    await p.screenshot({ path: "../target/request-" + (wk ? "wk" : "cr") + ".png" });
   await p.click("#copyRequest");
   assert.match(await p.innerText("#feedback"), /вручную/);
+  await p.click("#requestSettings > summary");
   await p.check("#send-restore");
   const req = JSON.parse((await p.inputValue("#request")).split("\n").pop());
   assert.equal(req.count, 2);
@@ -501,6 +502,8 @@ try {
   await openStep("stepReply");
   assert.ok(await p.isVisible("#pasteResponse"));
   // Split halves the part. Replies to the previous layout fail closed.
+  if (!(await p.locator("#requestSettings").evaluate((e) => e.open)))
+    await p.click("#requestSettings > summary");
   await p.click("#splitBatch");
   const half = await getRequest();
   assert.deepEqual(half.positions ?? [half.first, half.last], [1, 2]);

@@ -1021,6 +1021,33 @@ footer {
     position: static;
   }
 }
+#about,
+#requestSettings {
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+#about > summary,
+#requestSettings > summary {
+  cursor: pointer;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  color: #086453;
+  font-weight: 550;
+}
+#about ol {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+#about li + li {
+  margin-top: 4px;
+}
+#requestSettings[open] {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+}
 #exchange .step {
   border: 1px solid var(--line);
   border-radius: 12px;

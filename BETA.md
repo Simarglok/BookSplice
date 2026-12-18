@@ -1,7 +1,11 @@
-## BookSplice 0.4.0 Beta 23
+## BookSplice 0.4.0 Beta 24
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Web: the metadata window opens with one line of caution. How it works and what is sent is under **How it works and what is sent**.
+- Web: request options and the request text are folded under **Request settings and text**, so step 1 is just Send to ChatGPT and Copy.
+- Progress in plain words (web and desktop): "Done 80 of 106 chapters · renamed: 70 · waiting for your review: 5 · not found by ChatGPT: 6", or "Request not sent yet" before the first request.
+- Web: messages appear inside the open step: under the request or reply buttons, and at the top of Review above the suggestions they describe.
 - Web: the request step has one main button, **Send to ChatGPT**, next to Copy. Save TXT and Open app only are gone. A request too long for a link is copied and ChatGPT opens, ready for pasting. The page counter is hidden when the whole book fits in one request.
 - Cover (web and desktop): the cover area takes the proportions of the image and is square until a cover is set, instead of a wide box with bars.
 - Desktop: **New book** looks and reacts like a button and asks before clearing parts, cover, metadata and chapter titles, as the web app does.
@@ -54,6 +58,14 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+Веб: окно метаданных начинается с одной строки-предупреждения. Порядок работы и что отправляется — под «Как это работает и что отправляется».
+
+Веб: настройки и текст запроса свёрнуты в «Настройки и текст запроса», в шаге 1 остаются «Отправить в ChatGPT» и «Скопировать».
+
+Ход работы простыми словами (веб и компьютер): «Готово 80 из 106 глав · переименовано: 70 · ждут вашей проверки: 5 · ChatGPT не нашёл: 6», а до первого запроса — «Запрос ещё не отправлен».
+
+Веб: сообщения показываются внутри открытого шага: под кнопками запроса или ответа и вверху «Проверки», над предложениями, к которым относятся.
 
 Веб: в шаге «Запрос» одна главная кнопка — «Отправить в ChatGPT» — рядом с «Скопировать». «Сохранить TXT» и «Только приложение» убраны. Если запрос слишком длинный для ссылки, он копируется, и открывается ChatGPT — останется вставить. Счётчик частей скрыт, когда вся книга помещается в один запрос.
 

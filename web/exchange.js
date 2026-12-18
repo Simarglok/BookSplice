@@ -106,7 +106,20 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       ["review", "stepReview"],
     ])
       $(id).open = k === name;
+    place(name);
   }
+  // Messages belong to the open step: under the request or reply buttons,
+  // and above the suggestions they describe in review.
+  function place(name) {
+    if (name === "review") $("changes").before(feedback);
+    else $(name === "request" ? "stepRequest" : "stepReply").append(feedback);
+  }
+  for (const [k, id] of [
+    ["request", "stepRequest"],
+    ["reply", "stepReply"],
+    ["review", "stepReview"],
+  ])
+    $(id).addEventListener("toggle", () => $(id).open && place(k));
   function stepTitles() {
     $("requestStep").textContent =
       say("Request", "Запрос") +
@@ -249,8 +262,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         "Запрос слишком длинный для ссылки. «Отправить в ChatGPT» скопирует его: вставьте в новый чат.",
       );
     // A single request needs no pager.
-    for (const id of ["previous", "next", "batch"])
-      $(id).hidden = pages.length < 2;
+    $("pager").hidden = pages.length < 2;
     $("previous").disabled = !batch;
     $("next").disabled = !pages[batch + 1];
     $("splitBatch").hidden = request.chapters.length < 2;
@@ -291,7 +303,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     if (gaps.length)
       text +=
         ". " +
-        (ru ? "Нужно внимание — " : "Needs attention — ") +
+        (ru ? "Без названия пока: дорожки " : "Still without a title: tracks ") +
         ranges(gaps.slice(0, 40)) +
         (gaps.length > 40 ? "…" : "");
     $("accepted").textContent = text;
@@ -385,8 +397,40 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       badge(),
     );
     $("instructions").textContent = say(
-      "Experimental: suggestions can be incomplete or wrong, so check every one before applying. Review the selected text. Send to ChatGPT puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
-      "Экспериментальная функция: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением. Проверьте выбранные данные. «Отправить в ChatGPT» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
+      "Suggestions can be incomplete or wrong. Check each one before applying.",
+      "Предложения могут быть неполными или ошибочными. Проверяйте каждое перед применением.",
+    );
+    $("aboutTitle").textContent = say(
+      "How it works and what is sent",
+      "Как это работает и что отправляется",
+    );
+    $("aboutSteps").replaceChildren(
+      ...[
+        say(
+          "Send to ChatGPT opens a chat with the request: book fields, track durations and titles.",
+          "«Отправить в ChatGPT» открывает чат с запросом: поля книги, длительности и названия дорожек.",
+        ),
+        say(
+          "Copy the JSON reply from ChatGPT and paste it in step 2.",
+          "Скопируйте ответ JSON из ChatGPT и вставьте его в шаге 2.",
+        ),
+        say(
+          "In step 3 select the suggestions to apply. Nothing changes until you apply.",
+          "В шаге 3 выберите, что применить. До применения ничего не меняется.",
+        ),
+      ].map((text) => {
+        const li = document.createElement("li");
+        li.textContent = text;
+        return li;
+      }),
+    );
+    $("aboutPrivacy").textContent = say(
+      "Audio and artwork stay on this device. The request travels in a ChatGPT link and may be sent at once and kept in chat history. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
+      "Аудио и обложка остаются на устройстве. Запрос передаётся в ссылке ChatGPT: он может отправиться сразу и сохраниться в истории чата. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
+    );
+    $("settingsTitle").textContent = say(
+      "Request settings and text",
+      "Настройки и текст запроса",
     );
     for (const [id, en, ru] of [
       ["copyRequest", "Copy", "Скопировать"],

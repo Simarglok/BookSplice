@@ -758,21 +758,37 @@ impl Exchange {
     fn summary(&self) -> String {
         let count = |s| self.states.values().filter(|x| **x == s).count();
         let pending = self.layout.len() - self.states.len();
+        if pending == self.layout.len() {
+            return format!(
+                "{} {}. {}",
+                tr!("Глав:", "Chapters:"),
+                self.layout.len(),
+                tr!("Запрос ещё не отправлен", "Request not sent yet")
+            );
+        }
         let mut parts = vec![format!(
-            "{} {} / {}",
+            "{} {} {} {} {}",
             tr!("Готово", "Done"),
             count(State::Matched) + count(State::Renamed),
-            self.layout.len()
+            tr!("из", "of"),
+            self.layout.len(),
+            tr!("глав", "chapters")
         )];
         for (n, label) in [
             (count(State::Renamed), tr!("переименовано", "renamed")),
-            (count(State::Matched), tr!("совпало", "already match")),
-            (count(State::Review), tr!("проверить", "to review")),
-            (count(State::Missing), tr!("без ответа", "no reply")),
-            (pending, tr!("не запрошено", "not requested")),
+            (count(State::Matched), tr!("уже верно", "already correct")),
+            (
+                count(State::Review),
+                tr!("ждут вашей проверки", "waiting for your review"),
+            ),
+            (
+                count(State::Missing),
+                tr!("ChatGPT не нашёл", "not found by ChatGPT"),
+            ),
+            (pending, tr!("ещё не запрошено", "not requested yet")),
         ] {
             if n > 0 {
-                parts.push(format!("{label} {n}"))
+                parts.push(format!("{label}: {n}"))
             }
         }
         let gaps: Vec<_> = self
@@ -783,8 +799,11 @@ impl Exchange {
         let mut text = parts.join(" · ");
         if !gaps.is_empty() {
             text += &format!(
-                ". {} — {}",
-                tr!("Нужно внимание", "Needs attention"),
+                ". {} {}",
+                tr!(
+                    "Без названия пока: дорожки",
+                    "Still without a title: tracks"
+                ),
                 ranges(&gaps, 12)
             );
         }

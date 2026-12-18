@@ -427,7 +427,7 @@ test("follow-up and split parts keep global positions and fail closed", () => {
   assert.equal(states["c0-0"], "renamed");
   assert.match(
     summary(progress(q.chapters, states), true),
-    /^Готово 80 \/ 106/,
+    /^Готово 80 из 106 глав/,
   );
 });
 test("truncated replies are flagged for splitting", () => {

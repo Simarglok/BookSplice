@@ -24,7 +24,8 @@ bar.append(launch, link, panel, cancel, status);
 $("copyRequest").parentElement.hidden = true;
 $("response").hidden = true;
 $("readResponse").parentElement.hidden = true;
-output.after(bar);
+// The request text is folded under its settings; keep the action visible.
+($("requestSettings") || output).after(bar);
 async function post(action, data) {
   const r = await fetch("/" + action, {
     method: "POST",
