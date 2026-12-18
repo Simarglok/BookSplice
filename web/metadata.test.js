@@ -165,7 +165,7 @@ test("order suggestions need an explicit basis, the same track and a safe source
   assert.equal(parse(raw, q).changes[0].mismatch, false);
   assert.throws(() => parse(raw, req));
   assert.match(prompt(q, false), /table of contents/);
-  assert.match(prompt(q, false), /null,"alignment reason"/);
+  assert.match(prompt(q, false), /orderTitles: an array with exactly one entry per input position/);
 });
 test("validate before answering, with different delivery formats", () => {
   for (const ru of [false, true]) {
@@ -472,4 +472,38 @@ test("a note sent as sentences or too long is joined and shortened", async () =>
   assert.ok(long.note.length <= NOTE && long.note.endsWith("…"));
   for (const note of [[], [1], ["<b>x</b>"], "", { a: 1 }])
     assert.throws(() => parse(JSON.stringify({ ...good, note }), req));
+});
+test("orderTitles cover a batch in input order and fail closed on length", () => {
+  const big = {
+    ...req,
+    count: 106,
+    chapters: Array.from({ length: 106 }, (_, i) => ({
+      id: "c" + i + "-0",
+      position: i + 1,
+      seconds: 600,
+    })),
+  };
+  const head = {
+    v: 1,
+    request: req.request,
+    revision: req.revision,
+    batch: req.batch,
+    count: 106,
+    trackSource: "https://example.org/contents",
+    trackReason: "Contents align one-to-one with 106 tracks.",
+    changes: [],
+  };
+  const titles = big.chapters.map((_, i) => (i === 4 ? null : "Chapter " + i));
+  const r = parse(JSON.stringify({ ...head, orderTitles: titles }), big);
+  assert.equal(r.changes.length, 105);
+  assert.ok(r.changes.every((c) => c.basis === "order"));
+  assert.equal(r.changes[5].position, 7);
+  assert.equal(r.changes[5].value, "Chapter 6");
+  for (const bad of [
+    { ...head, orderTitles: titles.slice(1) },
+    { ...head, orderTitles: [...titles, "Extra"] },
+    { ...head, orderTitles: titles.map(() => 1) },
+    { ...head, trackReason: undefined, orderTitles: titles },
+  ])
+    assert.throws(() => parse(JSON.stringify(bad), big));
 });

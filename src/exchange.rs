@@ -292,6 +292,24 @@ fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
     let source = top.remove("trackSource");
     let reason = top.remove("trackReason");
     let chapters = q["chapters"].as_array()?;
+    // orderTitles: one title per input position from a table of contents.
+    // A wrong length would shift titles, so the reply is rejected.
+    if let Some(titles) = top.remove("orderTitles") {
+        let titles = titles.as_array()?;
+        if titles.len() != chapters.len()
+            || titles.iter().any(|t| !t.is_null() && !t.is_string())
+            || source.is_none()
+            || reason.is_none()
+        {
+            return None;
+        }
+        let rows = top.get_mut("changes")?.as_array_mut()?;
+        for (ch, t) in chapters.iter().zip(titles) {
+            if !t.is_null() {
+                rows.push(json!([ch["position"], t, null, reason.clone()?]));
+            }
+        }
+    }
     let mut skipped = 0;
     let mut out = vec![];
     for row in top.get("changes")?.as_array()? {
@@ -1041,4 +1059,20 @@ fn manual_reply_with_compact_rows() {
     let note = r.note.unwrap();
     assert!(note.starts_with("First sentence. x") && note.ends_with('…'));
     assert_eq!(note.encode_utf16().count(), NOTE);
+    // orderTitles map to input positions and must cover every one of them.
+    let n = q["chapters"].as_array().unwrap().len();
+    let mut titled = json!({"v":1,"request":q["request"],"revision":q["revision"],"batch":1,"count":106,
+        "trackSource":"https://example.org/toc","trackReason":"Contents align","changes":[]});
+    let mut names: Vec<Value> = (0..n).map(|i| json!(format!("Chapter {i}"))).collect();
+    names[0] = Value::Null;
+    titled["orderTitles"] = json!(names);
+    let r = parse(&expand(&titled.to_string(), &q).unwrap().0, &q).unwrap();
+    assert_eq!(r.changes.len(), n - 1);
+    assert!(r
+        .changes
+        .iter()
+        .all(|c| c.basis.as_deref() == Some("order")));
+    names.pop();
+    titled["orderTitles"] = json!(names);
+    assert!(expand(&titled.to_string(), &q).is_none());
 }
