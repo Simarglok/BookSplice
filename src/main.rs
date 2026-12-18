@@ -61,6 +61,8 @@ struct App {
     error: bool,
     done: Option<PathBuf>,
     confirm: bool,
+    // "New book" waits for confirmation when there is work to lose.
+    reset_ask: bool,
     skipped: Vec<String>,
     multiple_albums: bool,
     closing: bool,
@@ -70,6 +72,55 @@ struct App {
     picker: Option<picker::Picker>,
 }
 impl App {
+    fn has_work(&self) -> bool {
+        !self.book.tracks.is_empty()
+            || !self.book.cover.is_empty()
+            || [&self.book.title, &self.book.author, &self.book.narrator]
+                .iter()
+                .any(|s| !s.trim().is_empty())
+    }
+    fn reset(&mut self) {
+        *self = Self {
+            logo: self.logo.take(),
+            art: self.art.take(),
+            ..Default::default()
+        }
+    }
+    // Same question as the web app before clearing a book.
+    fn reset_dialog(&mut self, ctx: &Context) {
+        if !self.reset_ask {
+            return;
+        }
+        let (mut yes, mut no) = (false, false);
+        let modal = Modal::new(Id::new("new-book"))
+            .frame(Frame::NONE.fill(WHITE).corner_radius(18).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.set_width(420.);
+                ui.label(RichText::new(crate::tr!("Начать новую книгу?", "Start a new book?")).font(serif(24.)));
+                ui.add_space(6.);
+                ui.label(if self.done.is_some() {
+                    crate::tr!(
+                        "Части, обложка, метаданные и названия глав будут сброшены. Сохранённый M4B останется на диске.",
+                        "Parts, cover, metadata and chapter titles will be cleared. The saved M4B stays on disk."
+                    )
+                } else {
+                    crate::tr!(
+                        "Части, обложка, метаданные и названия глав будут сброшены. M4B ещё не создан.",
+                        "Parts, cover, metadata and chapter titles will be cleared. No M4B has been created yet."
+                    )
+                });
+                ui.add_space(12.);
+                ui.horizontal(|ui| {
+                    yes = btn(ui, crate::tr!("Сбросить", "Clear"), true).clicked();
+                    no = btn(ui, crate::tr!("Отмена", "Cancel"), false).clicked();
+                });
+            });
+        if yes {
+            self.reset()
+        } else if no || modal.should_close() {
+            self.reset_ask = false
+        }
+    }
     fn review_message(&self) -> String {
         crate::trf!(
             "{}Проверьте состав книги. {}",
@@ -698,6 +749,7 @@ impl eframe::App for App {
             self.import(ctx, ready);
         }
         let busy = self.rx.is_some();
+        self.reset_dialog(ctx);
 
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
@@ -780,14 +832,20 @@ impl eframe::App for App {
                     if ui
                         .add_enabled(
                             !busy,
-                            Button::new(crate::tr!("Новая книга", "New book")).frame(false),
+                            action(crate::tr!("Новая книга", "New book"), false)
+                                .min_size(vec2(0., 34.)),
                         )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(crate::tr!(
+                            "Сбросить текущую книгу и начать заново",
+                            "Clear the current book and start over"
+                        ))
                         .clicked()
                     {
-                        *self = Self {
-                            logo: self.logo.take(),
-                            art: self.art.take(),
-                            ..Default::default()
+                        if self.has_work() {
+                            self.reset_ask = true
+                        } else {
+                            self.reset()
                         }
                     }
                 });
