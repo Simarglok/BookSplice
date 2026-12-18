@@ -1055,5 +1055,35 @@ footer {
   background: var(--muted);
 }
 
+.titles summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.titles > div {
+  margin-top: 4px;
+}
+.titles > div > div {
+  display: flex;
+  gap: 10px;
+  padding: 2px 0;
+  font-size: 13px;
+}
+.titles time {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.titles span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.titles .renamed {
+  color: var(--green);
+  font-weight: 600;
+}
+
 .beta-mark{display:inline-block;vertical-align:middle;font:600 11px/1.5 system-ui;letter-spacing:0;color:#006b60;background:#daeee5;padding:1px 6px;border-radius:6px}
 @media(max-width:480px){.bar strong{font-size:16px;white-space:nowrap}.bar img{display:none}.lang select{max-width:100px}}
