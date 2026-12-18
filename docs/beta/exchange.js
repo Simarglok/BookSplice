@@ -94,11 +94,48 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         (layout.findIndex((x) => x.id === id) + 1) +
         " · " +
         duration(Math.round(layout.find((x) => x.id === id).start));
+  // The dialog shows one step at a time: request, reply, review. The user
+  // can still open any step. A request counts as sent once it is copied,
+  // saved or opened in ChatGPT.
+  let sentFor = "";
+  const sentKey = () => (session ? session.request + ":" + batch : "");
+  function step(name) {
+    for (const [k, id] of [
+      ["request", "stepRequest"],
+      ["reply", "stepReply"],
+      ["review", "stepReview"],
+    ])
+      $(id).open = k === name;
+  }
+  function stepTitles() {
+    $("requestStep").textContent =
+      say("Request", "Запрос") +
+      (request ? " · " + say("tracks ", "дорожки ") + range(request) : "");
+    $("replyStep").textContent = say("Reply", "Ответ");
+    $("reviewStep").textContent =
+      say("Review", "Проверка") +
+      (rows.length ? " · " + say("suggestions: ", "предложений: ") + rows.length : "");
+  }
+  function sent() {
+    sentFor = sentKey();
+    // Opening ChatGPT leaves the page: the reply step waits on return.
+    setTimeout(() => step("reply"), 0);
+  }
+  // The ChatGPT search is experimental: say so wherever it is offered.
+  function badge() {
+    const b = document.createElement("span");
+    b.className = "badge";
+    b.textContent = say("Experimental", "Эксперимент");
+    return b;
+  }
   function sync(busy) {
     $("lookup").hidden = !tracks().length || !!busy;
-    $("lookup").textContent =
+    $("lookup").replaceChildren(
       say("Find metadata with ChatGPT", "Найти метаданные через ChatGPT") +
-      (history.length ? " ✓" : "");
+        (history.length ? " ✓" : "") +
+        " ",
+      badge(),
+    );
   }
   function forget() {
     try {
@@ -127,6 +164,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     $("continueBatch").hidden = true;
     updateSelection();
     $("undoChanges").disabled = !history.length;
+    stepTitles();
   }
   function option(id, en, ru, checked) {
     const box = document.createElement("input"),
@@ -195,6 +233,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     output.value = prompt(request, ru);
     const destination = requestURL(output.value);
     const link = $("sendToChat");
+    link.onclick = sent;
     // Keep the tap a real universal-link navigation. Never truncate a request.
     const fits = destination.length <= linkLimit;
     link.hidden = !fits;
@@ -222,6 +261,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       " / " +
       layout.length;
     showProgress();
+    stepTitles();
+    step(input.value.trim() || sentFor === sentKey() ? "reply" : "request");
     if (flags.restore) {
       try {
         localStorage.setItem(
@@ -334,10 +375,13 @@ export function exchange({ tracks, editable, render, tr, duration }) {
           },
         };
     }
-    $("exchangeTitle").textContent = $("lookup").textContent;
+    $("exchangeTitle").replaceChildren(
+      say("Find metadata with ChatGPT", "Найти метаданные через ChatGPT") + " ",
+      badge(),
+    );
     $("instructions").textContent = say(
-      "Review the selected text. Open with request puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
-      "Проверьте выбранные данные. «Открыть с запросом» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
+      "Experimental: suggestions can be incomplete or wrong, so check every one before applying. Review the selected text. Open with request puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
+      "Экспериментальная функция: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением. Проверьте выбранные данные. «Открыть с запросом» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
     );
     $("openChatApp").textContent = say(
       "Open app only ↗",
@@ -437,6 +481,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     try {
       await navigator.clipboard.writeText(output.value);
       feedback.textContent = say("Copied", "Скопировано");
+      sent();
     } catch {
       output.select();
       feedback.textContent = say(
@@ -446,6 +491,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     }
   };
   $("copyContinue").onclick = async () => {
+    sent();
     const text = continuation(request, document.documentElement.lang === "ru");
     let copied = false;
     try {
@@ -487,6 +533,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     }
   };
   $("saveRequest").onclick = () => {
+    sent();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(
       new Blob([output.value], { type: "text/plain" }),
@@ -854,8 +901,11 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         button.onclick = () => direct(r, button);
         feedback.append(button);
       }
+      stepTitles();
+      step("review");
     } catch (error) {
       invalid(error);
+      step("reply");
     }
   }
   function range(q) {
