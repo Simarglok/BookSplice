@@ -572,3 +572,8 @@ test("contents align one entry per track and never shift otherwise", () => {
   ])
     assert.throws(() => parse(JSON.stringify(bad), big));
 });
+test("asin is an optional Audible identifier", () => {
+  assert.equal(parse(JSON.stringify({ ...good, asin: "B00HWF0MHW" }), req).asin, "B00HWF0MHW");
+  for (const asin of ["b00hwf0mhw", "B00HWF0MH", 1234567890, "https://x.y"])
+    assert.throws(() => parse(JSON.stringify({ ...good, asin }), req), /asin/);
+});

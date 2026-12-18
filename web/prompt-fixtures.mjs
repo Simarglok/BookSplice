@@ -29,6 +29,8 @@ const requests = [
     [[3, 7, 8, 9, 50]],
     true,
   )[0],
+  { ...book(40), book: { ...base.book, language: "ru" } },
+  { ...book(3), book: { ...base.book, language: "en" } },
 ];
 export const cases = requests.flatMap((request) =>
   [false, true].map((ru) => ({ request, ru, prompt: prompt(request, ru) })),

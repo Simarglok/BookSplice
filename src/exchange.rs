@@ -56,6 +56,7 @@ struct Reply {
     batch: usize,
     count: usize,
     note: Option<String>,
+    asin: Option<String>,
     changes: Vec<Change>,
 }
 #[derive(Deserialize)]
@@ -130,6 +131,9 @@ fn parse(raw: &str, q: &Value) -> Option<Reply> {
         || r.count > 10000
         || r.changes.len() > BATCH_SIZE + 3
         || r.note.as_deref().is_some_and(|s| !limited(s, NOTE))
+        || r.asin
+            .as_deref()
+            .is_some_and(|s| !crate::sources::valid_asin(s))
     {
         return None;
     }
@@ -235,6 +239,13 @@ pub struct Exchange {
     queue: std::collections::VecDeque<crate::desktop::Returned>,
     chained: bool,
     manual: String,
+    // Background lookups in Audible and LitRes, and their last message.
+    lookup: Option<std::sync::mpsc::Receiver<Found>>,
+    found: Option<String>,
+}
+enum Found {
+    Audible(Result<crate::sources::Audible, String>),
+    Litres(String),
 }
 // Accept the web reply format in the manual exchange: shared trackSource and
 // compact rows [position, "title", seconds|null, "reason"?]. Unknown positions
@@ -606,7 +617,70 @@ impl Exchange {
         }
         text
     }
+    fn durations(&self, b: &Book) -> Vec<f64> {
+        (0..self.layout.len())
+            .map(|i| self.layout.get(i + 1).map_or_else(|| b.seconds(), |x| x.1) - self.layout[i].1)
+            .collect()
+    }
+    fn look(&mut self, b: &Book, litres: bool) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let asin = self.result.as_ref().and_then(|r| r.asin.clone());
+        let language = self.request["book"]["language"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let (title, author) = (self.base["title"].clone(), self.base["author"].clone());
+        let tracks = self.durations(b);
+        std::thread::spawn(move || {
+            let found = if litres {
+                Found::Litres(crate::sources::litres(&title, &author, &tracks))
+            } else {
+                Found::Audible(crate::sources::audible(
+                    asin.as_deref(),
+                    &language,
+                    &title,
+                    &author,
+                    &tracks,
+                ))
+            };
+            let _ = tx.send(found);
+        });
+        self.lookup = Some(rx);
+        self.found = None;
+    }
+    // Audible chapters replace ChatGPT's chapter suggestions in the current
+    // reply; book fields stay.
+    fn use_audible(&mut self, b: &Book, a: crate::sources::Audible) {
+        let Some(r) = &self.result else { return };
+        let mut changes: Vec<Value> = r
+            .changes
+            .iter()
+            .filter(|c| FIELDS.contains(&c.id.as_str()))
+            .map(|c| json!({"id":c.id,"value":c.value,"reason":c.reason,"source":c.source}))
+            .collect();
+        changes.extend(crate::sources::changes(
+            &self.request,
+            &a.aligned,
+            &a.asin,
+            a.region,
+        ));
+        let mut raw = json!({"v":1,"request":self.request["request"],"revision":self.request["revision"],
+            "batch":self.request["batch"],"count":self.request["count"],"asin":a.asin,"changes":changes});
+        if let Some(note) = &r.note {
+            raw["note"] = json!(note);
+        }
+        let order = a.aligned.iter().filter(|x| !x.timed).count();
+        let text = crate::trf!(
+            "Главы Audible ({} шт.) сопоставлены со всеми {} дорожками по длительности, только по порядку — {}.",
+            "Audible chapters ({}) matched to all {} tracks by duration, {} by order only.",
+            a.chapters,
+            self.layout.len(),
+            order
+        );
+        self.review(b, &raw.to_string(), Some(text), None);
+    }
     fn build(&mut self, b: &Book, new: bool) {
+        self.found = None;
         self.pending = None;
         self.problem = None;
         self.result = None;
@@ -629,6 +703,17 @@ impl Exchange {
             if let Some((_, year)) = t.extra.iter().find(|(k, s)| k == "date" && safe(s)) {
                 tags["year"] = json!(year)
             }
+        }
+        // A language code steers ChatGPT to sources in that language.
+        let language = crate::sources::detect(
+            &b.tracks[0].language,
+            &self.base["title"],
+            &self.base["author"],
+        );
+        if language.is_empty() {
+            tags.as_object_mut().unwrap().remove("language");
+        } else {
+            tags["language"] = json!(language);
         }
         let pages = self.pages();
         self.batch = self.batch.min(pages.len().saturating_sub(1));
@@ -668,6 +753,22 @@ impl Exchange {
     pub fn show(&mut self, ctx: &Context, b: &mut Book, busy: bool) -> bool {
         if !self.visible || busy {
             return false;
+        }
+        if let Some(rx) = &self.lookup {
+            use std::sync::mpsc::TryRecvError;
+            match rx.try_recv() {
+                Ok(found) => {
+                    self.lookup = None;
+                    match found {
+                        Found::Audible(Ok(a)) => self.use_audible(b, a),
+                        Found::Audible(Err(text)) | Found::Litres(text) => self.found = Some(text),
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200))
+                }
+                Err(TryRecvError::Disconnected) => self.lookup = None,
+            }
         }
         let mut open = true;
         let mut changed = false;
@@ -829,6 +930,7 @@ impl Exchange {
                     if let Some(summary)=&self.coverage{ui.label(summary);}
                     if let Some(note)=&r.note{ui.label(format!("ChatGPT · {note}"));}
                     if let Some(notice)=&self.notice{ui.label(notice);}
+                    if let Some(found)=&self.found{ui.label(found);}
                     if has_candidates {
                       ui.add_space(8.);
                       ui.columns(3, |cols| {
@@ -938,6 +1040,30 @@ impl Exchange {
                     self.start(b)
                 }
                 // Received parts must be reviewed or skipped before the layout changes.
+                // Audible chapters with durations; LitRes confirms Russian editions.
+                if !changed && self.result.is_some() && self.queue.is_empty() {
+                    let busy = self.lookup.is_some();
+                    if ui
+                        .add_enabled(!busy, Button::new(tr!("Главы Audible", "Audible chapters")))
+                        .on_hover_text(tr!(
+                            "Ищет издание в каталоге Audible по названию, автору и длительности (или по ASIN из ответа) и сопоставляет главы с дорожками по длительности.",
+                            "Finds the edition in the Audible catalog by title, author and runtime (or the ASIN from the reply) and matches chapters to tracks by duration."
+                        ))
+                        .clicked()
+                    {
+                        self.look(b, false)
+                    }
+                    if matches!(self.request["book"]["language"].as_str(), Some("ru" | "uk"))
+                        && ui
+                            .add_enabled(!busy, Button::new(tr!("Сверить с ЛитРес", "Check LitRes")))
+                            .clicked()
+                    {
+                        self.look(b, true)
+                    }
+                    if busy {
+                        ui.spinner();
+                    }
+                }
                 if !changed && self.pending.is_none() && self.queue.is_empty() {
                     let open = self.to_ask();
                     if !self.states.is_empty() && !open.is_empty()

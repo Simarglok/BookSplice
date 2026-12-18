@@ -20,6 +20,14 @@ import {
   ranges,
   continuation,
 } from "./metadata.js";
+import {
+  detectLanguage,
+  audibleRegion,
+  audibleChapters,
+  alignChapters,
+  audibleChanges,
+  validAsin,
+} from "./sources.js";
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
 const storage = "booksplice-request-v1";
@@ -61,6 +69,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     request,
     rows = [],
     states = {},
+    audibleUsed = null,
     generation = 0;
   const dialog = $("exchange"),
     input = $("response"),
@@ -144,6 +153,14 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     if (flags.hints)
       for (const [k, v] of Object.entries(files[0].hints || {}))
         if (v != null && safeTag(String(v))) book[k] = String(v);
+    // A language code steers ChatGPT to sources in that language.
+    const language = detectLanguage(
+      files[0].hints?.language,
+      base.title,
+      base.author,
+    );
+    if (language) book.language = language;
+    else delete book.language;
     if (flags.time)
       book.seconds = Math.round(files.reduce((n, t) => n + t.seconds, 0));
     const chapters = layout.map((c, i) => {
@@ -536,6 +553,81 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       invalid();
     }
   };
+  // Audible chapters with durations, aligned to this book's tracks, replace
+  // ChatGPT's chapter suggestions. Only the ASIN leaves the device.
+  function say2(state, en, ru) {
+    const el = document.createElement("span");
+    el.dataset.state = state;
+    el.textContent = say(en, ru);
+    feedback.append(el);
+  }
+  async function useAudible(r, button) {
+    button.disabled = true;
+    button.textContent = say("Loading Audible chapters…", "Загрузка глав Audible…");
+    let region = audibleRegion(request.book?.language);
+    let list = await audibleChapters(r.asin, region);
+    for (const other of region === "us" ? ["uk", "ca", "au"] : []) {
+      if (list) break;
+      list = await audibleChapters(r.asin, other);
+      if (list) region = other;
+    }
+    button.remove();
+    if (!list)
+      return say2(
+        "warning",
+        "Audible chapters were not found for ASIN " + r.asin + ".",
+        "Главы Audible для ASIN " + r.asin + " не найдены.",
+      );
+    const aligned = alignChapters(
+      layout.map((c) => c.seconds),
+      list,
+    );
+    if (!aligned)
+      return say2(
+        "warning",
+        "Audible lists " +
+          list.length +
+          " chapters. Their durations do not fit the " +
+          layout.length +
+          " tracks of this book, so nothing was changed.",
+        "У Audible глав — " +
+          list.length +
+          ". Их длительности не сходятся с " +
+          layout.length +
+          " дорожками книги, ничего не изменено.",
+      );
+    audibleUsed = r.asin;
+    const book = r.changes
+      .filter((c) => keys.includes(c.id))
+      .map(({ mismatch, ...c }) => c);
+    input.value = JSON.stringify(
+      {
+        v: 1,
+        request: request.request,
+        revision: request.revision,
+        batch: request.batch,
+        count: request.count,
+        asin: r.asin,
+        ...(r.note ? { note: r.note } : {}),
+        changes: [...book, ...audibleChanges(request, aligned, r.asin, region)],
+      },
+      null,
+      1,
+    );
+    preview();
+    const order = aligned.filter((a) => !a.timed).length;
+    say2(
+      "success",
+      "Audible chapters matched to all " +
+        layout.length +
+        " tracks by duration" +
+        (order ? ", " + order + " by order only." : "."),
+      "Главы Audible сопоставлены со всеми " +
+        layout.length +
+        " дорожками по длительности" +
+        (order ? ", " + order + " только по порядку." : "."),
+    );
+  }
   function preview(foreign = false) {
     reset();
     try {
@@ -703,6 +795,21 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         r.issues.length ? "warning" : "note",
         notices(r, document.documentElement.lang === "ru"),
       );
+      if (validAsin(r.asin) && audibleUsed !== r.asin) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.id = "audible";
+        button.textContent = say(
+          "Use Audible chapters (ASIN " + r.asin + ")",
+          "Взять главы Audible (ASIN " + r.asin + ")",
+        );
+        button.title = say(
+          "Sends only the ASIN to api.audnex.us and matches Audible chapters to your tracks by duration.",
+          "Отправляет только ASIN на api.audnex.us и сопоставляет главы Audible с вашими дорожками по длительности.",
+        );
+        button.onclick = () => useAudible(r, button);
+        feedback.append(button);
+      }
     } catch (error) {
       invalid(error);
     }

@@ -34,6 +34,7 @@ const assets = [
   "covers.js",
   "updates.js",
   "metadata.js",
+  "sources.js",
   "exchange.js",
   "app.css",
   "manifest.webmanifest",

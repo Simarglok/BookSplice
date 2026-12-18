@@ -10,6 +10,7 @@ mod picker;
 #[cfg(target_os = "macos")]
 mod picker_mac;
 mod prompt;
+mod sources;
 #[derive(Default)]
 struct Drops {
     paths: Vec<PathBuf>,

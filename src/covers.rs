@@ -6,7 +6,7 @@ use std::{
     sync::mpsc,
 };
 
-fn request(url: &str, limit: usize) -> Option<(Vec<u8>, String)> {
+pub(crate) fn request(url: &str, limit: usize) -> Option<(Vec<u8>, String)> {
     #[cfg(windows)]
     let curl = std::path::PathBuf::from(std::env::var_os("SystemRoot")?).join("System32/curl.exe");
     #[cfg(not(windows))]

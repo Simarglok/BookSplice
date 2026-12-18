@@ -293,6 +293,9 @@ try {
   p.once("dialog", (d) => d.accept());
   await p.click("#feedback button");
   assert.match(await p.innerText("#feedback"), /Применять нечего/);
+  await p.fill("#response", JSON.stringify({ ...same, asin: "B00HWF0MHW" }));
+  await p.click("#readResponse");
+  assert.match(await p.innerText("#audible"), /Audible.*B00HWF0MHW/);
   await p.fill("#response", JSON.stringify({ ...same, batch: 2 }));
   await p.click("#readResponse");
   assert.match(await p.innerText("#feedback"), /часть 1/);

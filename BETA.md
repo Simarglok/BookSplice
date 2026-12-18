@@ -1,4 +1,4 @@
-## BookSplice 0.4.0 Beta 13
+## BookSplice 0.4.0 Beta 14
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
@@ -6,6 +6,9 @@
 - Desktop: the window shows whether ChatGPT has received the request. If it has not after 20 seconds, BookSplice offers the plugin panel and a manual exchange: copy the request, paste the JSON reply. The manual exchange also works without the plugin.
 - Desktop: Diagnostics checks ChatGPT Desktop, Codex CLI, Node.js, the catalog, the installed and running plugin, the app files and the port, with a copyable report. ChatGPT is also found in ~/Applications.
 - Plugin 0.2 is a thin relay. Search logic ships inside the app, so app updates no longer need a plugin update. New ChatGPT chats use the updated plugin without restarting ChatGPT. Older plugin processes cannot interfere.
+- Audible chapters: when ChatGPT returns the Audible ASIN, **Use Audible chapters** loads the edition's chapter list with durations from api.audnex.us and matches it to your tracks by duration. Opening credits and part headings merge into the neighbouring track. Matched titles count as timed matches, a few tracks that differ by more than 1% stay order-only, and nothing changes if the durations do not fit. Only the ASIN is sent. The desktop app can also find the edition in the Audible catalog by title, author and runtime without an ASIN.
+- Book language: the request now carries a language code from the edition tags, or from the script of the title and author. ChatGPT searches in that language first. Russian editions point it to LitRes, Yandex Books, the publisher and the table of contents; other editions to Audible, Spotify, OverDrive and the publisher.
+- Desktop: **Check LitRes** for Russian and Ukrainian books compares your tracks with the LitRes file list and reports a matching edition or the nearest one. LitRes does not publish chapter titles.
 - Request remaining now asks only for tracks without a suggestion. Suggestions waiting for review are not requested again. Suggestions you leave unselected when applying count as declined and can be requested again.
 - Long books: ChatGPT now returns the edition’s table of contents as plain facts, even when it cannot confirm how entries match tracks. When the contents have exactly one entry per track, BookSplice proposes each entry for the track in the same position as an order match for review. Otherwise BookSplice reports the difference and changes nothing.
 - Web: a reply made for an earlier request can be used with **Use for this book** after confirmation, for example after starting a new request. Batch and track positions must still match, and every suggestion is shown for review.
@@ -19,14 +22,14 @@
 - Search up to 256 tracks per request. Long books continue in numbered batches. Web links adapt to the size of shared titles. Select matching tracks within one second or select all eligible changes, then review before applying.
 - Ask ChatGPT to validate its reply before sending. Web replies use one JSON code block. BookSplice can restore missing array brackets around a list of suggestions and reports missing track numbers and timing discrepancies by batch.
 - Matching fields now appear separately from chapter warnings and import errors. If verified timings are missing, review chapter candidates from a matching table of contents. Order-only suggestions are excluded from matching tracks. No audio boundaries are changed.
-- Web 15 and Desktop plugin 0.2 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
+- Web 16 and Desktop plugin 0.2 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
 - Search checks full narrator credits even without a verified chapter list. Update the plugin from the metadata dialog on desktop.
 - Browse covers by edition and language in Open Library. Audio editions come first. Check publisher, date and image size before choosing. Images may load from Internet Archive.
 - Preview a square cover with a soft background or an adjustable crop, or keep the original. Select Edit to adjust a cover from your device.
 - The gallery checks up to 50 editions per work and loads images in groups of eight.
 - Review metadata and chapter suggestions side by side. Edit individual values, apply selected changes or undo them.
 - The desktop apps include an experimental local BookSplice plugin for ChatGPT Desktop. Load a book, choose **Find metadata with ChatGPT** and install the plugin. Review the draft and press **Send**. If the draft does not open, try **Use plugin panel**. Restart ChatGPT if the previous plugin version remains active.
-- Audio processing stays on your device. Cover searches send your search text to Open Library. Only use the optional ChatGPT workflow with metadata you are comfortable sharing.
+- Audio processing stays on your device. Cover searches send your search text to Open Library. Audible chapter lookups send only the ASIN to api.audnex.us; the desktop app also sends the title and author to the Audible catalog and, for Check LitRes, to LitRes. Only use the optional ChatGPT workflow with metadata you are comfortable sharing.
 
 ### Testing notes
 
@@ -41,6 +44,12 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 На компьютере вся книга обрабатывается в одном чате ChatGPT. После каждой части плагин сам передаёт следующую, затем дозапрашивает дорожки без названий. Части появляются в BookSplice по мере готовности, их можно проверять, пока поиск продолжается. «Отправить» нужно нажать один раз на книгу.
 
 Окно показывает, получил ли ChatGPT запрос. Если через 20 секунд запроса нет, BookSplice предлагает панель плагина и ручной обмен: скопировать запрос и вставить ответ JSON. Ручной обмен работает и без плагина. «Диагностика» проверяет ChatGPT Desktop, Codex CLI, Node.js, каталог, установленный и активный плагин, файлы приложения и порт, отчёт можно скопировать.
+
+Главы Audible: если ChatGPT вернул ASIN издания Audible, кнопка «Взять главы Audible» загружает список глав с длительностями с api.audnex.us и сопоставляет его с вашими дорожками по длительности. Вступительные титры и заголовки частей присоединяются к соседней дорожке. Такие названия считаются совпадениями по времени; несколько дорожек с расхождением больше 1% остаются «по порядку», а если длительности не сходятся, ничего не меняется. Отправляется только ASIN. Десктопное приложение умеет найти издание в каталоге Audible по названию, автору и длительности и без ASIN.
+
+Язык книги: в запрос добавляется код языка из тегов издания, а если его нет — по письменности названия и автора. ChatGPT сначала ищет на этом языке. Для русских изданий он смотрит ЛитРес, Яндекс Книги, издательство и оглавление, для остальных — Audible, Spotify, OverDrive и издательство.
+
+На компьютере кнопка «Сверить с ЛитРес» для русских и украинских книг сравнивает ваши дорожки со списком файлов ЛитРес и сообщает о совпадающем или ближайшем издании. Названий глав ЛитРес не публикует.
 
 «Дозапросить оставшиеся» теперь запрашивает только дорожки без предложений. Предложения, ожидающие проверки, повторно не запрашиваются. Предложения, которые вы не отметили при применении, считаются отклонёнными и их можно запросить снова.
 
