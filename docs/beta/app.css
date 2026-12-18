@@ -707,6 +707,22 @@ progress {
 }
 #exchange header {
   justify-content: space-between;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+#exchange header strong {
+  flex: 1;
+}
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff1dc;
+  color: #8a4b00;
+  font-size: 0.75em;
+  font-weight: 600;
+  vertical-align: middle;
+  white-space: nowrap;
 }
 #exchange button {
   white-space: normal;
@@ -994,6 +1010,49 @@ footer {
   #reviewBar {
     position: static;
   }
+}
+#exchange .step {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 10px 0;
+  padding: 0 12px;
+}
+#exchange .step[open] {
+  padding-bottom: 8px;
+}
+#exchange .step > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+#exchange .step > summary::-webkit-details-marker {
+  display: none;
+}
+#exchange .step > summary::after {
+  content: "›";
+  margin-left: auto;
+  color: var(--muted);
+}
+#exchange .step[open] > summary::after {
+  transform: rotate(90deg);
+}
+#exchange .step .number {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--green);
+  color: #fff;
+  font-size: 0.85em;
+}
+#exchange .step:not([open]) .number {
+  background: var(--muted);
 }
 
 .beta-mark{display:inline-block;vertical-align:middle;font:600 11px/1.5 system-ui;letter-spacing:0;color:#006b60;background:#daeee5;padding:1px 6px;border-radius:6px}
