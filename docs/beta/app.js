@@ -206,6 +206,14 @@ function setCover(bytes) {
   cover = bytes;
   $("coverText").hidden = !!cover;
   $("preview").hidden = $("clearCover").hidden = $("editCover").hidden = !cover;
+  const box = $("cover");
+  box.style.removeProperty("--cover-ratio");
+  $("preview").onload = () => {
+    const { naturalWidth: w, naturalHeight: h } = $("preview");
+    // Keep extreme images readable: between 1:2 and 2:1.
+    if (w && h)
+      box.style.setProperty("--cover-ratio", Math.min(2, Math.max(0.5, w / h)));
+  };
   if (bytes)
     $("preview").src = URL.createObjectURL(
       new Blob([bytes], {
