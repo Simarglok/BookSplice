@@ -15,6 +15,7 @@ import {
   halve,
   record,
   progress,
+  decline,
   summary,
   ranges,
   continuation,
@@ -230,11 +231,11 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         (gaps.length > 40 ? "…" : "");
     $("accepted").textContent = text;
     // Follow-up covers every track without an accepted or matching title.
-    $("gaps").hidden = !requested || !p.open.length;
+    $("gaps").hidden = !requested || !p.ask.length;
     $("gaps").textContent =
       say("Request remaining", "Дозапросить оставшиеся") +
       " (" +
-      p.open.length +
+      p.ask.length +
       ")";
   }
   function fromFile(s) {
@@ -403,7 +404,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       .join(" ");
   };
   $("gaps").onclick = () => {
-    const open = progress(layout, states).open;
+    const open = progress(layout, states).ask;
     if (!open.length) return;
     session.groups = [open];
     session.request = uid();
@@ -760,6 +761,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       write(c.id, c.value);
       if (!keys.includes(c.id)) states[c.id] = "renamed";
     }
+    decline(states, request, new Set(changes.map((c) => c.id)));
     reset();
     render();
     input.value = "";
