@@ -8,6 +8,8 @@ BookSplice turns a folder of audio tracks into a single chaptered M4B audiobook.
 
 ![BookSplice in English](docs/english.png)
 
+Agents such as Claude Code and Codex can process a whole audiobook library through the built-in [MCP server](MCP.md): `BookSplice --mcp`.
+
 - BookSplice probes the audio inside each file. Common inputs include MP3, M4A, M4B, FLAC, WAV and Ogg Opus.
 - Compatible AAC tracks can be joined without re-encoding. The status bar shows the chosen mode before export. Other inputs are encoded to AAC with lossy compression.
 - Existing chapters are kept. Files without chapters get a chapter at their start. The app does not detect silence or remove spoken content.
@@ -108,6 +110,8 @@ Run `node scripts/runtime/bundle.cjs dist/BookSplice-Windows` to add the runtime
 BookSplice собирает одну аудиокнигу M4B из папки или отдельных записей. В [релизах](https://github.com/Simarglok/BookSplice/releases) выберите архив для macOS на Apple Silicon или Windows x64. Распакуйте его целиком. На Mac перенесите приложение в «Программы». В Windows оставьте вспомогательные файлы рядом с BookSplice.exe.
 
 ![Окно BookSplice](docs/russian.png)
+
+Агенты вроде Claude Code и Codex могут оформить целую библиотеку аудиокниг через встроенный [MCP-сервер](MCP.md): `BookSplice --mcp`.
 
 
 Язык интерфейса выбирается вверху окна. В системном режиме используется русский для русской системы и английский для остальных языков. Выбор сохраняется. Переключение не переводит названия книг и глав.

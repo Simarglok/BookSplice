@@ -1,7 +1,8 @@
-## BookSplice 0.4.0 Beta 25
+## BookSplice 0.4.0 Beta 26
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- **MCP server for agents** (desktop): `BookSplice --mcp` lets Claude Code, Codex, Claude Desktop or another MCP client process a whole audiobook library. Tools scan a folder tree for books (disc folders are merged), open a book, look up the edition in Audible and MusicBrainz, set title, author, narrator, chapter titles and cover, and build verified M4B files in the background. Sources are only read and existing files are never overwritten. Setup and tool list: [MCP.md](https://github.com/Simarglok/BookSplice/blob/v0.4.0-beta.26/MCP.md).
 - **Find metadata** (web and desktop) replaces Find metadata with ChatGPT. Opening it searches Audible and MusicBrainz at once and matches chapters by duration. ChatGPT is the fallback: **Ask ChatGPT** opens when the catalogs find nothing, and the desktop app offers it after reviewing catalog results too. The ChatGPT part stays marked Experimental.
 - Split part is gone (web and desktop). When ChatGPT's reply is cut off because the request was too long, BookSplice halves the part itself and asks you to send the new, smaller request.
 - Desktop: **Listen to chapter openings** shows a progress bar: cutting the openings, then recognising them chapter by chapter. The first run notes that macOS may be downloading the speech model.
@@ -63,6 +64,8 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+MCP-сервер для агентов (компьютер): `BookSplice --mcp` позволяет Claude Code, Codex, Claude Desktop или другому MCP-клиенту оформить целую библиотеку аудиокниг. Инструменты находят книги в дереве папок (папки дисков объединяются), открывают книгу, ищут издание в Audible и MusicBrainz, задают название, автора, чтеца, названия глав и обложку и собирают проверенные M4B в фоне. Исходные файлы только читаются, существующие файлы не перезаписываются. Подключение и список инструментов — в [MCP.md](https://github.com/Simarglok/BookSplice/blob/v0.4.0-beta.26/MCP.md).
 
 «Найти метаданные» (веб и компьютер) вместо «Найти метаданные через ChatGPT». При открытии BookSplice сразу ищет издание в Audible и MusicBrainz и сопоставляет главы по длительности. ChatGPT — запасной вариант: «Спросить ChatGPT» раскрывается, если каталоги ничего не нашли, а на компьютере его можно вызвать и после проверки найденного. Часть с ChatGPT по-прежнему помечена как эксперимент.
 

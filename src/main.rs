@@ -5,6 +5,7 @@ mod exchange;
 mod install;
 mod language;
 mod listen;
+mod mcp;
 mod media;
 #[cfg(any(not(target_os = "macos"), test))]
 mod picker;
@@ -934,6 +935,11 @@ impl eframe::App for App {
 }
 fn main() -> eframe::Result {
     language::init();
+    // `BookSplice --mcp` serves agents over stdio instead of opening a window.
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        mcp::run();
+        return Ok(());
+    }
     let mut viewport = ViewportBuilder::default()
         .with_inner_size([1060., 840.])
         .with_min_inner_size([770., 672.]);

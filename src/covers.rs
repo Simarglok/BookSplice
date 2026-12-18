@@ -62,7 +62,7 @@ fn image_host(u: &url::Url) -> bool {
             || host == "archive.org"
             || host.ends_with(".archive.org"))
 }
-fn image_bytes(id: u64) -> Option<Vec<u8>> {
+pub(crate) fn image_bytes(id: u64) -> Option<Vec<u8>> {
     let mut url = url::Url::parse(&format!(
         "https://covers.openlibrary.org/b/id/{id}-L.jpg?default=false"
     ))
@@ -132,12 +132,12 @@ fn language_name(c: &str) -> &str {
     }
 }
 #[derive(Clone, Default)]
-struct Work {
+pub(crate) struct Work {
     key: String,
-    name: String,
-    cover: u64,
+    pub(crate) name: String,
+    pub(crate) cover: u64,
 }
-fn works(query: &str) -> Option<Vec<Work>> {
+pub(crate) fn works(query: &str) -> Option<Vec<Work>> {
     let mut url = url::Url::parse("https://openlibrary.org/search.json").ok()?;
     url.query_pairs_mut()
         .append_pair("q", query)
