@@ -54,6 +54,11 @@ let b = await (wk ? webkit : chromium).launchPersistentContext(
 );
 try {
   let p = await b.newPage({ viewport: { width: 1100, height: 800 } });
+  // The metadata dialog shows one step at a time. Open a step like a user would.
+  const openStep = async (id) => {
+    if (!(await p.locator("#" + id).evaluate((e) => e.open)))
+      await p.click("#" + id + " > summary");
+  };
   p.on("console", (x) => console.log(x.text().slice(0, 220)));
   p.on("pageerror", (e) => console.log(e));
   const base =
@@ -209,6 +214,9 @@ try {
   );
   await p.click("#lookup");
   await p.waitForSelector("#exchange");
+  const opened = () =>
+    p.evaluate(() => [...document.querySelectorAll("#exchange .step")].filter((e) => e.open).map((e) => e.id));
+  assert.deepEqual(await opened(), ["stepRequest"]);
   await p.click("#copyRequest");
   assert.match(await p.innerText("#feedback"), /вручную/);
   await p.check("#send-restore");
@@ -232,6 +240,7 @@ try {
   await p.click("#lookup");
   await p.waitForSelector("#exchange");
   assert.ok(!JSON.stringify(req).includes(".mp3"));
+  await openStep("stepReply");
   await p.fill("#response", "{");
   await p.click("#readResponse");
   assert.match(await p.innerText("#feedback"), /JSON/);
@@ -248,6 +257,7 @@ try {
     count: 0,
     changes: { ...change, id: "title", value: await p.inputValue("#title") },
   };
+  await openStep("stepReply");
   await p.fill("#response", JSON.stringify(same).replace(/"([^"]*)"/g, "“$1”"));
   await p.click("#readResponse");
   assert.match(await p.innerText("#feedback"), /Исправлен формат JSON/);
@@ -262,8 +272,8 @@ try {
   );
   assert.equal(await p.locator("#changes article").count(), 0);
   assert.ok(await p.isDisabled("#applyChanges"));
-  await p.fill(
-    "#response",
+  await openStep("stepReply");
+  await p.fill("#response",
     JSON.stringify({
       ...same,
       changes: [
@@ -284,8 +294,8 @@ try {
   assert.equal(await p.locator("#changes article").count(), 1);
   assert.match(await p.innerText("#feedback"), /HTTPS/);
   assert.ok(await p.isDisabled("#applyChanges"));
-  await p.fill(
-    "#response",
+  await openStep("stepReply");
+  await p.fill("#response",
     JSON.stringify({ ...same, request: "earlier", revision: "earlier" }),
   );
   await p.click("#readResponse");
@@ -293,9 +303,11 @@ try {
   p.once("dialog", (d) => d.accept());
   await p.click("#feedback button");
   assert.match(await p.innerText("#feedback"), /Применять нечего/);
+  await openStep("stepReply");
   await p.fill("#response", JSON.stringify({ ...same, asin: "B00HWF0MHW" }));
   await p.click("#readResponse");
   assert.match(await p.innerText("#audible"), /Audible.*B00HWF0MHW/);
+  await openStep("stepReply");
   await p.fill("#response", JSON.stringify({ ...same, batch: 2 }));
   await p.click("#readResponse");
   assert.match(await p.innerText("#feedback"), /часть 1/);
@@ -319,6 +331,7 @@ try {
       await p.waitForSelector("#exchange");
     }
     if (i) {
+      await openStep("stepReply");
       await p.setInputFiles("#responseFile", {
         name: "reply.json",
         mimeType: "application/json",
@@ -330,6 +343,7 @@ try {
       order.count = 0;
       delete order.changes[2].duration;
       order.changes[2].basis = "order";
+      await openStep("stepReply");
       await p.fill("#response", JSON.stringify(order));
       await p.click("#readResponse");
     }
@@ -348,6 +362,7 @@ try {
         await p.screenshot({ path: "../target/exchange-" + (wk ? "wk" : "cr") + "-" + i + "-" + k + ".png" });
       }
     const boxes = p.locator("#changes input[type=checkbox]");
+    assert.deepEqual(await opened(), ["stepReview"]);
     assert.equal(await boxes.count(), 3);
     assert.equal(await boxes.nth(2).isChecked(), false);
     assert.ok(await p.isDisabled("#applyChanges"));
@@ -448,6 +463,7 @@ try {
           : [i + 1, "Track " + (i + 1), i === 1 ? d + 100 : d],
       ),
     });
+    await openStep("stepReply");
     await p.fill("#response", raw);
     await p.click("#readResponse");
     await p.click("#matching");
@@ -471,14 +487,15 @@ try {
   assert.deepEqual(followUp.positions, [1, 2, 257]);
   assert.notEqual(followUp.request, last.request);
   assert.ok(await p.isVisible("#copyContinue"));
+  await openStep("stepReply");
   assert.ok(await p.isVisible("#pasteResponse"));
   // Split halves the part. Replies to the previous layout fail closed.
   await p.click("#splitBatch");
   const half = await getRequest();
   assert.deepEqual(half.positions ?? [half.first, half.last], [1, 2]);
   assert.match(await p.innerText("#batch"), /^1 \/ 2/);
-  await p.fill(
-    "#response",
+  await openStep("stepReply");
+  await p.fill("#response",
     JSON.stringify({
       ...followUp,
       count: 257,
@@ -500,6 +517,7 @@ try {
     count: 257,
     changes: [{ ...change, id: "author", value: "Other" }],
   });
+  await openStep("stepReply");
   await p.fill("#response", conflict);
   await p.click("#readResponse");
   assert.ok(await p.locator("#changes input[type=checkbox]").isDisabled());
@@ -507,6 +525,7 @@ try {
   await p.locator("#list li").first().locator("button").nth(1).click();
   await p.click("#lookup");
   await p.waitForSelector("#exchange");
+  await openStep("stepReply");
   await p.fill("#response", conflict);
   await p.click("#readResponse");
   assert.match(await p.innerText("#feedback"), /JSON/);

@@ -1,7 +1,9 @@
-## BookSplice 0.4.0 Beta 16
+## BookSplice 0.4.0 Beta 17
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Finding metadata with ChatGPT is marked **Experimental**: suggestions can be incomplete or wrong, so check each one before applying.
+- Web: the metadata window now shows three steps, Request, Reply and Review, and opens the one you need: the request first, the reply after you copy or open it in ChatGPT, the review once a reply is read. Any step can still be opened by hand. Request remaining, Undo and New request stay at the bottom.
 - Web: chapter titles with characters outside basic Latin (Cyrillic, “•”, curly quotes) now show correctly in Apple Books and other AVFoundation players. Earlier web-built M4B files marked chapter text with the wrong encoding, so such titles appeared garbled, for example “,Ä¢” instead of “•”. Rebuild those books to fix them. Desktop-built files were not affected.
 - **Find without ChatGPT** (web and desktop): BookSplice looks up the edition itself. It takes the Audible ASIN from the ChatGPT reply or from the file tags (asin, audible_asin, CDEK); the web app can also ask for one. It checks that the Audible runtime matches your book, fills title, author, narrator with publisher and year as evidence, and matches Audible chapters to your tracks by duration. Without an Audible match it tries MusicBrainz audiobook releases by title and matches their tracks by duration. Everything is shown for review; nothing is applied automatically.
 - Tables of contents with a different number of entries: BookSplice first skips credits and very short tracks at the start and end of the book and matches one entry per remaining track. If the counts still differ and ChatGPT returned page numbers (contentsPages and contentsEnd), it estimates which chapter each track starts with at an even reading pace: "A … B" when a track holds several chapters, "B (continued)" when a chapter spans several tracks. These are order-only estimates; check them against the audio.
@@ -44,6 +46,10 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+Поиск метаданных через ChatGPT помечен как **эксперимент**: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением.
+
+Веб: окно метаданных разбито на три шага — «Запрос», «Ответ» и «Проверка» — и само открывает нужный: сначала запрос, после копирования или открытия в ChatGPT — ответ, после чтения ответа — проверку. Любой шаг можно открыть вручную. «Дозапросить оставшиеся», «Отменить правки» и «Новый запрос» остаются внизу.
 
 Веб: названия глав с символами вне базовой латиницы (кириллица, «•», типографские кавычки) теперь правильно показываются в Apple Books и других плеерах на AVFoundation. Раньше M4B из веб-версии помечал текст глав неверной кодировкой, и такие названия искажались, например «,Ä¢» вместо «•». Пересоберите такие книги. Файлы, собранные на компьютере, не затронуты.
 

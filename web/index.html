@@ -317,6 +317,8 @@
       </header>
       <p id="instructions"></p>
       <p id="accepted"></p>
+      <details class="step" id="stepRequest">
+      <summary><span class="number">1</span><span id="requestStep"></span></summary>
       <div id="options"></div>
       <div class="tools">
         <button id="previous">‹</button><span id="batch"></span
@@ -335,13 +337,19 @@
           target="_blank"
         ></a>
       </div>
+      </details>
+      <details class="step" id="stepReply">
+      <summary><span class="number">2</span><span id="replyStep"></span></summary>
       <textarea id="response" rows="4" maxlength="262145"></textarea>
       <div class="tools">
         <button id="pasteResponse" class="primary"></button
         ><button id="readResponse"></button><button id="loadResponse"></button><button id="direct"></button>
         <input type="file" hidden id="responseFile" accept=".json,.txt" />
       </div>
+      </details>
       <p role="status" id="feedback"></p>
+      <details class="step" id="stepReview">
+      <summary><span class="number">3</span><span id="reviewStep"></span></summary>
       <div id="changes"></div>
       <div id="reviewBar">
         <div id="bulk" hidden>
@@ -353,6 +361,7 @@
           ><button id="continueBatch" hidden></button>
         </div>
       </div>
+      </details>
       <div class="tools">
         <button id="gaps" hidden></button><button id="undoChanges"></button
         ><button id="forget"></button>

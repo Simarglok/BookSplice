@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="1682f67b780c0005" lang="en">
+<html data-build="5a4b78e7d0ac5d0c" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -232,9 +232,9 @@
         </button>
       </section>
       <footer>
-        <span>BookSplice 0.4.0-beta.16 · Web 18</span
+        <span>BookSplice 0.4.0-beta.17 · Web 19</span
         ><a
-          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.16"
+          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0-beta.17"
           data-t="native"
           target="_blank"
           rel="noopener"
@@ -318,6 +318,8 @@
       </header>
       <p id="instructions"></p>
       <p id="accepted"></p>
+      <details class="step" id="stepRequest">
+      <summary><span class="number">1</span><span id="requestStep"></span></summary>
       <div id="options"></div>
       <div class="tools">
         <button id="previous">‹</button><span id="batch"></span
@@ -336,13 +338,19 @@
           target="_blank"
         ></a>
       </div>
+      </details>
+      <details class="step" id="stepReply">
+      <summary><span class="number">2</span><span id="replyStep"></span></summary>
       <textarea id="response" rows="4" maxlength="262145"></textarea>
       <div class="tools">
         <button id="pasteResponse" class="primary"></button
         ><button id="readResponse"></button><button id="loadResponse"></button><button id="direct"></button>
         <input type="file" hidden id="responseFile" accept=".json,.txt" />
       </div>
+      </details>
       <p role="status" id="feedback"></p>
+      <details class="step" id="stepReview">
+      <summary><span class="number">3</span><span id="reviewStep"></span></summary>
       <div id="changes"></div>
       <div id="reviewBar">
         <div id="bulk" hidden>
@@ -354,6 +362,7 @@
           ><button id="continueBatch" hidden></button>
         </div>
       </div>
+      </details>
       <div class="tools">
         <button id="gaps" hidden></button><button id="undoChanges"></button
         ><button id="forget"></button>
