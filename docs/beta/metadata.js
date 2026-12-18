@@ -475,7 +475,9 @@ function change(c, request, count, dupes) {
         Math.abs(c.duration - ch.seconds) > Math.max(1, ch.seconds * 0.01)),
   };
 }
-export function parse(raw, request) {
+// foreign: the user confirmed that a reply made for an earlier request of
+// this book should be used. Batch, positions and track ids are still checked.
+export function parse(raw, request, { foreign = false } = {}) {
   requireReply(
     typeof raw === "string" &&
       raw.length <= 262144 &&
@@ -517,16 +519,17 @@ export function parse(raw, request) {
     "Check the JSON version and top-level fields.",
     "Проверьте версию и верхний уровень JSON.",
   );
-  requireReply(
-    r.request === request.request,
-    "JSON belongs to another request. Use the current request.",
-    "JSON от другого запроса. Используйте текущий запрос.",
-  );
-  requireReply(
-    r.revision === request.revision,
-    "JSON belongs to a different book revision. Repeat the search.",
-    "JSON от другой версии книги. Повторите поиск.",
-  );
+  if (
+    !foreign &&
+    (r.request !== request.request || r.revision !== request.revision)
+  ) {
+    const error = new ReplyError(
+      "JSON belongs to another request. Copy request and revision from the current input.",
+      "JSON от другого запроса.",
+    );
+    error.foreign = true;
+    throw error;
+  }
   requireReply(
     r.batch === request.batch,
     "Wrong JSON batch. Expected " + request.batch + ".",

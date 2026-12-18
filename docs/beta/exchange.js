@@ -484,6 +484,29 @@ export function exchange({ tracks, editable, render, tr, duration }) {
             "Could not read the JSON reply. Check the file or paste the text.",
             "Не удалось прочитать ответ JSON. Проверьте файл или вставьте текст.",
           );
+    if (error?.foreign) {
+      feedback.textContent +=
+        " " +
+        say(
+          "It may be an earlier reply for this book.",
+          "Возможно, это прежний ответ для этой книги.",
+        );
+      const use = document.createElement("button");
+      use.type = "button";
+      use.textContent = say("Use for this book", "Использовать для этой книги");
+      use.onclick = () => {
+        if (
+          confirm(
+            say(
+              "Use this reply only if it was made for this book with the same track order. Every suggestion is still shown for review.",
+              "Используйте ответ, только если он сделан для этой книги с тем же порядком дорожек. Все предложения всё равно покажутся для проверки.",
+            ),
+          )
+        )
+          preview(true);
+      };
+      feedback.append(" ", use);
+    }
     if (error?.broken && request?.chapters.length > 1)
       feedback.textContent +=
         " " +
@@ -512,10 +535,10 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       invalid();
     }
   };
-  function preview() {
+  function preview(foreign = false) {
     reset();
     try {
-      const r = parse(input.value, request);
+      const r = parse(input.value, request, { foreign: foreign === true });
       record(states, request, r.changes, current);
       showProgress();
       const matched = [];
@@ -715,7 +738,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       dialog.scrollTop = 0;
     }
   };
-  $("readResponse").onclick = preview;
+  $("readResponse").onclick = () => preview();
   $("applyChanges").onclick = () => {
     const changes = rows
       .filter((x) => x.box.checked && !x.box.disabled)

@@ -94,6 +94,23 @@ test("mobile quotes, a single edit and an unknown total", () => {
     () => parse(smart.replace("demo-42", "other"), req),
     /another request/,
   );
+  // An earlier reply for the same book is accepted only on request.
+  const earlier = smart.replace("demo-42", "other").replace("rev-1", "older");
+  assert.equal(
+    (() => {
+      try {
+        parse(earlier, req);
+      } catch (e) {
+        return e.foreign;
+      }
+    })(),
+    true,
+  );
+  assert.ok(parse(earlier, req, { foreign: true }).changes.length);
+  assert.throws(
+    () => parse(earlier.replace('“batch”:1', '“batch”:2'), req, { foreign: true }),
+    /batch/i,
+  );
   assert.throws(
     () => parse(raw.replace('"v":1', '"v":1,"\\u0076":1'), req),
     /Duplicate/,

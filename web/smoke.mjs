@@ -284,6 +284,15 @@ try {
   assert.equal(await p.locator("#changes article").count(), 1);
   assert.match(await p.innerText("#feedback"), /HTTPS/);
   assert.ok(await p.isDisabled("#applyChanges"));
+  await p.fill(
+    "#response",
+    JSON.stringify({ ...same, request: "earlier", revision: "earlier" }),
+  );
+  await p.click("#readResponse");
+  assert.match(await p.innerText("#feedback"), /другого запроса/);
+  p.once("dialog", (d) => d.accept());
+  await p.click("#feedback button");
+  assert.match(await p.innerText("#feedback"), /Применять нечего/);
   await p.fill("#response", JSON.stringify({ ...same, batch: 2 }));
   await p.click("#readResponse");
   assert.match(await p.innerText("#feedback"), /часть 1/);
