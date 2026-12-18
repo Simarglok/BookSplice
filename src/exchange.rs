@@ -310,6 +310,41 @@ fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
             }
         }
     }
+    // contents: the edition's table of contents, aligned only when it has
+    // exactly one entry per book track. Same rule as web/metadata.js.
+    let toc = top.remove("contents");
+    let toc_source = top.remove("contentsSource");
+    if let Some(toc) = toc {
+        let toc = toc.as_array()?;
+        let toc_source = toc_source?;
+        if toc.is_empty() || toc.iter().any(|t| !t.as_str().is_some_and(valid)) {
+            return None;
+        }
+        let total = q["count"].as_u64()?;
+        if toc.len() as u64 == total {
+            let rows = top.get_mut("changes")?.as_array_mut()?;
+            let taken: HashSet<u64> = rows
+                .iter()
+                .filter_map(|r| match r.as_array() {
+                    Some(cells) => cells.first()?.as_u64(),
+                    None => r.get("position")?.as_u64(),
+                })
+                .collect();
+            for ch in chapters {
+                let p = ch["position"].as_u64()?;
+                if !taken.contains(&p) {
+                    rows.push(json!({
+                        "id": ch["id"],
+                        "position": p,
+                        "value": toc[p as usize - 1],
+                        "source": toc_source,
+                        "reason": format!("Table of contents entry {p} of {total}, one entry per track."),
+                        "basis": "order",
+                    }));
+                }
+            }
+        }
+    }
     let mut skipped = 0;
     let mut out = vec![];
     for row in top.get("changes")?.as_array()? {
@@ -1075,4 +1110,16 @@ fn manual_reply_with_compact_rows() {
     names.pop();
     titled["orderTitles"] = json!(names);
     assert!(expand(&titled.to_string(), &q).is_none());
+    // contents align only when there is one entry per book track.
+    let mut toc = json!({"v":1,"request":q["request"],"revision":q["revision"],"batch":1,"count":106,
+        "contentsSource":"https://example.org/toc","changes":[[1,"Timed",60]],
+        "trackSource":"https://example.org/times","trackReason":"Timings"});
+    toc["contents"] = json!((0..106).map(|i| format!("Entry {i}")).collect::<Vec<_>>());
+    let r = parse(&expand(&toc.to_string(), &q).unwrap().0, &q).unwrap();
+    assert_eq!(r.changes.len(), n);
+    assert_eq!(r.changes[0].value, "Timed");
+    assert_eq!(r.changes[1].value, "Entry 1");
+    toc["contents"] = json!(["Only one"]);
+    let r = parse(&expand(&toc.to_string(), &q).unwrap().0, &q).unwrap();
+    assert_eq!(r.changes.len(), 1);
 }

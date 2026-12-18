@@ -231,7 +231,10 @@ export function bridge(now = Date.now) {
     const j = get("ticket", args.ticket);
     j.expires = now() + 1800000;
     const q = j.parts[j.index];
-    const { issues, repaired, changes, ...header } = parse(args.reply, q);
+    const { issues, repaired, changes, contents, ...header } = parse(
+      args.reply,
+      q,
+    );
     // The native reader revalidates a strict envelope without UI-only flags.
     const canonical = JSON.stringify({
       ...header,
@@ -245,7 +248,7 @@ export function bridge(now = Date.now) {
     j.results.push({
       request: q,
       reply: canonical,
-      notice: notices({ issues, repaired }, j.ru),
+      notice: notices({ issues, repaired, contents }, j.ru),
       coverage: coverage(changes, q, j.ru),
     });
     delete j.ticket;

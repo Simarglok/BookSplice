@@ -7,6 +7,7 @@ import {
   safeTag,
   coverage,
   prompt,
+  notices,
 } from "./metadata.js";
 import req from "./example.json" with { type: "json" };
 import good from "./reply.json" with { type: "json" };
@@ -182,7 +183,7 @@ test("order suggestions need an explicit basis, the same track and a safe source
   assert.equal(parse(raw, q).changes[0].mismatch, false);
   assert.throws(() => parse(raw, req));
   assert.match(prompt(q, false), /table of contents/);
-  assert.match(prompt(q, false), /orderTitles: an array with exactly one entry per input position/);
+  assert.match(prompt(q, false), /return it as top-level contents: every entry of the text in reading order/);
 });
 test("validate before answering, with different delivery formats", () => {
   for (const ru of [false, true]) {
@@ -521,6 +522,42 @@ test("orderTitles cover a batch in input order and fail closed on length", () =>
     { ...head, orderTitles: [...titles, "Extra"] },
     { ...head, orderTitles: titles.map(() => 1) },
     { ...head, trackReason: undefined, orderTitles: titles },
+  ])
+    assert.throws(() => parse(JSON.stringify(bad), big));
+});
+test("contents align one entry per track and never shift otherwise", () => {
+  const big = {
+    ...req,
+    count: 106,
+    chapters: Array.from({ length: 50 }, (_, i) => ({
+      id: "c" + (i + 50) + "-0",
+      position: i + 51,
+      seconds: 600,
+    })),
+  };
+  const head = {
+    v: 1,
+    request: req.request,
+    revision: req.revision,
+    batch: req.batch,
+    count: 106,
+    contentsSource: "https://example.org/contents",
+    changes: [],
+  };
+  const toc = Array.from({ length: 106 }, (_, i) => "Entry " + (i + 1));
+  const r = parse(JSON.stringify({ ...head, contents: toc }), big);
+  assert.equal(r.changes.length, 50);
+  assert.equal(r.changes[0].position, 51);
+  assert.equal(r.changes[0].value, "Entry 51");
+  assert.ok(r.changes.every((c) => c.basis === "order"));
+  assert.equal(notices(r, false), "");
+  const short = parse(JSON.stringify({ ...head, contents: toc.slice(1) }), big);
+  assert.equal(short.changes.length, 0);
+  assert.match(notices(short, false), /105 entries for 106 tracks/);
+  for (const bad of [
+    { ...head, contents: [] },
+    { ...head, contents: [1] },
+    { ...head, contents: toc, contentsSource: undefined },
   ])
     assert.throws(() => parse(JSON.stringify(bad), big));
 });

@@ -1,4 +1,4 @@
-## BookSplice 0.4.0 Beta 11
+## BookSplice 0.4.0 Beta 12
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
@@ -6,6 +6,7 @@
 - Desktop: the window shows whether ChatGPT has received the request. If it has not after 20 seconds, BookSplice offers the plugin panel and a manual exchange: copy the request, paste the JSON reply. The manual exchange also works without the plugin.
 - Desktop: Diagnostics checks ChatGPT Desktop, Codex CLI, Node.js, the catalog, the installed and running plugin, the app files and the port, with a copyable report. ChatGPT is also found in ~/Applications.
 - Plugin 0.2 is a thin relay. Search logic ships inside the app, so app updates no longer need a plugin update. New ChatGPT chats use the updated plugin without restarting ChatGPT. Older plugin processes cannot interfere.
+- Long books: ChatGPT now returns the edition’s table of contents as plain facts, even when it cannot confirm how entries match tracks. When the contents have exactly one entry per track, BookSplice proposes each entry for the track in the same position as an order match for review. Otherwise BookSplice reports the difference and changes nothing.
 - Web: a reply made for an earlier request can be used with **Use for this book** after confirmation, for example after starting a new request. Batch and track positions must still match, and every suggestion is shown for review.
 - Long books: when chapter titles come from a table of contents, ChatGPT returns one list of titles in track order instead of a row per track. The reply is about half as long and is asked to cover the whole part at once. A list of the wrong length is rejected so titles never shift.
 - ChatGPT replies whose note is a list of sentences or longer than usual are accepted. The note is joined and shortened instead of rejecting the whole reply.
@@ -17,7 +18,7 @@
 - Search up to 256 tracks per request. Long books continue in numbered batches. Web links adapt to the size of shared titles. Select matching tracks within one second or select all eligible changes, then review before applying.
 - Ask ChatGPT to validate its reply before sending. Web replies use one JSON code block. BookSplice can restore missing array brackets around a list of suggestions and reports missing track numbers and timing discrepancies by batch.
 - Matching fields now appear separately from chapter warnings and import errors. If verified timings are missing, review chapter candidates from a matching table of contents. Order-only suggestions are excluded from matching tracks. No audio boundaries are changed.
-- Web 13 and Desktop plugin 0.2 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
+- Web 14 and Desktop plugin 0.2 handle smart JSON quotes and a single change object. Invalid suggestions are skipped with an explanation. Request, book revision and batch must match. Review changes before applying.
 - Search checks full narrator credits even without a verified chapter list. Update the plugin from the metadata dialog on desktop.
 - Browse covers by edition and language in Open Library. Audio editions come first. Check publisher, date and image size before choosing. Images may load from Internet Archive.
 - Preview a square cover with a soft background or an adjustable crop, or keep the original. Select Edit to adjust a cover from your device.
@@ -39,6 +40,8 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 На компьютере вся книга обрабатывается в одном чате ChatGPT. После каждой части плагин сам передаёт следующую, затем дозапрашивает дорожки без названий. Части появляются в BookSplice по мере готовности, их можно проверять, пока поиск продолжается. «Отправить» нужно нажать один раз на книгу.
 
 Окно показывает, получил ли ChatGPT запрос. Если через 20 секунд запроса нет, BookSplice предлагает панель плагина и ручной обмен: скопировать запрос и вставить ответ JSON. Ручной обмен работает и без плагина. «Диагностика» проверяет ChatGPT Desktop, Codex CLI, Node.js, каталог, установленный и активный плагин, файлы приложения и порт, отчёт можно скопировать.
+
+Для длинных книг ChatGPT теперь присылает оглавление издания как есть, даже если не может подтвердить, как пункты соответствуют дорожкам. Если пунктов ровно столько же, сколько дорожек, BookSplice предлагает каждый пункт для дорожки с тем же номером как совпадение по порядку для проверки. Иначе BookSplice сообщает о расхождении и ничего не меняет.
 
 В PWA ответ на прежний запрос (например, после «Новый запрос») можно принять кнопкой «Использовать для этой книги» после подтверждения. Номер части и позиции дорожек по-прежнему проверяются, все предложения показываются для проверки.
 
