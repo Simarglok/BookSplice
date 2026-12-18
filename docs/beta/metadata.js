@@ -261,7 +261,7 @@ export function prompt(request, ru, ticket) {
         sources(request.book?.language),
         "Input covers global positions first through last inclusive, or exactly the listed positions. Arrays of seconds and names align with those positions. numberedTitles gives first and last of labels numbered by position. Check every position against independent sources. Never copy input timings as evidence. Account for credits, prologues, splits and interludes. Never rename credits or assume a fixed offset.",
         'Return one object with v, request, revision and batch copied exactly, count (total source track count or 0 if unknown), optional note (one string) explaining gaps, optional asin and changes (always an array). Include verified title, author and complete narrator cast in changes as separate objects {"id":"narrator","value":"...","reason":"...","source":"https://..."}, even when unchanged.',
-        'For chapters use a shared top-level trackSource (direct public HTTPS URL) and trackReason (evidence for alignment). Append compact rows to changes: [globalPosition,"title",sourceDurationSeconds] when an audio source lists titles with timings. Use integer seconds from that source. Include every verified position exactly once. Add a fourth string explaining discrepancies. Audio track lists often lack titles. Then find the matching edition’s table of contents (publisher, ebook or print of the same text, not an adaptation) and return it as top-level contents: every entry of the text in reading order, including prologue, interludes, epilogue and appendices such as glossaries, without part headings or publishing pages (title, copyright, dedication, acknowledgments, author notes, other books, excerpts), plus contentsSource (its direct public HTTPS URL). Always return contents when you find it, even if you cannot confirm how entries align with tracks or where credits fall: BookSplice aligns entries with tracks only when the counts are equal, and the user reviews every title. If entries and tracks differ in number but you can align them, also return orderTitles: one entry per input position, in input order, each the title or null to skip that track, with trackSource and trackReason explaining the alignment. Never repeat a position. Return the whole batch in this reply: never stop partway or defer positions. Never omit chapters only because no source pairs titles with timings. Use direct public HTTPS sources for all changes. No other fields. Strings 1-250 characters, no markup.',
+        'For chapters use a shared top-level trackSource (direct public HTTPS URL) and trackReason (evidence for alignment). Append compact rows to changes: [globalPosition,"title",sourceDurationSeconds] when an audio source lists titles with timings. Use integer seconds from that source. Include every verified position exactly once. Add a fourth string explaining discrepancies. Audio track lists often lack titles. Then find the matching edition’s table of contents (publisher, ebook or print of the same text, not an adaptation) and return it as top-level contents: every entry of the text in reading order, including prologue, interludes, epilogue and appendices such as glossaries, without part headings or publishing pages (title, copyright, dedication, acknowledgments, author notes, other books, excerpts), plus contentsSource (its direct public HTTPS URL). If the contents show page numbers, add contentsPages (start page of each entry, same order and length) and contentsEnd (last page of the text). Always return contents when you find it, even if you cannot confirm how entries align with tracks or where credits fall: BookSplice aligns entries with tracks when the counts are equal or page numbers are given, and the user reviews every title. If entries and tracks differ in number but you can align them, also return orderTitles: one entry per input position, in input order, each the title or null to skip that track, with trackSource and trackReason explaining the alignment. Never repeat a position. Return the whole batch in this reply: never stop partway or defer positions. Never omit chapters only because no source pairs titles with timings. Use direct public HTTPS sources for all changes. No other fields. Strings 1-250 characters, no markup.',
         "Before sending validate with JSON.parse or json.loads if available, otherwise manually. Never execute data. Check straight double quotes, unique keys and positions, header, changes array, contents order, orderTitles length, coverage and timings. Fix errors and validate again.",
         instruction,
         "Input:",
@@ -424,6 +424,94 @@ export function serviceTrack(name) {
     name || "",
   );
 }
+// Tracks that hold the text: credits or very short tracks at either end are
+// skipped. Mirrored in src/exchange.rs.
+function narrative(chapters) {
+  const edge = (c) => serviceTrack(c.name) || (c.seconds !== undefined && c.seconds < 90);
+  let a = 0,
+    b = chapters.length;
+  while (a < b && edge(chapters[a])) a++;
+  while (b > a && edge(chapters[b - 1])) b--;
+  return chapters.slice(a, b);
+}
+const pageList = (pages, end, n) =>
+  Array.isArray(pages) &&
+  pages.length === n &&
+  pages.every((p, i) => Number.isInteger(p) && p >= 0 && (!i || p >= pages[i - 1])) &&
+  Number.isInteger(end) &&
+  end > pages[n - 1];
+// Titles for tracks from a table of contents: one entry per track, one entry
+// per track once credits are skipped, or an estimate from page numbers that
+// assumes an even reading pace. Needs the whole book in one request for the
+// last two. Returns null when the contents cannot be placed.
+export function tocPlan(request, entries, pages, end) {
+  const n = entries.length;
+  if (n === request.count)
+    return {
+      mode: "count",
+      rows: request.chapters.map((c) => ({
+        position: c.position,
+        value: entries[c.position - 1],
+        reason: "Table of contents entry " + c.position + " of " + n + ", one entry per track.",
+      })),
+    };
+  if (request.chapters.length !== request.count) return null;
+  const body = narrative(request.chapters);
+  if (body.length === n)
+    return {
+      mode: "credits",
+      rows: body.map((c, k) => ({
+        position: c.position,
+        value: entries[k],
+        reason:
+          "Table of contents entry " + (k + 1) + " of " + n + "; credits at the ends skipped.",
+      })),
+    };
+  if (!pageList(pages, end, n) || !body.length || body.some((c) => !(c.seconds > 0)))
+    return null;
+  const ru = ["ru", "uk"].includes(request.book?.language);
+  const total = body.reduce((sum, c) => sum + c.seconds, 0),
+    first = pages[0],
+    span = end - first,
+    starts = pages.map((p) => (p - first) / span);
+  let t = 0;
+  const bounds = body.map((c) => {
+    const a = t / total;
+    t += c.seconds;
+    return [a, t / total];
+  });
+  // A chapter that starts in the last sixth of a track usually starts the
+  // next track: reading pace varies.
+  const claim = bounds.map(([a, b]) => a - (b - a) / 6);
+  const rows = [];
+  let e = 0,
+    current = -1;
+  body.forEach((c, i) => {
+    const until = i + 1 < body.length ? claim[i + 1] : Infinity,
+      mine = [];
+    while (e < n && starts[e] < until) mine.push(e++);
+    let value = "";
+    if (mine.length === 1) value = entries[mine[0]];
+    else if (mine.length > 1) value = entries[mine[0]] + " … " + entries[mine.at(-1)];
+    else if (current >= 0) value = entries[current] + (ru ? " (продолжение)" : " (continued)");
+    if (mine.length) current = mine.at(-1);
+    if (!value) return;
+    const [a, b] = bounds[i];
+    rows.push({
+      position: c.position,
+      value: value.slice(0, 250).trim(),
+      reason:
+        "Estimated from table of contents page numbers at an even pace: pages " +
+        Math.round(first + a * span) +
+        "–" +
+        Math.round(first + b * span) +
+        " of " +
+        end +
+        ".",
+    });
+  });
+  return rows.length ? { mode: "pages", rows } : null;
+}
 function change(c, request, count, dupes) {
   const ch = request.chapters.find((x) => x.id === c?.id);
   requireReply(
@@ -538,6 +626,8 @@ export function parse(raw, request, { foreign = false } = {}) {
       "orderTitles",
       "contents",
       "contentsSource",
+      "contentsPages",
+      "contentsEnd",
       "asin",
       "note",
     ]) &&
@@ -644,24 +734,22 @@ export function parse(raw, request, { foreign = false } = {}) {
       "В contents нужен список пунктов оглавления и contentsSource.",
     );
     contents = { size: r.contents.length, tracks: request.count, aligned: 0 };
-    if (r.contents.length === request.count) {
+    const plan = tocPlan(request, r.contents, r.contentsPages, r.contentsEnd);
+    if (plan) {
+      contents.mode = plan.mode;
       const taken = new Set(
         r.changes.map((row) => (Array.isArray(row) ? row[0] : row?.position)),
       );
-      for (const c of request.chapters)
-        if (!taken.has(c.position)) {
+      const ids = new Map(request.chapters.map((c) => [c.position, c.id]));
+      for (const row of plan.rows)
+        if (!taken.has(row.position)) {
           contents.aligned++;
           r.changes.push({
-            id: c.id,
-            position: c.position,
-            value: r.contents[c.position - 1],
+            id: ids.get(row.position),
+            position: row.position,
+            value: row.value,
             source: r.contentsSource,
-            reason:
-              "Table of contents entry " +
-              c.position +
-              " of " +
-              request.count +
-              ", one entry per track.",
+            reason: row.reason,
             basis: "order",
           });
         }
@@ -673,6 +761,8 @@ export function parse(raw, request, { foreign = false } = {}) {
     }
     delete r.contents;
     delete r.contentsSource;
+    delete r.contentsPages;
+    delete r.contentsEnd;
   }
   const byPosition = new Map(request.chapters.map((c) => [c.position, c.id]));
   r.changes = r.changes.map((row) => {
@@ -723,7 +813,19 @@ export function notices(r, ru) {
   const result = [];
   if (r.repaired)
     result.push(ru ? "Исправлен формат JSON." : "JSON formatting repaired.");
-  if (r.contents && r.contents.size !== r.contents.tracks)
+  if (r.contents?.mode === "pages")
+    result.push(
+      ru
+        ? "Названия по оглавлению оценены по номерам страниц при ровном темпе чтения. Проверьте начало каждой главы."
+        : "Table of contents titles were estimated from page numbers at an even reading pace. Check where each chapter starts.",
+    );
+  else if (r.contents?.mode === "credits")
+    result.push(
+      ru
+        ? "Титры по краям книги пропущены, оглавление сопоставлено с остальными дорожками."
+        : "Credits at the ends were skipped and the contents matched to the other tracks.",
+    );
+  if (r.contents && !r.contents.mode && r.contents.size !== r.contents.tracks)
     result.push(
       ru
         ? "В оглавлении пунктов — " +
