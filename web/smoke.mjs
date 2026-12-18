@@ -374,6 +374,12 @@ try {
     await boxes.nth(2).check();
     await p.click("#applyChanges");
     assert.equal(await p.inputValue("#narrator"), "New Reader");
+    // The parts list previews renamed chapter titles.
+    assert.match(await p.locator("#list > li").nth(1).locator("small").innerText(), /1 (renamed|переименовано)/);
+    const titles = p.locator("#list > li").nth(1).locator(".titles");
+    if (!(await titles.evaluate((d) => d.open))) await titles.locator("summary").click();
+    assert.equal(await p.locator("#list .titles .renamed").first().innerText(), "Finale");
+    if (process.env.SCREEN) await p.screenshot({ path: "../target/titles-" + (wk ? "wk" : "cr") + "-" + i + ".png" });
     if (!i) {
       await p.click("#lookup");
       await p.waitForSelector("#exchange");

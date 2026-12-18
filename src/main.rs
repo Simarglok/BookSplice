@@ -416,10 +416,22 @@ impl App {
         }
         let count = self.book.tracks.len();
         let mut change = None;
+        // Chapter titles as they will be written, with accepted renames.
+        let lens: Vec<f64> = self.book.tracks.iter().map(|t| t.seconds).collect();
+        let chapters = media::chapter_list(&self.book, &lens);
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (i, t) in self.book.tracks.iter().enumerate() {
+                    let prefix = format!("c{i}-");
+                    let own: Vec<_> = chapters
+                        .iter()
+                        .filter(|c| c.0.starts_with(&prefix))
+                        .collect();
+                    let renamed = own
+                        .iter()
+                        .filter(|c| self.book.renames.get(&c.0).is_some_and(|n| *n != c.2))
+                        .count();
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!("{:02}", i + 1))
@@ -443,16 +455,21 @@ impl App {
                                     .truncate(),
                                 )
                                 .on_hover_text(t.path.display().to_string());
-                                label(
-                                    ui,
-                                    &crate::trf!(
-                                        "{}  •  {}  •  глав {}",
-                                        "{}  •  {}  •  Chapters {}",
-                                        t.codec.to_uppercase(),
-                                        clock(t.seconds),
-                                        t.chapters.len().max(1)
-                                    ),
+                                let mut meta = crate::trf!(
+                                    "{}  •  {}  •  глав {}",
+                                    "{}  •  {}  •  Chapters {}",
+                                    t.codec.to_uppercase(),
+                                    clock(t.seconds),
+                                    t.chapters.len().max(1)
                                 );
+                                if renamed > 0 {
+                                    meta += &crate::trf!(
+                                        "  •  переименовано {}",
+                                        "  •  {} renamed",
+                                        renamed
+                                    );
+                                }
+                                label(ui, &meta);
                             },
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -493,6 +510,29 @@ impl App {
                                 }
                             }
                         });
+                    });
+                    // Preview of the chapter titles that go into the M4B.
+                    CollapsingHeader::new(
+                        RichText::new(crate::tr!("Названия глав", "Chapter titles")).color(MUTED),
+                    )
+                    .id_salt(("chapters", i, &t.path))
+                    .show(ui, |ui| {
+                        for (id, start, title) in &own {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(clock(*start)).monospace().color(MUTED));
+                                match self.book.renames.get(id).filter(|n| *n != title) {
+                                    Some(new) => {
+                                        ui.add(
+                                            Label::new(RichText::new(new).color(TEAL)).truncate(),
+                                        )
+                                        .on_hover_text(crate::trf!("Было: {}", "Was: {}", title));
+                                    }
+                                    None => {
+                                        ui.add(Label::new(title.as_str()).truncate());
+                                    }
+                                }
+                            });
+                        }
                     });
                     ui.separator();
                 }

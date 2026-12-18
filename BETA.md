@@ -1,7 +1,8 @@
-## BookSplice 0.4.0 Beta 20
+## BookSplice 0.4.0 Beta 21
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Chapter preview (web and desktop): each book part shows how many chapters were renamed and, under **Chapter titles**, the start time and title of every chapter as it will be written to the M4B. Renamed titles are highlighted; hover to see the previous title.
 - Desktop: when every track is done, for example after Find without ChatGPT, applying closes the metadata window and stops a ChatGPT search that never started. Before, the window went back to waiting for ChatGPT.
 - Desktop: wrapped text in the review table and the cover gallery is left-aligned. Long reasons no longer spread their letters across the column.
 - Desktop: the cover search window now grows to show whole covers instead of a thin strip.
@@ -50,6 +51,8 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+Предпросмотр глав (веб и компьютер): у каждой части книги видно, сколько глав переименовано, а в разделе «Названия глав» — время начала и название каждой главы в том виде, в каком они попадут в M4B. Переименованные выделены цветом, при наведении видно прежнее название.
 
 Компьютер: когда все дорожки готовы (например, после «Найти без ChatGPT»), «Применить» закрывает окно метаданных и останавливает так и не начавшийся поиск через ChatGPT. Раньше окно возвращалось к ожиданию ChatGPT.
 

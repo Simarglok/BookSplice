@@ -1,6 +1,7 @@
 import { gallery } from "./covers.js";
 import { updates } from "./updates.js";
 import { exchange } from "./exchange.js";
+import { timeline } from "./metadata.js";
 // Old installations may have cached the former root-to-app redirect.
 // The migration entry bypasses that HTTP cache once.
 if (location.search === "?migrate=web4") {
@@ -75,6 +76,9 @@ const dict = {
   down: ["Move down", "Ниже"],
   remove: ["Remove", "Удалить"],
   chapters: ["Chapters", "Глав"],
+  titles: ["Chapter titles", "Названия глав"],
+  renamed: ["renamed", "переименовано"],
+  was: ["Was", "Было"],
   failed: ["Could not finish", "Не удалось завершить"],
   saved: ["M4B saved", "M4B сохранён"],
   ready: [
@@ -217,6 +221,8 @@ const lookup = exchange({
   tr,
   duration,
 });
+// Parts whose chapter titles are expanded survive re-rendering.
+const openTitles = new Set();
 function render() {
   lookup.sync(busy);
   const full = !!tracks.length;
@@ -241,6 +247,14 @@ function render() {
   const list = $("list"),
     scroll = list.scrollTop;
   list.replaceChildren();
+  // Chapter titles as they will be written, with accepted renames.
+  const edits = lookup.edits(),
+    names = edits?.names ?? {};
+  let layout = edits?.layout ?? [];
+  if (!edits && tracks.length)
+    try {
+      layout = timeline(tracks);
+    } catch {}
   tracks.forEach((t, i) => {
     const li = document.createElement("li"),
       number = document.createElement("span"),
@@ -250,12 +264,41 @@ function render() {
     name.textContent = t.title;
     name.title = t.file.name;
     number.textContent = String(i + 1).padStart(2, "0");
+    const own = layout.filter((c) => c.id.startsWith("c" + i + "-")),
+      renamed = own.filter((c) => names[c.id] && names[c.id] !== c.name);
     meta.textContent = [
       t.codec.toUpperCase(),
       duration(Math.round(t.seconds)),
       tr("chapters") + " " + (t.chapters.length || 1),
+      ...(renamed.length ? [renamed.length + " " + tr("renamed")] : []),
     ].join(" · ");
     div.append(name, meta);
+    if (own.length) {
+      const details = document.createElement("details"),
+        summary = document.createElement("summary"),
+        ol = document.createElement("div");
+      details.className = "titles";
+      details.open = openTitles.has(t);
+      details.ontoggle = () =>
+        details.open ? openTitles.add(t) : openTitles.delete(t);
+      summary.textContent = tr("titles");
+      for (const c of own) {
+        const row = document.createElement("div"),
+          time = document.createElement("time"),
+          title = document.createElement("span"),
+          next = names[c.id];
+        time.textContent = duration(Math.round(c.start));
+        title.textContent = next ?? c.name;
+        if (next && next !== c.name) {
+          title.className = "renamed";
+          title.title = tr("was") + ": " + c.name;
+        }
+        row.append(time, title);
+        ol.append(row);
+      }
+      details.append(summary, ol);
+      div.append(details);
+    }
     li.append(number, div);
     for (const [k, s, d] of [
       ["up", "↑", -1],
