@@ -1,7 +1,9 @@
-## BookSplice 0.4.0 Beta 22
+## BookSplice 0.4.0 Beta 23
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Web: the request step has one main button, **Send to ChatGPT**, next to Copy. Save TXT and Open app only are gone. A request too long for a link is copied and ChatGPT opens, ready for pasting. The page counter is hidden when the whole book fits in one request.
+- Cover (web and desktop): the cover area takes the proportions of the image and is square until a cover is set, instead of a wide box with bars.
 - Desktop: **New book** looks and reacts like a button and asks before clearing parts, cover, metadata and chapter titles, as the web app does.
 - Chapter preview (web and desktop): each book part shows how many chapters were renamed and, under **Chapter titles**, the start time and title of every chapter as it will be written to the M4B. Renamed titles are highlighted; hover to see the previous title.
 - Desktop: when every track is done, for example after Find without ChatGPT, applying closes the metadata window and stops a ChatGPT search that never started. Before, the window went back to waiting for ChatGPT.
@@ -52,6 +54,10 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+Веб: в шаге «Запрос» одна главная кнопка — «Отправить в ChatGPT» — рядом с «Скопировать». «Сохранить TXT» и «Только приложение» убраны. Если запрос слишком длинный для ссылки, он копируется, и открывается ChatGPT — останется вставить. Счётчик частей скрыт, когда вся книга помещается в один запрос.
+
+Обложка (веб и компьютер): область обложки принимает пропорции картинки, а пока обложки нет — квадратная, вместо широкой рамки с полями.
 
 Компьютер: «Новая книга» выглядит и реагирует как кнопка и, как в веб-версии, спрашивает подтверждение перед сбросом частей, обложки, метаданных и названий глав.
 

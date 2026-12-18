@@ -95,8 +95,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         " · " +
         duration(Math.round(layout.find((x) => x.id === id).start));
   // The dialog shows one step at a time: request, reply, review. The user
-  // can still open any step. A request counts as sent once it is copied,
-  // saved or opened in ChatGPT.
+  // can still open any step. A request counts as sent once it is copied
+  // or opened in ChatGPT.
   let sentFor = "";
   const sentKey = () => (session ? session.request + ":" + batch : "");
   function step(name) {
@@ -233,19 +233,24 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     output.value = prompt(request, ru);
     const destination = requestURL(output.value);
     const link = $("sendToChat");
-    link.onclick = sent;
-    // Keep the tap a real universal-link navigation. Never truncate a request.
+    // Keep the tap a real universal-link navigation. Never truncate a
+    // request: a long one is copied and ChatGPT opens without it.
     const fits = destination.length <= linkLimit;
-    link.hidden = !fits;
-    link.textContent = say("Open with request ↗", "Открыть с запросом ↗");
-    if (fits) link.href = destination;
-    else {
-      link.removeAttribute("href");
+    link.textContent = say("Send to ChatGPT", "Отправить в ChatGPT");
+    link.href = fits ? destination : "https://chatgpt.com/open-app";
+    link.onclick = () => {
+      if (!fits)
+        navigator.clipboard?.writeText(output.value).catch(() => {});
+      sent();
+    };
+    if (!fits)
       feedback.textContent = say(
-        "Request too long for a link. Use Copy or Save TXT.",
-        "Запрос слишком длинный для ссылки. Скопируйте его или сохраните TXT.",
+        "Request too long for a link. Send to ChatGPT copies it: paste it into the new chat.",
+        "Запрос слишком длинный для ссылки. «Отправить в ChatGPT» скопирует его: вставьте в новый чат.",
       );
-    }
+    // A single request needs no pager.
+    for (const id of ["previous", "next", "batch"])
+      $(id).hidden = pages.length < 2;
     $("previous").disabled = !batch;
     $("next").disabled = !pages[batch + 1];
     $("splitBatch").hidden = request.chapters.length < 2;
@@ -380,16 +385,11 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       badge(),
     );
     $("instructions").textContent = say(
-      "Experimental: suggestions can be incomplete or wrong, so check every one before applying. Review the selected text. Open with request puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
-      "Экспериментальная функция: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением. Проверьте выбранные данные. «Открыть с запросом» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
-    );
-    $("openChatApp").textContent = say(
-      "Open app only ↗",
-      "Только приложение ↗",
+      "Experimental: suggestions can be incomplete or wrong, so check every one before applying. Review the selected text. Send to ChatGPT puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
+      "Экспериментальная функция: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением. Проверьте выбранные данные. «Отправить в ChatGPT» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
     );
     for (const [id, en, ru] of [
       ["copyRequest", "Copy", "Скопировать"],
-      ["saveRequest", "Save TXT", "Сохранить TXT"],
       ["readResponse", "Preview", "Сравнить"],
       ["loadResponse", "Import file", "Из файла"],
       ["matching", "Select matches", "Совпавшие"],
@@ -514,8 +514,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
           "Скопировано. Вставьте в тот же чат ChatGPT.",
         )
       : say(
-          "Copy is unavailable in this browser. Use Copy or Save TXT.",
-          "Копирование недоступно в этом браузере. Используйте «Скопировать» или «Сохранить TXT».",
+          "Copy is unavailable in this browser. Select the request and copy it manually.",
+          "Копирование недоступно в этом браузере. Выделите запрос и скопируйте вручную.",
         );
   };
   $("pasteResponse").onclick = async () => {
@@ -531,16 +531,6 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         "Буфер недоступен. Вставьте ответ в поле.",
       );
     }
-  };
-  $("saveRequest").onclick = () => {
-    sent();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob([output.value], { type: "text/plain" }),
-    );
-    a.download = "BookSplice-" + (batch + 1) + ".txt";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   };
   const invalid = (error) => {
     reset();

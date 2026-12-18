@@ -217,6 +217,11 @@ try {
   const opened = () =>
     p.evaluate(() => [...document.querySelectorAll("#exchange .step")].filter((e) => e.open).map((e) => e.id));
   assert.deepEqual(await opened(), ["stepRequest"]);
+  assert.equal(await p.getAttribute("#sendToChat", "class"), "primary");
+  assert.match(await p.getAttribute("#sendToChat", "href"), /^https:\/\/chatgpt\.com\//);
+  assert.equal(await p.locator("#saveRequest, #openChatApp").count(), 0);
+  if (process.env.SCREEN)
+    await p.locator("#stepRequest").screenshot({ path: "../target/request-" + (wk ? "wk" : "cr") + ".png" });
   await p.click("#copyRequest");
   assert.match(await p.innerText("#feedback"), /вручную/);
   await p.check("#send-restore");

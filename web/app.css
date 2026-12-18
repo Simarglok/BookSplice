@@ -203,16 +203,19 @@ input {
 input::placeholder {
   color: #87948f;
 }
+/* The cover box takes the image's proportions; square until one is set. */
 #cover {
+  --cover-height: clamp(160px, 26vh, 240px);
   position: relative;
-  height: clamp(142px, 21vh, 200px);
+  aspect-ratio: var(--cover-ratio, 1);
+  width: min(100%, calc(var(--cover-height) * var(--cover-ratio, 1)));
+  height: auto;
+  align-self: center;
   padding: 0;
   overflow: hidden;
   background: #eaf0eb;
   border-color: transparent;
   color: #426c63;
-  flex: 1;
-  min-height: 156px;
 }
 #coverText {
   display: flex;
@@ -226,11 +229,11 @@ input::placeholder {
   stroke-width: 1.3;
 }
 #preview {
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
   position: absolute;
-  background: #154044;
 }
 #clearCover {
   min-height: 20px;
@@ -463,8 +466,8 @@ progress {
   }
   #cover {
     grid-row: 1/4;
-    min-height: 100px;
-    height: 100%;
+    width: 100%;
+    align-self: start;
     white-space: normal;
     font-size: 12px;
   }
@@ -543,7 +546,7 @@ progress {
     padding: 18px;
   }
   #cover {
-    min-height: 130px;
+    --cover-height: 150px;
   }
 }
 #reset svg {
@@ -749,6 +752,13 @@ progress {
 }
 #exchange a {
   color: #086453;
+}
+#exchange a.primary {
+  color: white;
+}
+#sendTools > * {
+  flex: 1 1 auto;
+  min-height: 44px;
 }
 #changes article {
   display: grid;

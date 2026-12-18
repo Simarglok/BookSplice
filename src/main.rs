@@ -273,7 +273,16 @@ impl App {
             - if self.book.tracks.is_empty() { 0. } else { 52. }
             - 36.)
             .clamp(70., 215.);
-        let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+        // The box takes the cover's proportions; square until one is set.
+        let ratio = self.cover.as_ref().map_or(1., |t| {
+            let [w, th] = t.size();
+            (w as f32 / th.max(1) as f32).clamp(0.5, 2.)
+        });
+        let full = ui.available_width();
+        let w = (h * ratio).min(full);
+        let (row, _) = ui.allocate_exact_size(vec2(full, w / ratio), Sense::hover());
+        let r = Rect::from_center_size(row.center(), vec2(w, w / ratio));
+        let response = ui.interact(r, ui.id().with("cover"), Sense::click());
         let p = ui.painter();
         p.rect_filled(r, 12., if self.cover.is_some() { INK } else { PALE });
         if let Some(tex) = &self.cover {
