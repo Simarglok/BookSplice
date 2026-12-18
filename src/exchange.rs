@@ -564,6 +564,13 @@ impl Exchange {
             .filter(|&p| !done(self.states.get(&self.layout[p - 1].0)))
             .collect()
     }
+    // A follow-up skips tracks whose suggestion still waits for review.
+    fn to_ask(&self) -> Vec<usize> {
+        self.unfinished()
+            .into_iter()
+            .filter(|&p| self.states.get(&self.layout[p - 1].0) != Some(&State::Review))
+            .collect()
+    }
     fn summary(&self) -> String {
         let count = |s| self.states.values().filter(|x| **x == s).count();
         let pending = self.layout.len() - self.states.len();
@@ -888,6 +895,17 @@ impl Exchange {
                             self.states.insert(k.clone(), State::Renamed);
                         }
                     }
+                    // Suggestions left unselected count as declined, so a
+                    // follow-up can ask for those tracks again.
+                    for ch in self.request["chapters"].as_array().into_iter().flatten() {
+                        if let Some(id) = ch["id"].as_str() {
+                            if self.states.get(id) == Some(&State::Review)
+                                && !edits.iter().any(|(k, _, _)| k == id)
+                            {
+                                self.states.insert(id.to_string(), State::Missing);
+                            }
+                        }
+                    }
                     self.undo.push(edits);
                     if !self.queue.is_empty() || self.pending.is_some() {
                         continuing = true;
@@ -921,7 +939,7 @@ impl Exchange {
                 }
                 // Received parts must be reviewed or skipped before the layout changes.
                 if !changed && self.pending.is_none() && self.queue.is_empty() {
-                    let open = self.unfinished();
+                    let open = self.to_ask();
                     if !self.states.is_empty() && !open.is_empty()
                         && ui.button(format!("{} ({})", tr!("Дозапросить оставшиеся", "Request remaining"), open.len())).clicked()
                     {

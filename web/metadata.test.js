@@ -330,7 +330,7 @@ test("shared evidence, duplicates, invalid URLs and stale replies", () => {
   assert.equal(result.changes[0].source, payload.trackSource);
 });
 
-import { paginate, halve, record, progress, summary } from "./metadata.js";
+import { paginate, halve, record, progress, summary, decline } from "./metadata.js";
 test("follow-up and split parts keep global positions and fail closed", () => {
   const q = longBook(106);
   // 82 of 106 answered. The follow-up lists the 24 open positions.
@@ -346,6 +346,17 @@ test("follow-up and split parts keep global positions and fail closed", () => {
   const p = progress(q.chapters, states);
   assert.equal(p.review, 82);
   assert.equal(p.missing, 24);
+  // Suggestions awaiting review are not requested again.
+  assert.equal(p.ask.length, 24);
+  assert.equal(p.ask[0], 83);
+  // Unselected suggestions are declined on Apply and can be requested again.
+  const after = decline(
+    { ...states },
+    q,
+    new Set(answered.slice(0, 81).map((c) => c.id)),
+  );
+  assert.equal(after[answered[81].id], "missing");
+  assert.equal(after[answered[0].id], "review");
   for (const c of answered.slice(0, 80)) states[c.id] = "renamed";
   const open = progress(q.chapters, states).open;
   assert.deepEqual(open, [
