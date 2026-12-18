@@ -1,7 +1,9 @@
-## BookSplice 0.4.0 Beta 17
+## BookSplice 0.4.0 Beta 18
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Desktop: the cover search window now grows to show whole covers instead of a thin strip.
+- Desktop: if ChatGPT says BookSplice tools are unavailable, the chat is not running in Codex, for example because the Codex usage limit is reached. The window now says so and points to the exchange without the plugin, which works in any ChatGPT chat.
 - Finding metadata with ChatGPT is marked **Experimental**: suggestions can be incomplete or wrong, so check each one before applying.
 - Web: the metadata window now shows three steps, Request, Reply and Review, and opens the one you need: the request first, the reply after you copy or open it in ChatGPT, the review once a reply is read. Any step can still be opened by hand. Request remaining, Undo and New request stay at the bottom.
 - Web: chapter titles with characters outside basic Latin (Cyrillic, “•”, curly quotes) now show correctly in Apple Books and other AVFoundation players. Earlier web-built M4B files marked chapter text with the wrong encoding, so such titles appeared garbled, for example “,Ä¢” instead of “•”. Rebuild those books to fix them. Desktop-built files were not affected.
@@ -46,6 +48,10 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+Компьютер: окно поиска обложки теперь вырастает и показывает обложки целиком, а не узкой полосой.
+
+Компьютер: если ChatGPT отвечает, что инструменты BookSplice недоступны, чат идёт не в Codex — например, исчерпан лимит Codex. Окно теперь говорит об этом и предлагает обмен без плагина, который работает в любом чате ChatGPT.
 
 Поиск метаданных через ChatGPT помечен как **эксперимент**: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением.
 

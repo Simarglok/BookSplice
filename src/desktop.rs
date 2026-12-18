@@ -283,6 +283,9 @@ impl Pending {
             return;
         }
         ui.label(tr!("ChatGPT ещё не получил запрос. Если черновик не появился, повторите переход, откройте панель плагина или используйте обмен без плагина ниже.","ChatGPT has not received the request yet. If no draft appeared, retry, open the plugin panel or use the exchange without the plugin below."));
+        // Seen with ChatGPT 26.1215: when the Codex usage limit is reached the
+        // draft runs as an ordinary chat, which has no local plugins.
+        ui.label(eframe::egui::RichText::new(tr!("Если ChatGPT ответил, что инструменты BookSplice недоступны, чат идёт не в Codex — например, исчерпан лимит Codex. Тогда используйте обмен без плагина: он работает в любом чате ChatGPT.","If ChatGPT replied that BookSplice tools are unavailable, the chat is not running in Codex, for example because the Codex usage limit is reached. Use the exchange without the plugin: it works in any ChatGPT chat.")).color(crate::theme::MUTED));
         ui.horizontal_wrapped(|ui| {
             for (label, route) in [
                 (tr!("Повторить переход", "Retry new chat"), Retry::Direct),

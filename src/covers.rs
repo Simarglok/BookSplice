@@ -736,8 +736,14 @@ impl Search {
         }
         let mut choice = None;
         let mut more = false;
+        // The modal sizes itself from the previous frame: while results load it
+        // is short, and a plain ScrollArea would keep only the space left below
+        // it. Reserve room for the covers so the dialog grows to show them.
+        let height = (ctx.screen_rect().height() - 330.).max(150.);
+        let rows = groups.len().div_ceil(4) as f32;
         ScrollArea::vertical()
-            .max_height((ctx.screen_rect().height() - 330.).max(150.))
+            .max_height(height)
+            .min_scrolled_height(height.min(rows * 290. + 50.))
             .show(ui, |ui| {
                 for (n, group) in groups.chunks(4).enumerate() {
                     ui.push_id(n, |ui| {
