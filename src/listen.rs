@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 use crate::media::Book;
 
@@ -49,15 +50,26 @@ pub fn starts(b: &Book, layout: &[(String, f64, String)]) -> Vec<(String, PathBu
 }
 
 /// Text heard at the start of each chapter, by chapter id.
+// Shown as a progress bar: first the openings are cut, then recognised.
+#[derive(Default)]
+pub struct Progress {
+    pub done: AtomicUsize,
+    pub total: AtomicUsize,
+    pub recognising: AtomicBool,
+}
+
 pub fn listen(
     language: &str,
     starts: Vec<(String, PathBuf, f64, f64)>,
+    progress: &Progress,
 ) -> Result<BTreeMap<String, String>, String> {
     let helper = helper().ok_or("BookSpliceListen")?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut ids = vec![];
     let mut files = vec![];
+    progress.total.store(starts.len(), Relaxed);
     for (id, path, at, len) in starts {
+        progress.done.fetch_add(1, Relaxed);
         let out = dir.path().join(format!("{}.wav", files.len()));
         if crate::media::excerpt(&path, at, len, &out).is_ok() {
             ids.push(id);
@@ -71,6 +83,9 @@ pub fn listen(
         )
         .into());
     }
+    progress.total.store(files.len(), Relaxed);
+    progress.done.store(0, Relaxed);
+    progress.recognising.store(true, Relaxed);
     let language = if language.is_empty() { "en" } else { language };
     let mut child = Command::new(helper)
         .arg(language)
@@ -86,6 +101,9 @@ pub fn listen(
         let Some((i, text)) = line.split_once('\t') else {
             continue;
         };
+        if let Ok(i) = i.parse::<usize>() {
+            progress.done.fetch_max(i + 1, Relaxed);
+        }
         if let (Ok(i), false) = (i.parse::<usize>(), text.trim().is_empty()) {
             if let Some(id) = ids.get(i) {
                 heard.insert(id.clone(), text.trim().to_string());
@@ -127,7 +145,7 @@ fn live_listen() {
     }
     let lens: Vec<f64> = b.tracks.iter().map(|t| t.seconds).collect();
     let layout = crate::media::chapter_list(&b, &lens);
-    let heard = listen("ru", starts(&b, &layout)).unwrap();
+    let heard = listen("ru", starts(&b, &layout), &Progress::default()).unwrap();
     println!("{heard:#?}");
     assert_eq!(heard.len(), layout.len());
 }

@@ -10,6 +10,10 @@ let browser;
 try {
   browser = await chromium.launch({ channel: "chrome" });
   const p = await browser.newPage();
+  // The catalog search runs when the metadata window opens. Keep it offline.
+  await p.route(/musicbrainz\.org|api\.audnex\.us/, (r) =>
+    r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"releases":[]}' }),
+  );
   p.setDefaultTimeout(5000);
   const url = "http://127.0.0.1:" + server.address().port;
   await p.goto(url);

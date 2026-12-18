@@ -121,9 +121,12 @@ export function exchange({ tracks, editable, render, tr, duration }) {
   ])
     $(id).addEventListener("toggle", () => $(id).open && place(k));
   function stepTitles() {
-    $("requestStep").textContent =
-      say("Request", "Запрос") +
-      (request ? " · " + say("tracks ", "дорожки ") + range(request) : "");
+    $("requestStep").replaceChildren(
+      say("Ask ChatGPT", "Спросить ChatGPT") +
+        (request ? " · " + say("tracks ", "дорожки ") + range(request) : "") +
+        " ",
+      badge(),
+    );
     $("replyStep").textContent = say("Reply", "Ответ");
     $("reviewStep").textContent =
       say("Review", "Проверка") +
@@ -143,12 +146,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
   }
   function sync(busy) {
     $("lookup").hidden = !tracks().length || !!busy;
-    $("lookup").replaceChildren(
-      say("Find metadata with ChatGPT", "Найти метаданные через ChatGPT") +
-        (history.length ? " ✓" : "") +
-        " ",
-      badge(),
-    );
+    $("lookup").textContent =
+      say("Find metadata", "Найти метаданные") + (history.length ? " ✓" : "");
   }
   function forget() {
     try {
@@ -265,7 +264,6 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     $("pager").hidden = pages.length < 2;
     $("previous").disabled = !batch;
     $("next").disabled = !pages[batch + 1];
-    $("splitBatch").hidden = request.chapters.length < 2;
     // Later parts can go to the chat that already has the instructions.
     $("copyContinue").hidden = !batch && !session.groups;
     $("batch").textContent =
@@ -392,10 +390,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
           },
         };
     }
-    $("exchangeTitle").replaceChildren(
-      say("Find metadata with ChatGPT", "Найти метаданные через ChatGPT") + " ",
-      badge(),
-    );
+    $("exchangeTitle").textContent = say("Find metadata", "Найти метаданные");
     $("instructions").textContent = say(
       "Suggestions can be incomplete or wrong. Check each one before applying.",
       "Предложения могут быть неполными или ошибочными. Проверяйте каждое перед применением.",
@@ -407,8 +402,12 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     $("aboutSteps").replaceChildren(
       ...[
         say(
-          "Send to ChatGPT opens a chat with the request: book fields, track durations and titles.",
-          "«Отправить в ChatGPT» открывает чат с запросом: поля книги, длительности и названия дорожек.",
+          "BookSplice first looks for the edition in Audible and MusicBrainz and matches chapters by duration.",
+          "Сначала BookSplice ищет издание в Audible и MusicBrainz и сопоставляет главы по длительности.",
+        ),
+        say(
+          "If nothing fits, Send to ChatGPT opens a chat with the request: book fields, track durations and titles.",
+          "Если ничего не подошло, «Отправить в ChatGPT» открывает чат с запросом: поля книги, длительности и названия дорожек.",
         ),
         say(
           "Copy the JSON reply from ChatGPT and paste it in step 2.",
@@ -425,8 +424,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       }),
     );
     $("aboutPrivacy").textContent = say(
-      "Audio and artwork stay on this device. The request travels in a ChatGPT link and may be sent at once and kept in chat history. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
-      "Аудио и обложка остаются на устройстве. Запрос передаётся в ссылке ChatGPT: он может отправиться сразу и сохраниться в истории чата. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
+      "Audio and artwork stay on this device. The request travels in a ChatGPT link and may be sent at once and kept in chat history. The catalog search sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
+      "Аудио и обложка остаются на устройстве. Запрос передаётся в ссылке ChatGPT: он может отправиться сразу и сохраниться в истории чата. Поиск по каталогам отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
     );
     $("settingsTitle").textContent = say(
       "Request settings and text",
@@ -442,10 +441,9 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       ["applyChanges", "Apply selected", "Применить выбранное"],
       ["undoChanges", "Undo", "Отменить правки"],
       ["forget", "New request", "Новый запрос"],
-      ["splitBatch", "Split part", "Разделить часть"],
-      ["copyContinue", "Copy for same chat", "Для того же чата"],
+        ["copyContinue", "Copy for same chat", "Для того же чата"],
       ["pasteResponse", "Paste from clipboard", "Вставить из буфера"],
-      ["direct", "Find without ChatGPT", "Найти без ChatGPT"],
+      ["direct", "Search Audible and MusicBrainz", "Искать в Audible и MusicBrainz"],
     ])
       $(id).textContent = say(en, ru);
     input.placeholder = say("Paste ChatGPT reply", "Вставьте ответ ChatGPT");
@@ -475,6 +473,9 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     input.value = previous;
     dialog.showModal();
     dialog.scrollTop = 0;
+    // Catalog search first; ChatGPT is the fallback when it finds nothing.
+    if (!history.length && !Object.keys(states).length && !input.value.trim())
+      direct(null, $("direct"), true);
   };
   $("closeExchange").onclick = () => dialog.close();
   $("forget").onclick = () => {
@@ -495,22 +496,22 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     build();
   };
   // A new request id makes replies to the previous layout fail closed.
-  $("splitBatch").onclick = () => {
+  // A reply cut off by ChatGPT's length limit means the request was too
+  // large: halve the part and ask again. There is no manual control.
+  function split() {
     const groups = halve(pages, batch);
-    if (!groups) return;
+    if (!groups) return false;
     session.groups = groups;
     session.request = uid();
+    input.value = "";
     build();
-    feedback.textContent = [
-      say(
-        "Part split. Send the new request for " + range(request) + ".",
-        "Часть разделена. Отправьте новый запрос для " + range(request) + ".",
-      ),
-      feedback.textContent,
-    ]
-      .filter(Boolean)
-      .join(" ");
-  };
+    step("request");
+    feedback.textContent = say(
+      "ChatGPT's reply was cut off: the request was too long. BookSplice split it into smaller parts. Send the new request for tracks " + range(request) + ".",
+      "Ответ ChatGPT оборвался: запрос был слишком длинным. BookSplice разделил его на части поменьше. Отправьте новый запрос для дорожек " + range(request) + ".",
+    );
+    return true;
+  }
   $("gaps").onclick = () => {
     const open = progress(layout, states).ask;
     if (!open.length) return;
@@ -609,13 +610,14 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       };
       feedback.append(" ", use);
     }
-    if (error?.broken && request?.chapters.length > 1)
-      feedback.textContent +=
-        " " +
-        say(
-          "If the reply was cut off, use Split part and send the smaller request.",
-          "Если ответ оборвался, нажмите «Разделить часть» и отправьте запрос меньшего размера.",
-        );
+    // Only a reply that got as far as its changes was cut off for length.
+    if (
+      error?.broken &&
+      request?.chapters.length > 1 &&
+      /"changes"/.test(input.value)
+    )
+      return split();
+    return false;
   };
   input.oninput = reset;
   $("loadResponse").onclick = () => $("responseFile").click();
@@ -648,8 +650,15 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     feedback.append(el);
   }
   const hours = (s) => duration(Math.round(s));
-  async function direct(r, button) {
-    const label = button.textContent;
+  async function direct(r, button, auto = false) {
+    const label = button.textContent,
+      asked = session?.request;
+    if (auto)
+      say2(
+        "info",
+        "Searching Audible and MusicBrainz…",
+        "Ищем издание в Audible и MusicBrainz…",
+      );
     button.disabled = true;
     button.textContent = say("Searching…", "Поиск…");
     const seconds = layout.map((c) => c.seconds),
@@ -689,7 +698,13 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         mb = null;
       }
     }
-    if (!edition && !mb && !asin) {
+    // Results of the automatic search are dropped once the user moved on.
+    if (auto && (asked !== session?.request || rows.length || input.value.trim())) {
+      button.disabled = false;
+      button.textContent = label;
+      return;
+    }
+    if (!edition && !mb && !asin && !auto) {
       const typed = window.prompt(
         say(
           "Nothing found automatically. Enter the Audible ASIN or a link to the Audible page of this edition.",
@@ -717,8 +732,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       for (const m of messages) say2(...m);
       return say2(
         "warning",
-        "No edition with matching durations was found. Use the ChatGPT request.",
-        "Издание с подходящими длительностями не найдено. Воспользуйтесь запросом к ChatGPT.",
+        "Audible and MusicBrainz have no edition with matching durations. Ask ChatGPT below.",
+        "В Audible и MusicBrainz нет издания с подходящими длительностями. Спросите ChatGPT ниже.",
       );
     }
     const ids = new Set(found.map((c) => c.id));
@@ -938,8 +953,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       stepTitles();
       step("review");
     } catch (error) {
-      invalid(error);
-      step("reply");
+      if (!invalid(error)) step("reply");
     }
   }
   function range(q) {

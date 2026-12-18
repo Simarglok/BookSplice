@@ -244,6 +244,11 @@ pub struct Exchange {
     found: Option<String>,
     // Experiment: words heard at the start of each chapter, by chapter id.
     heard: BTreeMap<String, String>,
+    listening: Option<std::sync::Arc<crate::listen::Progress>>,
+    // The catalog search runs once when a new book's window opens.
+    auto: bool,
+    // The user asked for ChatGPT after reviewing catalog results.
+    ask: bool,
 }
 enum Found {
     Direct(Box<crate::sources::Direct>),
@@ -586,6 +591,10 @@ impl Exchange {
         if self.layout.is_empty() {
             self.start(b)
         }
+        // Catalogs first; ChatGPT is the fallback when they find nothing.
+        if std::mem::take(&mut self.auto) && self.result.is_none() && self.lookup.is_none() {
+            self.look(b, false)
+        }
     }
     fn start(&mut self, b: &Book) {
         self.layout =
@@ -609,7 +618,9 @@ impl Exchange {
         self.states.clear();
         self.queue.clear();
         self.chained = false;
-        self.build(b, true)
+        self.ask = false;
+        self.build(b, true);
+        self.auto = true;
     }
     fn pages(&self) -> Vec<Vec<usize>> {
         pages(self.layout.len(), self.groups.as_ref())
@@ -908,8 +919,8 @@ impl Exchange {
         let mut messages = d.messages;
         if found.is_empty() {
             messages.push(tr!(
-                "Издание с подходящими длительностями не найдено. Воспользуйтесь запросом к ChatGPT.",
-                "No edition with matching durations was found. Use the ChatGPT request."
+                "В Audible и MusicBrainz нет издания с подходящими длительностями. Спросите ChatGPT ниже.",
+                "Audible and MusicBrainz have no edition with matching durations. Ask ChatGPT below."
             ).into());
             self.found = Some(messages.join(" "));
             return;
@@ -968,8 +979,12 @@ impl Exchange {
             .unwrap_or("")
             .to_string();
         let starts = crate::listen::starts(b, &self.layout);
+        let progress = std::sync::Arc::new(crate::listen::Progress::default());
+        self.listening = Some(progress.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(Found::Heard(crate::listen::listen(&language, starts)));
+            let _ = tx.send(Found::Heard(crate::listen::listen(
+                &language, starts, &progress,
+            )));
         });
         self.lookup = Some(rx);
         self.found = None;
@@ -1055,6 +1070,7 @@ impl Exchange {
             match rx.try_recv() {
                 Ok(found) => {
                     self.lookup = None;
+                    self.listening = None;
                     match found {
                         Found::Direct(d) => self.use_direct(b, *d),
                         Found::Litres(text) => self.found = Some(text),
@@ -1073,7 +1089,10 @@ impl Exchange {
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(200))
                 }
-                Err(TryRecvError::Disconnected) => self.lookup = None,
+                Err(TryRecvError::Disconnected) => {
+                    self.lookup = None;
+                    self.listening = None;
+                }
             }
         }
         let mut open = true;
@@ -1087,7 +1106,7 @@ impl Exchange {
         let modal = dialog.show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() * 0.92).min(880.) - 40.);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tr!("Метаданные через ChatGPT · эксперимент", "Metadata with ChatGPT · experimental")).font(serif(26.)));
+                ui.label(RichText::new(tr!("Найти метаданные", "Find metadata")).font(serif(26.)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("×").clicked() {
                         open = false
@@ -1095,8 +1114,8 @@ impl Exchange {
                 });
             });
             ui.label(RichText::new(tr!(
-                "Экспериментальная функция: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением.",
-                "Experimental: suggestions can be incomplete or wrong, so check every one before applying."
+                "Предложения могут быть неполными или ошибочными. Проверяйте каждое перед применением.",
+                "Suggestions can be incomplete or wrong. Check each one before applying."
             )).color(MUTED));
             ui.separator();
             if let Some(p) = &mut self.pending {
@@ -1137,6 +1156,27 @@ impl Exchange {
             let more=self.batch+1<page_count;
             let part:Vec<usize>=self.request["chapters"].as_array().into_iter().flatten().filter_map(|c|c["position"].as_u64()).map(|p|p as usize).collect();
             ui.label(self.summary());
+            if self.lookup.is_some() {
+                if let Some(p) = &self.listening {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let (done, total) = (p.done.load(Relaxed), p.total.load(Relaxed).max(1));
+                    let text = if p.recognising.load(Relaxed) {
+                        if done == 0 {
+                            tr!("Распознаю речь… При первом запуске macOS может скачивать модель", "Recognising speech… On first use macOS may download the model").to_string()
+                        } else {
+                            crate::trf!("Распознано глав: {} из {}", "Recognised {} of {} chapters", done, total)
+                        }
+                    } else {
+                        crate::trf!("Вырезаю начало глав: {} из {}", "Cutting chapter openings: {} of {}", done, total)
+                    };
+                    ui.add(ProgressBar::new(done as f32 / total as f32).text(text).animate(true));
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(tr!("Ищем издание в Audible и MusicBrainz…", "Searching Audible and MusicBrainz…"));
+                    });
+                }
+            }
             ui.horizontal_wrapped(|ui|{
              ui.label(format!("{} {} / {}",tr!("Дорожки","Tracks"),ranges(&part,8),self.layout.len()));
              if let Some(r)=&mut self.result {
@@ -1155,66 +1195,91 @@ impl Exchange {
             let scroll = ScrollArea::vertical().id_salt((self.batch,self.result.is_some())).max_height(ctx.screen_rect().height() * 0.86 - 205.).auto_shrink([false, true]);
             scroll.show(ui, |ui| {
                 if self.result.is_none() {
-                    let ready = ui.add_enabled_ui(self.pending.is_none(), |ui| self.installer.show(ui)).inner;
-                    ui.separator();
-                    ui.label(tr!("Выберите данные для поиска. В новом чате проверьте черновик и нажмите «Отправить». Аудиофайлы остаются на устройстве.", "Choose what to share. Review the draft in the new chat and press Send. Audio stays on this device."));
-                    ui.add_enabled_ui(self.pending.is_none(), |ui| {
-                        let mut rebuild = false;
-                        ui.horizontal_wrapped(|ui| {
-                            for (flag, label) in self.flags.iter_mut().zip([tr!("Название", "Title"), tr!("Автор", "Author"), tr!("Чтец", "Narrator"), tr!("Длительность", "Duration"), tr!("Издание", "Edition"), tr!("Главы", "Chapters"), tr!("Имена файлов", "File names")]) {
-                                rebuild |= ui.checkbox(flag, label).changed()
-                            }
-                        });
-                        if rebuild {
-                            self.build(b, true)
-                        }
-
-                        let preview = self.request["book"].as_object().unwrap().values().filter_map(Value::as_str).collect::<Vec<_>>().join(" · ");
-                        if !preview.is_empty() {
-                            ui.label(RichText::new(preview).font(bold(15.)));
-                        }
-                        ui.collapsing(tr!("Данные запроса", "Request details"), |ui| {
-                            ui.add(TextEdit::multiline(&mut self.prompt.as_str()).desired_width(f32::INFINITY));
-                        });
-                    });
-                    if self.pending.is_none() && ui.add_enabled(ready, action(tr!("Открыть в ChatGPT ↗", "Open in ChatGPT ↗"), true)).clicked() {
-                        let requests = self.all_requests(b);
-                        self.error = false;
-                        self.problem = None;
-                        self.result = None;
-                        self.queue.clear();
-                        self.chained = true;
-                        self.pending = Some(crate::desktop::Pending::start(requests, ctx.clone()));
+                    if let Some(found) = &self.found {
+                        ui.label(found);
                     }
-                    if self.pending.is_none() && page_count > 1 {
-                        ui.label(RichText::new(format!("{} {page_count}. {}", tr!("Частей:", "Parts:"), tr!("ChatGPT обработает их в одном чате и дозапросит пропуски.", "ChatGPT handles them in one chat and follows up on missing tracks."))).color(MUTED));
+                    let force = self.ask || self.pending.is_some() || self.problem.is_some() || self.error
+                        || !self.states.is_empty() || (self.lookup.is_none() && self.found.is_some());
+                    let mut header = CollapsingHeader::new(RichText::new(tr!("Спросить ChatGPT · эксперимент", "Ask ChatGPT · experimental")).font(bold(15.)))
+                        .id_salt("chatgpt")
+                        .default_open(force);
+                    if force {
+                        header = header.open(Some(true));
                     }
-                    let manual_open = self.problem.is_some() || !ready;
-                    CollapsingHeader::new(tr!("Без плагина: скопировать запрос и вставить ответ", "Without the plugin: copy the request and paste the reply"))
-                        .default_open(manual_open)
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(tr!("Вставьте запрос в любой чат ChatGPT, затем вставьте сюда ответ JSON. Обрабатывается текущая часть.", "Paste the request into any ChatGPT chat, then paste the JSON reply here. Covers the current part.")).color(MUTED));
+                    header.show(ui, |ui| {
+                        let ready = ui.add_enabled_ui(self.pending.is_none(), |ui| self.installer.show(ui)).inner;
+                        ui.separator();
+                        ui.label(tr!("Выберите данные для поиска. В новом чате проверьте черновик и нажмите «Отправить». Аудиофайлы остаются на устройстве.", "Choose what to share. Review the draft in the new chat and press Send. Audio stays on this device."));
+                        ui.add_enabled_ui(self.pending.is_none(), |ui| {
+                            let mut rebuild = false;
                             ui.horizontal_wrapped(|ui| {
-                                if ui.button(tr!("Скопировать запрос", "Copy request")).clicked() {
-                                    ui.ctx().copy_text(crate::prompt::prompt(&self.request, crate::language::ru()));
+                                for (flag, label) in self.flags.iter_mut().zip([tr!("Название", "Title"), tr!("Автор", "Author"), tr!("Чтец", "Narrator"), tr!("Длительность", "Duration"), tr!("Издание", "Edition"), tr!("Главы", "Chapters"), tr!("Имена файлов", "File names")]) {
+                                    rebuild |= ui.checkbox(flag, label).changed()
                                 }
                             });
-                            ui.add(TextEdit::multiline(&mut self.manual).hint_text(tr!("Ответ ChatGPT", "ChatGPT reply")).desired_rows(4).desired_width(f32::INFINITY));
-                            if ui.add_enabled(!self.manual.trim().is_empty() && self.pending.is_none(), Button::new(tr!("Сравнить", "Preview"))).clicked() {
-                                self.problem = None;
-                                self.chained = false;
-                                self.paste(b);
+                            if rebuild {
+                                self.build(b, true)
                             }
+
+                            let preview = self.request["book"].as_object().unwrap().values().filter_map(Value::as_str).collect::<Vec<_>>().join(" · ");
+                            if !preview.is_empty() {
+                                ui.label(RichText::new(preview).font(bold(15.)));
+                            }
+                            ui.collapsing(tr!("Данные запроса", "Request details"), |ui| {
+                                ui.add(TextEdit::multiline(&mut self.prompt.as_str()).desired_width(f32::INFINITY));
+                            });
                         });
-                    if let Some(problem) = self.problem {
-                        ui.colored_label(Color32::DARK_RED,problem);
-                    }
-                    if self.error {
-                        ui.colored_label(Color32::DARK_RED,tr!("Неверный или неполный ответ. Повторите поиск.", "Invalid or incomplete reply. Try again."));
-                        if part.len()>1 {
-                            ui.label(tr!("Если ответ оборвался, нажмите «Разделить часть» и отправьте запрос меньшего размера.","If the reply was cut off, use Split part and send the smaller request."));
+                        if self.pending.is_none() && ui.add_enabled(ready, action(tr!("Открыть в ChatGPT ↗", "Open in ChatGPT ↗"), true)).clicked() {
+                            let requests = self.all_requests(b);
+                            self.error = false;
+                            self.problem = None;
+                            self.result = None;
+                            self.queue.clear();
+                            self.chained = true;
+                            self.pending = Some(crate::desktop::Pending::start(requests, ctx.clone()));
                         }
-                    }
+                        if self.pending.is_none() && page_count > 1 {
+                            ui.label(RichText::new(format!("{} {page_count}. {}", tr!("Частей:", "Parts:"), tr!("ChatGPT обработает их в одном чате и дозапросит пропуски.", "ChatGPT handles them in one chat and follows up on missing tracks."))).color(MUTED));
+                        }
+                        let manual_open = self.problem.is_some() || !ready;
+                        CollapsingHeader::new(tr!("Без плагина: скопировать запрос и вставить ответ", "Without the plugin: copy the request and paste the reply"))
+                            .default_open(manual_open)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(tr!("Вставьте запрос в любой чат ChatGPT, затем вставьте сюда ответ JSON. Обрабатывается текущая часть.", "Paste the request into any ChatGPT chat, then paste the JSON reply here. Covers the current part.")).color(MUTED));
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.button(tr!("Скопировать запрос", "Copy request")).clicked() {
+                                        ui.ctx().copy_text(crate::prompt::prompt(&self.request, crate::language::ru()));
+                                    }
+                                });
+                                ui.add(TextEdit::multiline(&mut self.manual).hint_text(tr!("Ответ ChatGPT", "ChatGPT reply")).desired_rows(4).desired_width(f32::INFINITY));
+                                if ui.add_enabled(!self.manual.trim().is_empty() && self.pending.is_none(), Button::new(tr!("Сравнить", "Preview"))).clicked() {
+                                    self.problem = None;
+                                    self.chained = false;
+                                    self.paste(b);
+                                    // A reply cut off for length means the request
+                                    // was too large: halve the part and ask again.
+                                    let cut = serde_json::from_str::<Value>(self.manual.trim()).err().is_some_and(|e| e.is_eof())
+                                        && self.manual.contains("\"changes\"");
+                                    if self.error && cut && part.len() > 1 {
+                                        if let Some(groups) = halve(&self.pages(), self.batch) {
+                                            let batch = self.batch;
+                                            self.regroup(b, groups, batch);
+                                            self.manual.clear();
+                                            self.found = Some(tr!(
+                                                "Ответ ChatGPT оборвался: запрос был слишком длинным. BookSplice разделил его на части поменьше — скопируйте новый запрос.",
+                                                "ChatGPT's reply was cut off: the request was too long. BookSplice split it into smaller parts. Copy the new request."
+                                            ).into());
+                                        }
+                                    }
+                                }
+                            });
+                        if let Some(problem) = self.problem {
+                            ui.colored_label(Color32::DARK_RED,problem);
+                        }
+                        if self.error {
+                            ui.colored_label(Color32::DARK_RED,tr!("Неверный или неполный ответ. Повторите поиск.", "Invalid or incomplete reply. Try again."));
+                        }
+                    });
                 } else if let Some(r) = &mut self.result {
                     let amber=Color32::from_rgb(146,64,0);
                     let green=Color32::from_rgb(0,100,71);
@@ -1362,14 +1427,15 @@ impl Exchange {
                 }
 
                 if ui.add_enabled(self.pending.is_none() && self.queue.is_empty(), action(tr!("Новый запрос", "New request"), false)).clicked() {
-                    self.start(b)
+                    self.start(b);
+                    self.auto = false;
                 }
                 // Received parts must be reviewed or skipped before the layout changes.
                 // Audible chapters with durations; LitRes confirms Russian editions.
                 if !changed && self.queue.is_empty() && self.request.is_object() {
                     let busy = self.lookup.is_some();
                     if ui
-                        .add_enabled(!busy, Button::new(tr!("Найти без ChatGPT", "Find without ChatGPT")))
+                        .add_enabled(!busy, Button::new(tr!("Искать в Audible и MusicBrainz", "Search Audible and MusicBrainz")))
                         .on_hover_text(tr!(
                             "Ищет издание Audible по ASIN из ответа или тегов, иначе в каталоге Audible по названию, автору и длительности, затем в MusicBrainz. Главы сопоставляются с дорожками по длительности.",
                             "Looks up the Audible edition by the ASIN from the reply or tags, otherwise in the Audible catalog by title, author and runtime, then in MusicBrainz. Chapters are matched to tracks by duration."
@@ -1397,8 +1463,20 @@ impl Exchange {
                     {
                         self.listen(b)
                     }
-                    if busy {
-                        ui.spinner();
+                    if self.result.is_some()
+                        && self.pending.is_none()
+                        && ui
+                            .add_enabled(!busy, Button::new(tr!("Спросить ChatGPT (эксперимент)", "Ask ChatGPT (experimental)")))
+                            .on_hover_text(tr!(
+                                "Если каталоги не нашли нужное издание. Невыбранные предложения будут закрыты.",
+                                "When the catalogs did not find the right edition. Unselected suggestions are closed."
+                            ))
+                            .clicked()
+                    {
+                        self.result = None;
+                        self.notice = None;
+                        self.found = None;
+                        self.ask = true;
                     }
                 }
                 if !changed && self.pending.is_none() && self.queue.is_empty() {
@@ -1407,11 +1485,6 @@ impl Exchange {
                         && ui.button(format!("{} ({})", tr!("Дозапросить оставшиеся", "Request remaining"), open.len())).clicked()
                     {
                         self.regroup(b, vec![open], 0);
-                    } else if part.len() > 1 && ui.button(tr!("Разделить часть", "Split part")).clicked() {
-                        if let Some(groups) = halve(&self.pages(), self.batch) {
-                            let batch = self.batch;
-                            self.regroup(b, groups, batch);
-                        }
                     }
                 }
                 if !changed && self.pending.is_none() && self.queue.is_empty() && page_count > 1 {

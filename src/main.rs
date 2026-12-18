@@ -358,14 +358,7 @@ impl App {
             && ui
                 .add_sized(
                     [ui.available_width(), 44.],
-                    action(
-                        crate::tr!(
-                            "Найти метаданные через ChatGPT (эксперимент)",
-                            "Find metadata with ChatGPT (experimental)"
-                        ),
-                        false,
-                    )
-                    .wrap(),
+                    action(crate::tr!("Найти метаданные", "Find metadata"), false).wrap(),
                 )
                 .clicked()
         {
@@ -800,20 +793,26 @@ impl eframe::App for App {
                 )
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
                     use language::Language;
-                    let before = language::current();
-                    let mut value = before;
-                    let system = crate::tr!("Системный", "System");
-                    let choice = match before {
-                        Language::System => system,
-                        Language::English => "English",
-                        Language::Russian => "Русский",
+                    // Show the language in use: the saved choice, otherwise
+                    // the system one.
+                    let before = if language::ru() {
+                        Language::Russian
+                    } else {
+                        Language::English
                     };
+                    let mut value = before;
+                    // Header controls share one height.
+                    ui.spacing_mut().interact_size.y = 34.;
+                    ui.spacing_mut().button_padding.y = 8.;
                     ui.add_enabled_ui(!busy, |ui| {
                         ComboBox::from_id_salt("ui-language")
-                            .width(125.)
-                            .selected_text(choice)
+                            .width(110.)
+                            .selected_text(if before == Language::Russian {
+                                "Русский"
+                            } else {
+                                "English"
+                            })
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut value, Language::System, system);
                                 ui.selectable_value(&mut value, Language::English, "English");
                                 ui.selectable_value(&mut value, Language::Russian, "Русский");
                             });

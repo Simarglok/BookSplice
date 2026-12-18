@@ -52,6 +52,10 @@ let b = await (wk ? webkit : chromium).launchPersistentContext(
       ? {}
       : { channel: "chrome", args: ["--disable-background-timer-throttling"] },
 );
+// The catalog search runs when the metadata window opens. Keep it offline.
+await b.route(/musicbrainz\.org|api\.audnex\.us/, (r) =>
+  r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"releases":[]}' }),
+);
 try {
   let p = await b.newPage({ viewport: { width: 1100, height: 800 } });
   // The metadata dialog shows one step at a time. Open a step like a user would.
@@ -217,6 +221,12 @@ try {
   const opened = () =>
     p.evaluate(() => [...document.querySelectorAll("#exchange .step")].filter((e) => e.open).map((e) => e.id));
   assert.deepEqual(await opened(), ["stepRequest"]);
+  // The catalog search runs first; ChatGPT is offered when it finds nothing.
+  await p.waitForFunction(() =>
+    /нет издания|no edition/i.test(document.querySelector("#feedback").textContent),
+  );
+  assert.equal((await p.innerText("#lookup")).trim(), "Найти метаданные");
+  assert.equal(await p.locator("#splitBatch").count(), 0);
   assert.equal(await p.getAttribute("#sendToChat", "class"), "primary");
   assert.match(await p.getAttribute("#sendToChat", "href"), /^https:\/\/chatgpt\.com\//);
   assert.equal(await p.locator("#saveRequest, #openChatApp").count(), 0);
@@ -501,23 +511,20 @@ try {
   assert.ok(await p.isVisible("#copyContinue"));
   await openStep("stepReply");
   assert.ok(await p.isVisible("#pasteResponse"));
-  // Split halves the part. Replies to the previous layout fail closed.
-  if (!(await p.locator("#requestSettings").evaluate((e) => e.open)))
-    await p.click("#requestSettings > summary");
-  await p.click("#splitBatch");
-  const half = await getRequest();
-  assert.deepEqual(half.positions ?? [half.first, half.last], [1, 2]);
-  assert.match(await p.innerText("#batch"), /^1 \/ 2/);
+  // A cut-off reply halves the part. Replies to the previous layout fail closed.
   await openStep("stepReply");
   await p.fill("#response",
     JSON.stringify({
+      changes: [[257, "Finale", 1]],
       ...followUp,
       count: 257,
-      changes: [[257, "Finale", 1]],
     }).slice(0, -40),
   );
   await p.click("#readResponse");
-  assert.match(await p.innerText("#feedback"), /Split part|Разделить часть/);
+  assert.match(await p.innerText("#feedback"), /split|раздел/i);
+  const half = await getRequest();
+  assert.deepEqual(half.positions ?? [half.first, half.last], [1, 2]);
+  assert.match(await p.innerText("#batch"), /^1 \/ 2/);
   const current = await getRequest();
   await p.click("#closeExchange");
   await p.fill("#author", "Local correction");

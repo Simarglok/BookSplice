@@ -1,7 +1,12 @@
-## BookSplice 0.4.0 Beta 24
+## BookSplice 0.4.0 Beta 25
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- **Find metadata** (web and desktop) replaces Find metadata with ChatGPT. Opening it searches Audible and MusicBrainz at once and matches chapters by duration. ChatGPT is the fallback: **Ask ChatGPT** opens when the catalogs find nothing, and the desktop app offers it after reviewing catalog results too. The ChatGPT part stays marked Experimental.
+- Split part is gone (web and desktop). When ChatGPT's reply is cut off because the request was too long, BookSplice halves the part itself and asks you to send the new, smaller request.
+- Desktop: **Listen to chapter openings** shows a progress bar: cutting the openings, then recognising them chapter by chapter. The first run notes that macOS may be downloading the speech model.
+- Language menu (web and desktop) shows the language in use, English or Русский, instead of System. Until you pick one it follows the system language.
+- Desktop: New book and the language menu have the same height.
 - Web: the metadata window opens with one line of caution. How it works and what is sent is under **How it works and what is sent**.
 - Web: request options and the request text are folded under **Request settings and text**, so step 1 is just Send to ChatGPT and Copy.
 - Progress in plain words (web and desktop): "Done 80 of 106 chapters · renamed: 70 · waiting for your review: 5 · not found by ChatGPT: 6", or "Request not sent yet" before the first request.
@@ -58,6 +63,16 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+«Найти метаданные» (веб и компьютер) вместо «Найти метаданные через ChatGPT». При открытии BookSplice сразу ищет издание в Audible и MusicBrainz и сопоставляет главы по длительности. ChatGPT — запасной вариант: «Спросить ChatGPT» раскрывается, если каталоги ничего не нашли, а на компьютере его можно вызвать и после проверки найденного. Часть с ChatGPT по-прежнему помечена как эксперимент.
+
+Кнопки «Разделить часть» больше нет (веб и компьютер). Если ответ ChatGPT оборвался из-за слишком длинного запроса, BookSplice сам делит часть пополам и просит отправить новый, меньший запрос.
+
+Компьютер: у «Послушать начало глав» появилась полоса прогресса: сначала вырезается начало глав, затем они распознаются по одной. При первом запуске показано, что macOS может скачивать модель речи.
+
+Меню языка (веб и компьютер) показывает используемый язык — English или Русский — вместо «Системный». Пока язык не выбран, он берётся из системы.
+
+Компьютер: «Новая книга» и меню языка одной высоты.
 
 Веб: окно метаданных начинается с одной строки-предупреждения. Порядок работы и что отправляется — под «Как это работает и что отправляется».
 
