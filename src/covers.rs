@@ -747,7 +747,7 @@ impl Search {
             .show(ui, |ui| {
                 for (n, group) in groups.chunks(4).enumerate() {
                     ui.push_id(n, |ui| {
-                        ui.columns(4, |cols| {
+                        crate::theme::columns(ui, 4, |cols| {
                             for (i, (index, list)) in group.iter().enumerate() {
                                 let c = &self.images[*index];
                                 let col = &mut cols[i];

@@ -1,7 +1,8 @@
-## BookSplice 0.4.0 Beta 18
+## BookSplice 0.4.0 Beta 19
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Desktop: wrapped text in the review table and the cover gallery is left-aligned. Long reasons no longer spread their letters across the column.
 - Desktop: the cover search window now grows to show whole covers instead of a thin strip.
 - Desktop: if ChatGPT says BookSplice tools are unavailable, the chat is not running in Codex, for example because the Codex usage limit is reached. The window now says so and points to the exchange without the plugin, which works in any ChatGPT chat.
 - Finding metadata with ChatGPT is marked **Experimental**: suggestions can be incomplete or wrong, so check each one before applying.
@@ -48,6 +49,8 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+Компьютер: перенесённый текст в таблице проверки и в галерее обложек выровнен по левому краю. Длинные обоснования больше не растягивают буквы на всю ширину колонки.
 
 Компьютер: окно поиска обложки теперь вырастает и показывает обложки целиком, а не узкой полосой.
 

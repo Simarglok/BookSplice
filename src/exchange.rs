@@ -1224,7 +1224,7 @@ impl Exchange {
                     if let Some(found)=&self.found{ui.label(found);}
                     if has_candidates {
                       ui.add_space(8.);
-                      ui.columns(3, |cols| {
+                      crate::theme::columns(ui, 3, |cols| {
                         for (col, text) in cols.iter_mut().zip([tr!("Сейчас", "Current"), tr!("Предложение", "Suggested"), tr!("Источник и обоснование", "Source and reason")]) {
                             col.label(RichText::new(text).font(bold(14.)).color(MUTED));
                         }
@@ -1245,7 +1245,7 @@ impl Exchange {
                         ui.separator();
 
                         ui.push_id(&c.id, |ui| {
-                            ui.columns(3, |cols| {
+                            crate::theme::columns(ui, 3, |cols| {
                                 cols[0].add_enabled_ui(allowed, |ui| {
                                     ui.checkbox(&mut c.selected, RichText::new(label).font(bold(14.)));
                                     ui.label(if old.is_empty() { "—" } else { old });

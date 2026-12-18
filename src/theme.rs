@@ -194,3 +194,58 @@ pub fn lock(p: &Painter, c: Pos2) {
     );
     p.line_segment([c + vec2(0., 2.), c + vec2(0., 4.)], s);
 }
+/// Like `Ui::columns`, but text is left-aligned. egui columns justify text,
+/// and justified egui text spreads the letters of every wrapped line.
+pub fn columns<R>(ui: &mut Ui, n: usize, add: impl FnOnce(&mut [Ui]) -> R) -> R {
+    let spacing = ui.spacing().item_spacing.x;
+    let width = (ui.available_width() - spacing * (n as f32 - 1.)) / n as f32;
+    let top_left = ui.cursor().min;
+    let bottom = ui.max_rect().bottom();
+    let mut cols: Vec<Ui> = (0..n)
+        .map(|i| {
+            let x = top_left.x + i as f32 * (width + spacing);
+            let rect = Rect::from_min_max(pos2(x, top_left.y), pos2(x + width, bottom));
+            let mut col = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::LEFT)),
+            );
+            col.set_width(width);
+            col
+        })
+        .collect();
+    let result = add(&mut cols);
+    let height = cols.iter().map(|c| c.min_size().y).fold(0., f32::max);
+    let used = cols
+        .iter()
+        .map(|c| c.min_rect().width())
+        .fold(width, f32::max);
+    let total = spacing * (n as f32 - 1.) + used * n as f32;
+    ui.advance_cursor_after_rect(Rect::from_min_size(
+        top_left,
+        vec2(ui.available_width().max(total), height),
+    ));
+    result
+}
+#[test]
+fn columns_keep_text_left_aligned() {
+    let ctx = Context::default();
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 400.))),
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| {
+        CentralPanel::default().show(ctx, |ui| {
+            let before = ui.cursor().min.y;
+            let text = "Audible chapter list for ASIN B00HWF0MHW, chapters 1–3 merged by duration.";
+            columns(ui, 3, |cols| {
+                for col in cols.iter_mut() {
+                    assert!(!col.layout().horizontal_justify());
+                    col.label(text);
+                }
+            });
+            // The row reserves the height of its tallest column.
+            assert!(ui.cursor().min.y > before + 20.);
+        });
+    });
+}
