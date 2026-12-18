@@ -41,7 +41,6 @@ const dict = {
   ],
   applyCover: ["Use cover", "Выбрать"],
   new: ["New book", "Новая книга"],
-  system: ["System", "Системный"],
   heading: ["Create an audiobook", "Создать аудиокнигу"],
   private: ["Your files stay on this device", "Файлы остаются на устройстве"],
   cover: ["Add cover", "Добавить обложку"],
@@ -145,11 +144,13 @@ const lossless = () =>
   tracks.every((t) => t.copy === tracks[0].copy);
 const storage = "beta-booksplice-language";
 try {
-  $("language").value = localStorage.getItem(storage) || "auto";
+  $("language").value = localStorage.getItem(storage) || "";
 } catch {}
+// Show the language in use: the saved choice, otherwise the system one.
+if (!["en", "ru"].includes($("language").value))
+  $("language").value = /^ru\b/i.test(navigator.language) ? "ru" : "en";
 function language() {
-  const v = $("language").value;
-  ru = v === "ru" || (v === "auto" && /^ru\b/i.test(navigator.language));
+  ru = $("language").value === "ru";
   document.documentElement.lang = ru ? "ru" : "en";
   for (const x of document.querySelectorAll("[data-t]"))
     x.textContent = tr(x.dataset.t);
