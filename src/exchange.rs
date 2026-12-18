@@ -1304,6 +1304,17 @@ impl Exchange {
                         }
                     }
                     self.undo.push(edits);
+                    // A ChatGPT search that never started has nothing left to
+                    // do once every track is done some other way, for example
+                    // with Find without ChatGPT. Stop it so the window closes.
+                    if self.queue.is_empty()
+                        && self.unfinished().is_empty()
+                        && self.pending.as_ref().is_some_and(|p| {
+                            matches!(p.stage, crate::desktop::Stage::Starting | crate::desktop::Stage::Waiting)
+                        })
+                    {
+                        self.pending = None;
+                    }
                     if !self.queue.is_empty() || self.pending.is_some() {
                         continuing = true;
                     } else if more && !self.chained {
