@@ -572,6 +572,61 @@ test("contents align one entry per track and never shift otherwise", () => {
   ])
     assert.throws(() => parse(JSON.stringify(bad), big));
 });
+test("contents skip credits or follow page numbers over the whole book", () => {
+  const whole = {
+    ...req,
+    count: 10,
+    book: { ...req.book, language: "en" },
+    chapters: Array.from({ length: 10 }, (_, i) => ({
+      id: "c" + i + "-0",
+      position: i + 1,
+      seconds: i === 0 || i === 9 ? 30 : 1000,
+      ...(i === 0 ? { name: "Opening Credits" } : {}),
+    })),
+  };
+  const head = {
+    v: 1,
+    request: req.request,
+    revision: req.revision,
+    batch: req.batch,
+    count: 10,
+    contentsSource: "https://example.org/contents",
+    changes: [],
+  };
+  const eight = Array.from({ length: 8 }, (_, i) => "Chapter " + (i + 1));
+  const credits = parse(JSON.stringify({ ...head, contents: eight }), whole);
+  assert.deepEqual(credits.changes.map((c) => c.position), [2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.equal(credits.changes[0].value, "Chapter 1");
+  assert.match(notices(credits, false), /Credits at the ends were skipped/);
+  const five = ["A", "B", "C", "D", "E"];
+  const pages = parse(
+    JSON.stringify({ ...head, contents: five, contentsPages: [1, 10, 40, 41, 70], contentsEnd: 100 }),
+    whole,
+  );
+  assert.deepEqual(
+    pages.changes.map((c) => [c.position, c.value]),
+    [
+      [2, "A … B"],
+      [3, "B (continued)"],
+      [4, "B (continued)"],
+      [5, "C … D"],
+      [6, "D (continued)"],
+      [7, "E"],
+      [8, "E (continued)"],
+      [9, "E (continued)"],
+    ],
+  );
+  assert.match(pages.changes[0].reason, /page numbers/);
+  assert.match(notices(pages, false), /estimated from page numbers/);
+  // Without page numbers, broken page numbers or part of the book: nothing.
+  for (const extra of [{}, { contentsPages: [1, 10, 5, 41, 70], contentsEnd: 100 }, { contentsPages: [1, 10, 40, 41, 70], contentsEnd: 70 }])
+    assert.equal(parse(JSON.stringify({ ...head, contents: five, ...extra }), whole).changes.length, 0);
+  const part = { ...whole, chapters: whole.chapters.slice(0, 5) };
+  assert.equal(
+    parse(JSON.stringify({ ...head, contents: five, contentsPages: [1, 10, 40, 41, 70], contentsEnd: 100 }), part).changes.length,
+    0,
+  );
+});
 test("asin is an optional Audible identifier", () => {
   assert.equal(parse(JSON.stringify({ ...good, asin: "B00HWF0MHW" }), req).asin, "B00HWF0MHW");
   for (const asin of ["b00hwf0mhw", "B00HWF0MH", 1234567890, "https://x.y"])

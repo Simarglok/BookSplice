@@ -4,6 +4,7 @@ mod desktop;
 mod exchange;
 mod install;
 mod language;
+mod listen;
 mod media;
 #[cfg(any(not(target_os = "macos"), test))]
 mod picker;

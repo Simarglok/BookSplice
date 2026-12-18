@@ -88,10 +88,20 @@ async function probe(file, needCover) {
           "book_author",
           "tope",
           "original_artist",
+          "asin",
+          "audible_asin",
+          "cdek",
         ].includes(k)
       )
         tags[k] = value;
     }
+    // Audible ASIN written by download tools; used only for Audible lookups.
+    const asin = [tags.asin, tags.audible_asin, tags.cdek]
+      .map((v) => String(v || "").trim().toUpperCase())
+      .find((v) => /^[A-Z0-9]{10}$/.test(v));
+    delete tags.asin;
+    delete tags.audible_asin;
+    delete tags.cdek;
     const [author, narrator] = await roles(tags, mp4);
     const seconds = part
       ? part.frames / part.rate
@@ -120,6 +130,7 @@ async function probe(file, needCover) {
         seriesNumber: c.seriesNumber,
         edition: c.edition,
       },
+      asin,
       album: c.album,
       artist: author || "",
       narrator: narrator || "",

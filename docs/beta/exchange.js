@@ -22,10 +22,12 @@ import {
 } from "./metadata.js";
 import {
   detectLanguage,
-  audibleRegion,
-  audibleChapters,
-  alignChapters,
+  audibleEdition,
+  audibleFields,
   audibleChanges,
+  alignedChanges,
+  musicbrainz,
+  releaseURL,
   validAsin,
 } from "./sources.js";
 const $ = (id) => document.getElementById(id);
@@ -69,7 +71,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     request,
     rows = [],
     states = {},
-    audibleUsed = null,
+    directUsed = null,
     generation = 0;
   const dialog = $("exchange"),
     input = $("response"),
@@ -334,8 +336,8 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     }
     $("exchangeTitle").textContent = $("lookup").textContent;
     $("instructions").textContent = say(
-      "Review the selected text. Open with request puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local.",
-      "Проверьте выбранные данные. «Открыть с запросом» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве.",
+      "Review the selected text. Open with request puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
+      "Проверьте выбранные данные. «Открыть с запросом» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
     );
     $("openChatApp").textContent = say(
       "Open app only ↗",
@@ -355,6 +357,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       ["splitBatch", "Split part", "Разделить часть"],
       ["copyContinue", "Copy for same chat", "Для того же чата"],
       ["pasteResponse", "Paste from clipboard", "Вставить из буфера"],
+      ["direct", "Find without ChatGPT", "Найти без ChatGPT"],
     ])
       $(id).textContent = say(en, ru);
     input.placeholder = say("Paste ChatGPT reply", "Вставьте ответ ChatGPT");
@@ -553,53 +556,95 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       invalid();
     }
   };
-  // Audible chapters with durations, aligned to this book's tracks, replace
-  // ChatGPT's chapter suggestions. Only the ASIN leaves the device.
+  // Search without ChatGPT: the Audible edition (ASIN from the reply, the
+  // file tags or the user) gives book fields and chapters with durations;
+  // otherwise a MusicBrainz audiobook release with the same track durations.
+  // Results replace ChatGPT's suggestions for the same fields and tracks.
   function say2(state, en, ru) {
     const el = document.createElement("span");
     el.dataset.state = state;
     el.textContent = say(en, ru);
     feedback.append(el);
   }
-  async function useAudible(r, button) {
+  const hours = (s) => duration(Math.round(s));
+  async function direct(r, button) {
+    const label = button.textContent;
     button.disabled = true;
-    button.textContent = say("Loading Audible chapters…", "Загрузка глав Audible…");
-    let region = audibleRegion(request.book?.language);
-    let list = await audibleChapters(r.asin, region);
-    for (const other of region === "us" ? ["uk", "ca", "au"] : []) {
-      if (list) break;
-      list = await audibleChapters(r.asin, other);
-      if (list) region = other;
+    button.textContent = say("Searching…", "Поиск…");
+    const seconds = layout.map((c) => c.seconds),
+      total = seconds.reduce((a, b) => a + b, 0),
+      language = request.book?.language;
+    let asin = r?.asin || tracks().map((t) => t.asin).find(validAsin),
+      edition = null,
+      mb = null;
+    const messages = [];
+    const lookup = async () => {
+      edition = asin ? await audibleEdition(asin, language, seconds) : null;
+      if (edition?.runtimeMismatch) {
+        messages.push([
+          "warning",
+          "Audible edition " + asin + " lasts " + hours(edition.book.runtime * 60) + ", this book " + hours(total) + ". It is a different edition, so it was not used.",
+          "Издание Audible " + asin + " длится " + hours(edition.book.runtime * 60) + ", а эта книга — " + hours(total) + ". Это другое издание, оно не использовано.",
+        ]);
+        edition = null;
+      } else if (edition && !edition.aligned)
+        messages.push([
+          "warning",
+          "Audible lists " + edition.chapters + " chapters. Their durations do not fit the " + layout.length + " tracks, so only book fields are used.",
+          "У Audible глав — " + edition.chapters + ". Их длительности не сходятся с " + layout.length + " дорожками, взяты только поля книги.",
+        ]);
+    };
+    await lookup();
+    if (!edition?.aligned) {
+      const title =
+        r?.changes.find((c) => c.id === "title")?.value || session.base.title;
+      mb = await musicbrainz(title, seconds);
+      if (mb?.generic) {
+        messages.push([
+          "note",
+          "MusicBrainz release “" + mb.title + "” matches the track durations but has only numbered titles.",
+          "Издание MusicBrainz «" + mb.title + "» совпадает по длительностям дорожек, но названия там только номера.",
+        ]);
+        mb = null;
+      }
     }
-    button.remove();
-    if (!list)
+    if (!edition && !mb && !asin) {
+      const typed = window.prompt(
+        say(
+          "Nothing found automatically. Enter the Audible ASIN or a link to the Audible page of this edition.",
+          "Автоматически ничего не найдено. Введите ASIN или ссылку на страницу этого издания на Audible.",
+        ),
+      );
+      asin = /\b([A-Z0-9]{10})\b/.exec(String(typed || "").toUpperCase())?.[1];
+      if (asin) await lookup();
+    }
+    button.disabled = false;
+    button.textContent = label;
+    const found = [];
+    if (edition) found.push(...audibleFields(edition, total));
+    if (edition?.aligned)
+      found.push(...audibleChanges(request, edition.aligned, edition.asin, edition.region));
+    else if (mb)
+      found.push(
+        ...alignedChanges(request, mb.aligned, releaseURL(mb.id), (a) =>
+          "MusicBrainz release " + mb.title + (mb.date ? " (" + mb.date + ")" : "") +
+          (a.first === a.last ? ", track " + a.first : ", tracks " + a.first + "–" + a.last + " merged by duration"),
+        ),
+      );
+    if (!found.length) {
+      reset();
+      for (const m of messages) say2(...m);
       return say2(
         "warning",
-        "Audible chapters were not found for ASIN " + r.asin + ".",
-        "Главы Audible для ASIN " + r.asin + " не найдены.",
+        "No edition with matching durations was found. Use the ChatGPT request.",
+        "Издание с подходящими длительностями не найдено. Воспользуйтесь запросом к ChatGPT.",
       );
-    const aligned = alignChapters(
-      layout.map((c) => c.seconds),
-      list,
-    );
-    if (!aligned)
-      return say2(
-        "warning",
-        "Audible lists " +
-          list.length +
-          " chapters. Their durations do not fit the " +
-          layout.length +
-          " tracks of this book, so nothing was changed.",
-        "У Audible глав — " +
-          list.length +
-          ". Их длительности не сходятся с " +
-          layout.length +
-          " дорожками книги, ничего не изменено.",
-      );
-    audibleUsed = r.asin;
-    const book = r.changes
-      .filter((c) => keys.includes(c.id))
+    }
+    const ids = new Set(found.map((c) => c.id));
+    const kept = (r?.changes || [])
+      .filter((c) => !ids.has(c.id))
       .map(({ mismatch, ...c }) => c);
+    if (edition) directUsed = edition.asin;
     input.value = JSON.stringify(
       {
         v: 1,
@@ -607,27 +652,26 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         revision: request.revision,
         batch: request.batch,
         count: request.count,
-        asin: r.asin,
-        ...(r.note ? { note: r.note } : {}),
-        changes: [...book, ...audibleChanges(request, aligned, r.asin, region)],
+        ...(edition ? { asin: edition.asin } : {}),
+        ...(r?.note ? { note: r.note } : {}),
+        changes: [...kept, ...found],
       },
       null,
       1,
     );
     preview();
-    const order = aligned.filter((a) => !a.timed).length;
-    say2(
-      "success",
-      "Audible chapters matched to all " +
-        layout.length +
-        " tracks by duration" +
-        (order ? ", " + order + " by order only." : "."),
-      "Главы Audible сопоставлены со всеми " +
-        layout.length +
-        " дорожками по длительности" +
-        (order ? ", " + order + " только по порядку." : "."),
-    );
+    const aligned = edition?.aligned || mb?.aligned;
+    if (aligned) {
+      const order = aligned.filter((a) => !a.timed).length;
+      say2(
+        "success",
+        (edition ? "Audible" : "MusicBrainz") + ": all " + layout.length + " tracks matched by duration" + (order ? ", " + order + " by order only." : "."),
+        (edition ? "Audible" : "MusicBrainz") + ": все " + layout.length + " дорожек сопоставлены по длительности" + (order ? ", только по порядку — " + order + "." : "."),
+      );
+    }
+    for (const m of messages) say2(...m);
   }
+  $("direct").onclick = () => direct(null, $("direct"));
   function preview(foreign = false) {
     reset();
     try {
@@ -795,7 +839,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         r.issues.length ? "warning" : "note",
         notices(r, document.documentElement.lang === "ru"),
       );
-      if (validAsin(r.asin) && audibleUsed !== r.asin) {
+      if (validAsin(r.asin) && directUsed !== r.asin) {
         const button = document.createElement("button");
         button.type = "button";
         button.id = "audible";
@@ -807,7 +851,7 @@ export function exchange({ tracks, editable, render, tr, duration }) {
           "Sends only the ASIN to api.audnex.us and matches Audible chapters to your tracks by duration.",
           "Отправляет только ASIN на api.audnex.us и сопоставляет главы Audible с вашими дорожками по длительности.",
         );
-        button.onclick = () => useAudible(r, button);
+        button.onclick = () => direct(r, button);
         feedback.append(button);
       }
     } catch (error) {

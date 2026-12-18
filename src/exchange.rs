@@ -242,10 +242,13 @@ pub struct Exchange {
     // Background lookups in Audible and LitRes, and their last message.
     lookup: Option<std::sync::mpsc::Receiver<Found>>,
     found: Option<String>,
+    // Experiment: words heard at the start of each chapter, by chapter id.
+    heard: BTreeMap<String, String>,
 }
 enum Found {
-    Audible(Result<crate::sources::Audible, String>),
+    Direct(Box<crate::sources::Direct>),
     Litres(String),
+    Heard(Result<BTreeMap<String, String>, String>),
 }
 // Accept the web reply format in the manual exchange: shared trackSource and
 // compact rows [position, "title", seconds|null, "reason"?]. Unknown positions
@@ -267,7 +270,148 @@ fn clip(s: &str) -> String {
     }
     out.trim_end().to_string() + "…"
 }
-fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
+// Tracks that hold the text: credits or very short tracks at either end are
+// skipped. Mirrors narrative() in web/metadata.js.
+fn narrative(chapters: &[Value]) -> &[Value] {
+    let edge = |c: &Value| {
+        c["name"].as_str().is_some_and(service_track)
+            || c["seconds"].as_f64().is_some_and(|s| s < 90.0)
+    };
+    let (mut a, mut b) = (0, chapters.len());
+    while a < b && edge(&chapters[a]) {
+        a += 1;
+    }
+    while b > a && edge(&chapters[b - 1]) {
+        b -= 1;
+    }
+    &chapters[a..b]
+}
+type Placed = (u64, String, String);
+// Titles from a table of contents: one entry per track, one per track once
+// credits are skipped, or an estimate from page numbers at an even pace.
+// Mirrors tocPlan() in web/metadata.js.
+fn toc_plan(
+    q: &Value,
+    entries: &[&str],
+    pages: Option<&[u64]>,
+    end: Option<u64>,
+) -> Option<(&'static str, Vec<Placed>)> {
+    let chapters = q["chapters"].as_array()?;
+    let count = q["count"].as_u64()?;
+    let n = entries.len();
+    let pos = |c: &Value| c["position"].as_u64();
+    if n as u64 == count {
+        let rows = chapters
+            .iter()
+            .map(|c| {
+                let p = pos(c)?;
+                Some((
+                    p,
+                    entries.get(p as usize - 1)?.to_string(),
+                    format!("Table of contents entry {p} of {n}, one entry per track."),
+                ))
+            })
+            .collect::<Option<_>>()?;
+        return Some(("count", rows));
+    }
+    if chapters.len() as u64 != count {
+        return None;
+    }
+    let body = narrative(chapters);
+    if body.len() == n {
+        let rows = body
+            .iter()
+            .zip(entries)
+            .enumerate()
+            .map(|(k, (c, e))| {
+                Some((
+                    pos(c)?,
+                    e.to_string(),
+                    format!(
+                        "Table of contents entry {} of {n}; credits at the ends skipped.",
+                        k + 1
+                    ),
+                ))
+            })
+            .collect::<Option<_>>()?;
+        return Some(("credits", rows));
+    }
+    let (pages, end) = (pages?, end?);
+    if pages.len() != n
+        || pages.windows(2).any(|w| w[1] < w[0])
+        || end <= *pages.last()?
+        || body.is_empty()
+    {
+        return None;
+    }
+    let secs: Vec<f64> = body
+        .iter()
+        .map(|c| c["seconds"].as_f64().filter(|s| *s > 0.0))
+        .collect::<Option<_>>()?;
+    let ru = matches!(q["book"]["language"].as_str(), Some("ru" | "uk"));
+    let total: f64 = secs.iter().sum();
+    let first = pages[0] as f64;
+    let span = end as f64 - first;
+    let starts: Vec<f64> = pages.iter().map(|p| (*p as f64 - first) / span).collect();
+    let mut t = 0.0;
+    let bounds: Vec<(f64, f64)> = secs
+        .iter()
+        .map(|s| {
+            let a = t / total;
+            t += s;
+            (a, t / total)
+        })
+        .collect();
+    // A chapter that starts in the last sixth of a track usually starts the
+    // next track: reading pace varies.
+    let claim: Vec<f64> = bounds.iter().map(|(a, b)| a - (b - a) / 6.0).collect();
+    let (mut e, mut current) = (0, None);
+    let mut rows = vec![];
+    for (i, c) in body.iter().enumerate() {
+        let until = claim.get(i + 1).copied().unwrap_or(f64::INFINITY);
+        let from = e;
+        while e < n && starts[e] < until {
+            e += 1;
+        }
+        let value = match e - from {
+            1 => entries[from].to_string(),
+            0 => match current {
+                Some(k) => format!(
+                    "{}{}",
+                    entries[k],
+                    if ru {
+                        " (продолжение)"
+                    } else {
+                        " (continued)"
+                    }
+                ),
+                None => continue,
+            },
+            _ => format!("{} … {}", entries[from], entries[e - 1]),
+        };
+        if e > from {
+            current = Some(e - 1);
+        }
+        let (a, b) = bounds[i];
+        let value: String = value
+            .chars()
+            .take(250)
+            .collect::<String>()
+            .trim()
+            .to_string();
+        rows.push((
+            pos(c)?,
+            value,
+            format!(
+                "Estimated from table of contents page numbers at an even pace: pages {}–{} of {end}.",
+                (first + a * span).round(),
+                (first + b * span).round()
+            ),
+        ));
+    }
+    (!rows.is_empty()).then_some(("pages", rows))
+}
+fn expand(raw: &str, q: &Value) -> Option<(String, usize, Option<&'static str>)> {
     let s = raw.trim();
     let s = match s.strip_prefix("```") {
         Some(s) => {
@@ -321,18 +465,27 @@ fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
             }
         }
     }
-    // contents: the edition's table of contents, aligned only when it has
-    // exactly one entry per book track. Same rule as web/metadata.js.
+    // contents: the edition's table of contents as plain facts, placed by
+    // toc_plan. Same rules as web/metadata.js.
     let toc = top.remove("contents");
     let toc_source = top.remove("contentsSource");
+    let toc_pages = top.remove("contentsPages");
+    let toc_end = top.remove("contentsEnd");
+    let mut mode = None;
     if let Some(toc) = toc {
         let toc = toc.as_array()?;
         let toc_source = toc_source?;
-        if toc.is_empty() || toc.iter().any(|t| !t.as_str().is_some_and(valid)) {
+        let entries: Vec<&str> = toc.iter().filter_map(Value::as_str).collect();
+        if entries.is_empty() || entries.len() != toc.len() || !entries.iter().all(|t| valid(t)) {
             return None;
         }
-        let total = q["count"].as_u64()?;
-        if toc.len() as u64 == total {
+        let pages: Option<Vec<u64>> = toc_pages
+            .as_ref()
+            .and_then(Value::as_array)
+            .and_then(|p| p.iter().map(Value::as_u64).collect());
+        let end = toc_end.as_ref().and_then(Value::as_u64);
+        if let Some((m, plan)) = toc_plan(q, &entries, pages.as_deref(), end) {
+            mode = Some(m);
             let rows = top.get_mut("changes")?.as_array_mut()?;
             let taken: HashSet<u64> = rows
                 .iter()
@@ -341,18 +494,21 @@ fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
                     None => r.get("position")?.as_u64(),
                 })
                 .collect();
-            for ch in chapters {
-                let p = ch["position"].as_u64()?;
-                if !taken.contains(&p) {
-                    rows.push(json!({
-                        "id": ch["id"],
-                        "position": p,
-                        "value": toc[p as usize - 1],
-                        "source": toc_source,
-                        "reason": format!("Table of contents entry {p} of {total}, one entry per track."),
-                        "basis": "order",
-                    }));
+            for (p, value, reason) in plan {
+                if taken.contains(&p) {
+                    continue;
                 }
+                let ch = chapters
+                    .iter()
+                    .find(|c| c["position"].as_u64() == Some(p))?;
+                rows.push(json!({
+                    "id": ch["id"],
+                    "position": p,
+                    "value": value,
+                    "source": toc_source,
+                    "reason": reason,
+                    "basis": "order",
+                }));
             }
         }
     }
@@ -390,7 +546,7 @@ fn expand(raw: &str, q: &Value) -> Option<(String, usize)> {
         return None;
     }
     top.insert("changes".into(), json!(out));
-    Some((v.to_string(), skipped))
+    Some((v.to_string(), skipped, mode))
 }
 fn get<'a>(b: &'a Book, k: &str, layout: &'a [(String, f64, String)]) -> &'a str {
     match k {
@@ -524,7 +680,7 @@ impl Exchange {
         self.review(b, &part.raw, part.notice, part.coverage);
     }
     fn paste(&mut self, b: &Book) {
-        let Some((raw, skipped)) = expand(&self.manual, &self.request) else {
+        let Some((raw, skipped, mode)) = expand(&self.manual, &self.request) else {
             self.result = None;
             self.error = true;
             return;
@@ -543,7 +699,7 @@ impl Exchange {
                 "Titles received for tracks:"
             )
         );
-        let notice = (skipped > 0).then(|| {
+        let mut notice = (skipped > 0).then(|| {
             format!(
                 "{} {skipped}",
                 tr!(
@@ -552,6 +708,23 @@ impl Exchange {
                 )
             )
         });
+        let placed = match mode {
+            Some("pages") => Some(tr!(
+                "Названия по оглавлению оценены по номерам страниц при ровном темпе чтения. Проверьте начало каждой главы.",
+                "Table of contents titles were estimated from page numbers at an even reading pace. Check where each chapter starts."
+            )),
+            Some("credits") => Some(tr!(
+                "Титры по краям книги пропущены, оглавление сопоставлено с остальными дорожками.",
+                "Credits at the ends were skipped and the contents matched to the other tracks."
+            )),
+            _ => None,
+        };
+        if let Some(placed) = placed {
+            notice = Some(match notice {
+                Some(n) => format!("{n}. {placed}"),
+                None => placed.to_string(),
+            });
+        }
         self.review(b, &raw, notice, Some(coverage));
         if self.result.is_some() {
             self.manual.clear();
@@ -624,63 +797,167 @@ impl Exchange {
     }
     fn look(&mut self, b: &Book, litres: bool) {
         let (tx, rx) = std::sync::mpsc::channel();
-        let asin = self.result.as_ref().and_then(|r| r.asin.clone());
+        // ASIN from the ChatGPT reply, otherwise from the file tags.
+        let asin = self
+            .result
+            .as_ref()
+            .and_then(|r| r.asin.clone())
+            .or_else(|| {
+                b.tracks.iter().find_map(|t| {
+                    t.extra
+                        .iter()
+                        .find(|(k, _)| k == "asin")
+                        .map(|(_, v)| v.clone())
+                })
+            });
         let language = self.request["book"]["language"]
             .as_str()
             .unwrap_or("")
             .to_string();
-        let (title, author) = (self.base["title"].clone(), self.base["author"].clone());
+        let title = self
+            .result
+            .as_ref()
+            .and_then(|r| {
+                r.changes
+                    .iter()
+                    .find(|c| c.id == "title")
+                    .map(|c| c.value.clone())
+            })
+            .unwrap_or_else(|| self.base["title"].clone());
+        let author = self.base["author"].clone();
         let tracks = self.durations(b);
         std::thread::spawn(move || {
             let found = if litres {
                 Found::Litres(crate::sources::litres(&title, &author, &tracks))
             } else {
-                Found::Audible(crate::sources::audible(
+                Found::Direct(Box::new(crate::sources::direct(
                     asin.as_deref(),
                     &language,
                     &title,
                     &author,
                     &tracks,
-                ))
+                )))
             };
             let _ = tx.send(found);
         });
         self.lookup = Some(rx);
         self.found = None;
     }
-    // Audible chapters replace ChatGPT's chapter suggestions in the current
-    // reply; book fields stay.
-    fn use_audible(&mut self, b: &Book, a: crate::sources::Audible) {
-        let Some(r) = &self.result else { return };
-        let mut changes: Vec<Value> = r
-            .changes
+    // Results of the search without ChatGPT replace ChatGPT's suggestions for
+    // the same fields and tracks.
+    fn use_direct(&mut self, b: &Book, d: crate::sources::Direct) {
+        use crate::sources::*;
+        let total: f64 = self.durations(b).iter().sum();
+        let mut found: Vec<Value> = vec![];
+        let mut aligned = None;
+        let mut origin = "";
+        if let Some(a) = &d.audible {
+            found.extend(fields(a, total));
+            if let Some(al) = &a.aligned {
+                found.extend(changes(&self.request, al, &a.asin, a.region));
+                aligned = Some(al.clone());
+                origin = "Audible";
+            }
+        }
+        if aligned.is_none() {
+            if let Some(r) = &d.release {
+                let name = format!(
+                    "MusicBrainz release {}{}",
+                    r.title,
+                    if r.date.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", r.date)
+                    }
+                );
+                found.extend(aligned_changes(
+                    &self.request,
+                    &r.aligned,
+                    &release_url(&r.id),
+                    |a| {
+                        if a.first == a.last {
+                            format!("{name}, track {}", a.first)
+                        } else {
+                            format!("{name}, tracks {}–{} merged by duration", a.first, a.last)
+                        }
+                    },
+                ));
+                aligned = Some(r.aligned.clone());
+                origin = "MusicBrainz";
+            }
+        }
+        let mut messages = d.messages;
+        if found.is_empty() {
+            messages.push(tr!(
+                "Издание с подходящими длительностями не найдено. Воспользуйтесь запросом к ChatGPT.",
+                "No edition with matching durations was found. Use the ChatGPT request."
+            ).into());
+            self.found = Some(messages.join(" "));
+            return;
+        }
+        let ids: HashSet<String> = found
             .iter()
-            .filter(|c| FIELDS.contains(&c.id.as_str()))
-            .map(|c| json!({"id":c.id,"value":c.value,"reason":c.reason,"source":c.source}))
+            .filter_map(|c| c["id"].as_str().map(String::from))
             .collect();
-        changes.extend(crate::sources::changes(
-            &self.request,
-            &a.aligned,
-            &a.asin,
-            a.region,
-        ));
+        let mut all: Vec<Value> = self
+            .result
+            .iter()
+            .flat_map(|r| &r.changes)
+            .filter(|c| !ids.contains(&c.id))
+            .map(|c| {
+                let mut v = json!({"id":c.id,"value":c.value,"reason":c.reason,"source":c.source});
+                for (k, x) in [
+                    ("position", c.position.map(|p| json!(p))),
+                    ("duration", c.duration.map(|p| json!(p))),
+                    ("basis", c.basis.clone().map(|p| json!(p))),
+                ] {
+                    if let Some(x) = x {
+                        v[k] = x;
+                    }
+                }
+                v
+            })
+            .collect();
+        all.extend(found);
         let mut raw = json!({"v":1,"request":self.request["request"],"revision":self.request["revision"],
-            "batch":self.request["batch"],"count":self.request["count"],"asin":a.asin,"changes":changes});
-        if let Some(note) = &r.note {
+            "batch":self.request["batch"],"count":self.request["count"],"changes":all});
+        if let Some(a) = &d.audible {
+            raw["asin"] = json!(a.asin);
+        }
+        if let Some(note) = self.result.as_ref().and_then(|r| r.note.clone()) {
             raw["note"] = json!(note);
         }
-        let order = a.aligned.iter().filter(|x| !x.timed).count();
-        let text = crate::trf!(
-            "Главы Audible ({} шт.) сопоставлены со всеми {} дорожками по длительности, только по порядку — {}.",
-            "Audible chapters ({}) matched to all {} tracks by duration, {} by order only.",
-            a.chapters,
-            self.layout.len(),
-            order
-        );
-        self.review(b, &raw.to_string(), Some(text), None);
+        if let Some(al) = &aligned {
+            let order = al.iter().filter(|x| !x.timed).count();
+            messages.insert(
+                0,
+                crate::trf!(
+                    "{}: все {} дорожек сопоставлены по длительности, только по порядку — {}.",
+                    "{}: all {} tracks matched by duration, {} by order only.",
+                    origin,
+                    self.layout.len(),
+                    order
+                ),
+            );
+        }
+        self.review(b, &raw.to_string(), Some(messages.join(" ")), None);
+    }
+    fn listen(&mut self, b: &Book) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let language = self.request["book"]["language"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let starts = crate::listen::starts(b, &self.layout);
+        std::thread::spawn(move || {
+            let _ = tx.send(Found::Heard(crate::listen::listen(&language, starts)));
+        });
+        self.lookup = Some(rx);
+        self.found = None;
     }
     fn build(&mut self, b: &Book, new: bool) {
         self.found = None;
+        self.heard.clear();
         self.pending = None;
         self.problem = None;
         self.result = None;
@@ -760,8 +1037,18 @@ impl Exchange {
                 Ok(found) => {
                     self.lookup = None;
                     match found {
-                        Found::Audible(Ok(a)) => self.use_audible(b, a),
-                        Found::Audible(Err(text)) | Found::Litres(text) => self.found = Some(text),
+                        Found::Direct(d) => self.use_direct(b, *d),
+                        Found::Litres(text) => self.found = Some(text),
+                        Found::Heard(Ok(heard)) => {
+                            self.found = Some(crate::trf!(
+                                "Распознано начало {} из {} глав. Услышанное показано в строках предложений.",
+                                "Heard the opening of {} of {} chapters. What was heard is shown next to each suggestion.",
+                                heard.len(),
+                                self.layout.len()
+                            ));
+                            self.heard = heard;
+                        }
+                        Found::Heard(Err(e)) => self.found = Some(e),
                     }
                 }
                 Err(TryRecvError::Empty) => {
@@ -977,6 +1264,10 @@ impl Exchange {
                                     cols[2].hyperlink_to(url.host_str().unwrap_or("Source"), &c.source);
                                 }
                                 cols[2].label(RichText::new(&c.reason).size(14.).color(MUTED));
+                                if let Some(heard) = self.heard.get(&c.id) {
+                                    let short: String = heard.chars().take(140).collect();
+                                    cols[2].label(RichText::new(format!("{} «{short}»", tr!("Слышно в начале:", "Heard at the start:"))).size(14.));
+                                }
                             })
                         });
                         if !allowed {
@@ -1041,13 +1332,13 @@ impl Exchange {
                 }
                 // Received parts must be reviewed or skipped before the layout changes.
                 // Audible chapters with durations; LitRes confirms Russian editions.
-                if !changed && self.result.is_some() && self.queue.is_empty() {
+                if !changed && self.queue.is_empty() && self.request.is_object() {
                     let busy = self.lookup.is_some();
                     if ui
-                        .add_enabled(!busy, Button::new(tr!("Главы Audible", "Audible chapters")))
+                        .add_enabled(!busy, Button::new(tr!("Найти без ChatGPT", "Find without ChatGPT")))
                         .on_hover_text(tr!(
-                            "Ищет издание в каталоге Audible по названию, автору и длительности (или по ASIN из ответа) и сопоставляет главы с дорожками по длительности.",
-                            "Finds the edition in the Audible catalog by title, author and runtime (or the ASIN from the reply) and matches chapters to tracks by duration."
+                            "Ищет издание Audible по ASIN из ответа или тегов, иначе в каталоге Audible по названию, автору и длительности, затем в MusicBrainz. Главы сопоставляются с дорожками по длительности.",
+                            "Looks up the Audible edition by the ASIN from the reply or tags, otherwise in the Audible catalog by title, author and runtime, then in MusicBrainz. Chapters are matched to tracks by duration."
                         ))
                         .clicked()
                     {
@@ -1059,6 +1350,18 @@ impl Exchange {
                             .clicked()
                     {
                         self.look(b, true)
+                    }
+                    if self.result.is_some()
+                        && crate::listen::helper().is_some()
+                        && ui
+                            .add_enabled(!busy, Button::new(tr!("Послушать начало глав (эксперимент)", "Listen to chapter openings (experiment)")))
+                            .on_hover_text(tr!(
+                                "Распознаёт первые 12 секунд каждой главы на этом Mac (macOS 26+), чтобы сверить предложенные названия со звуком. Звук не покидает компьютер.",
+                                "Recognises the first 12 seconds of each chapter on this Mac (macOS 26+) to check suggested titles against the audio. Audio never leaves the computer."
+                            ))
+                            .clicked()
+                    {
+                        self.listen(b)
                     }
                     if busy {
                         ui.spinner();
@@ -1209,7 +1512,7 @@ fn manual_reply_with_compact_rows() {
             "changes":[{"id":"narrator","value":"N","reason":"Credits","source":"https://example.org/a"},
                 [1,"Prologue",60],[2,"One",null,"Order"],[9,"Outside",60]]})
     );
-    let (json, skipped) = expand(&raw, &q).unwrap();
+    let (json, skipped, _) = expand(&raw, &q).unwrap();
     assert_eq!(skipped, 1);
     let r = parse(&json, &q).unwrap();
     assert_eq!(r.changes.len(), 3);
@@ -1266,4 +1569,51 @@ fn manual_reply_with_compact_rows() {
     toc["contents"] = json!(["Only one"]);
     let r = parse(&expand(&toc.to_string(), &q).unwrap().0, &q).unwrap();
     assert_eq!(r.changes.len(), 1);
+    // Credits at the ends are skipped; page numbers place entries over the whole book.
+    let mut whole = q.clone();
+    whole["count"] = json!(10);
+    whole["book"]["language"] = json!("en");
+    whole["chapters"] = json!((0..10)
+        .map(|i| {
+            let mut c = json!({"position":i+1,"id":format!("c{i}-0"),"seconds":if i == 0 || i == 9 {30} else {1000}});
+            if i == 0 {
+                c["name"] = json!("Opening Credits");
+            }
+            c
+        })
+        .collect::<Vec<_>>());
+    let mut toc = json!({"v":1,"request":q["request"],"revision":q["revision"],"batch":1,"count":10,
+        "contentsSource":"https://example.org/toc","changes":[]});
+    toc["contents"] = json!((1..=8).map(|i| format!("Chapter {i}")).collect::<Vec<_>>());
+    let (raw, _, mode) = expand(&toc.to_string(), &whole).unwrap();
+    assert_eq!(mode, Some("credits"));
+    let r = parse(&raw, &whole).unwrap();
+    assert_eq!(r.changes.len(), 8);
+    assert_eq!(r.changes[0].value, "Chapter 1");
+    toc["contents"] = json!(["A", "B", "C", "D", "E"]);
+    toc["contentsPages"] = json!([1, 10, 40, 41, 70]);
+    toc["contentsEnd"] = json!(100);
+    let (raw, _, mode) = expand(&toc.to_string(), &whole).unwrap();
+    assert_eq!(mode, Some("pages"));
+    let values: Vec<String> = parse(&raw, &whole)
+        .unwrap()
+        .changes
+        .into_iter()
+        .map(|c| c.value)
+        .collect();
+    assert_eq!(
+        values,
+        [
+            "A … B",
+            "B (continued)",
+            "B (continued)",
+            "C … D",
+            "D (continued)",
+            "E",
+            "E (continued)",
+            "E (continued)"
+        ]
+    );
+    toc["contentsEnd"] = json!(70);
+    assert_eq!(expand(&toc.to_string(), &whole).unwrap().2, None);
 }

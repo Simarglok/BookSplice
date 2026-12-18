@@ -305,6 +305,12 @@ pub fn probe(path: &Path, stop: &Stop) -> Result<Track> {
             let value = tag(&[k]);
             (!value.is_empty()).then(|| (k.to_string(), value))
         })
+        // Audible ASIN written by download tools; used only for Audible lookups.
+        .chain(
+            Some(tag(&["asin", "audible_asin", "cdek"]).trim().to_uppercase())
+                .filter(|v| crate::sources::valid_asin(v))
+                .map(|v| ("asin".to_string(), v)),
+        )
         .collect(),
         cover: streams
             .iter()
@@ -513,6 +519,28 @@ impl Book {
     }
 }
 
+// A short mono 16 kHz excerpt from `at` seconds into a file, for on-device
+// speech recognition of chapter openings.
+pub fn excerpt(path: &Path, at: f64, secs: f64, out: &Path) -> Result<()> {
+    let status = tool("ffmpeg")?
+        .arg("-ss")
+        .arg(format!("{:.3}", at.max(0.)))
+        .arg("-t")
+        .arg(format!("{secs:.3}"))
+        .arg("-i")
+        .arg(path)
+        .args(["-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-y"])
+        .arg(out)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(err)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("ffmpeg".into())
+    }
+}
 pub fn chapter_list(book: &Book, lens: &[f64]) -> Vec<(String, f64, String)> {
     let mut result = vec![];
     let mut offset = 0.;

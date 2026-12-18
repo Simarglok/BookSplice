@@ -1,7 +1,10 @@
-## BookSplice 0.4.0 Beta 14
+## BookSplice 0.4.0 Beta 15
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- **Find without ChatGPT** (web and desktop): BookSplice looks up the edition itself. It takes the Audible ASIN from the ChatGPT reply or from the file tags (asin, audible_asin, CDEK); the web app can also ask for one. It checks that the Audible runtime matches your book, fills title, author, narrator with publisher and year as evidence, and matches Audible chapters to your tracks by duration. Without an Audible match it tries MusicBrainz audiobook releases by title and matches their tracks by duration. Everything is shown for review; nothing is applied automatically.
+- Tables of contents with a different number of entries: BookSplice first skips credits and very short tracks at the start and end of the book and matches one entry per remaining track. If the counts still differ and ChatGPT returned page numbers (contentsPages and contentsEnd), it estimates which chapter each track starts with at an even reading pace: "A … B" when a track holds several chapters, "B (continued)" when a chapter spans several tracks. These are order-only estimates; check them against the audio.
+- Desktop, macOS 26 or later, experiment: **Listen to chapter openings** recognises the first 12 seconds of each chapter on the Mac and shows what was heard next to each suggestion, so you can check titles without playing every track. Audio never leaves the computer; Apple may download the speech model once. Russian and English were tested with synthetic speech only.
 - Desktop: one ChatGPT chat now covers the whole book. After each part the plugin hands ChatGPT the next part, then follows up on tracks without a title. Parts appear in BookSplice as they arrive and can be reviewed while the search continues. Press Send once per book.
 - Desktop: the window shows whether ChatGPT has received the request. If it has not after 20 seconds, BookSplice offers the plugin panel and a manual exchange: copy the request, paste the JSON reply. The manual exchange also works without the plugin.
 - Desktop: Diagnostics checks ChatGPT Desktop, Codex CLI, Node.js, the catalog, the installed and running plugin, the app files and the port, with a copyable report. ChatGPT is also found in ~/Applications.
@@ -29,7 +32,7 @@
 - The gallery checks up to 50 editions per work and loads images in groups of eight.
 - Review metadata and chapter suggestions side by side. Edit individual values, apply selected changes or undo them.
 - The desktop apps include an experimental local BookSplice plugin for ChatGPT Desktop. Load a book, choose **Find metadata with ChatGPT** and install the plugin. Review the draft and press **Send**. If the draft does not open, try **Use plugin panel**. Restart ChatGPT if the previous plugin version remains active.
-- Audio processing stays on your device. Cover searches send your search text to Open Library. Audible chapter lookups send only the ASIN to api.audnex.us; the desktop app also sends the title and author to the Audible catalog and, for Check LitRes, to LitRes. Only use the optional ChatGPT workflow with metadata you are comfortable sharing.
+- Audio processing stays on your device. Cover searches send your search text to Open Library. Audible lookups send only the ASIN to api.audnex.us; Find without ChatGPT also sends the book title to MusicBrainz, and the desktop app sends the title and author to the Audible catalog and, for Check LitRes, to LitRes. Only use the optional ChatGPT workflow with metadata you are comfortable sharing.
 
 ### Testing notes
 
@@ -40,6 +43,12 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+«Найти без ChatGPT» (веб и компьютер): BookSplice сам ищет издание. ASIN Audible берётся из ответа ChatGPT или из тегов файлов (asin, audible_asin, CDEK), веб-версия может его спросить. Приложение проверяет, что длительность издания Audible совпадает с вашей книгой, предлагает название, автора и чтеца с издательством и годом в обосновании и сопоставляет главы Audible с дорожками по длительности. Если Audible не подошёл, ищет аудиокниги в MusicBrainz по названию и сопоставляет их дорожки по длительности. Всё показывается для проверки, само ничего не применяется.
+
+Оглавление с другим числом пунктов: сначала пропускаются титры и очень короткие дорожки в начале и конце книги, и оглавление сопоставляется по одному пункту на оставшуюся дорожку. Если число всё равно не сходится, а ChatGPT вернул номера страниц (contentsPages и contentsEnd), BookSplice оценивает, с какой главы начинается каждая дорожка, при ровном темпе чтения: «A … B», если в дорожке несколько глав, и «B (продолжение)», если глава занимает несколько дорожек. Это оценки «по порядку», сверяйте их со звуком.
+
+Эксперимент на компьютере с macOS 26 и новее: «Послушать начало глав» распознаёт первые 12 секунд каждой главы прямо на Mac и показывает услышанное рядом с предложением, чтобы проверить названия, не прослушивая каждую дорожку. Звук не покидает компьютер; Apple может один раз загрузить речевую модель. Проверено на русской и английской синтетической речи.
 
 На компьютере вся книга обрабатывается в одном чате ChatGPT. После каждой части плагин сам передаёт следующую, затем дозапрашивает дорожки без названий. Части появляются в BookSplice по мере готовности, их можно проверять, пока поиск продолжается. «Отправить» нужно нажать один раз на книгу.
 
@@ -87,6 +96,6 @@ Web 10 и плагин 0.2 распознают типографские кав�
 
 В десктопной версии откройте книгу и выберите **Найти метаданные через ChatGPT**. Установите локальный плагин, проверьте черновик и нажмите **Отправить**. Если черновик не появился, выберите **Через панель плагина**. При конфликте версий полностью перезапустите ChatGPT. Прямое открытие черновика в самом клиенте ещё требует проверки. В браузере доступен ручной обмен.
 
-Аудио обрабатывается локально. При поиске обложки текст запроса получает Open Library. При поиске метаданных выбранные сведения получает ChatGPT. Плагину нужен совместимый ChatGPT Desktop с Codex и Node.js.
+Аудио обрабатывается локально. При поиске обложки текст запроса получает Open Library. «Найти без ChatGPT» отправляет ASIN на api.audnex.us и название книги в MusicBrainz; на компьютере название и автор уходят также в каталог Audible, а для «Сверить с ЛитРес» — в ЛитРес. При поиске метаданных выбранные сведения получает ChatGPT. Плагину нужен совместимый ChatGPT Desktop с Codex и Node.js.
 
 Сборка для Mac с Apple Silicon подписана локально и не прошла нотарификацию Apple. Архив для Windows x64 необходимо распаковать целиком. Запуск на Windows пока не проверен.

@@ -15,6 +15,7 @@ res=contents/"Resources"
 for d in (lib,bin,res): d.mkdir(parents=True,exist_ok=True)
 shutil.copy2("target/release/booksplice",bin/"BookSplice")
 run("swiftc","-O","-suppress-warnings","scripts/validate.swift","-o",bin/"BookSpliceVerify")
+run("swiftc","-parse-as-library","-O","-suppress-warnings","scripts/listen.swift","-o",bin/"BookSpliceListen")
 with tempfile.TemporaryDirectory() as td:
     icons=Path(td)/"BookSplice.iconset"
     icons.mkdir()
@@ -25,8 +26,8 @@ with tempfile.TemporaryDirectory() as td:
 (contents/"Info.plist").write_bytes(plistlib.dumps(dict(
     CFBundleIdentifier="local.booksplice.beta",CFBundleName="BookSplice",
     CFBundleExecutable="BookSplice",CFBundlePackageType="APPL",
-    CFBundleIconFile="BookSplice",CFBundleVersion="32",CFBundleShortVersionString="0.4.0", CFBundleDisplayName="BookSplice Beta", CFBundleLocalizations=["en","ru"],
-    NSHighResolutionCapable=True,NSPrincipalClass="NSApplication")))
+    CFBundleIconFile="BookSplice",CFBundleVersion="33",CFBundleShortVersionString="0.4.0", CFBundleDisplayName="BookSplice Beta", CFBundleLocalizations=["en","ru"],
+    NSHighResolutionCapable=True,NSSpeechRecognitionUsageDescription="BookSplice recognises the first seconds of each chapter on this Mac to check chapter titles.",NSPrincipalClass="NSApplication")))
 seen={}
 def bundle(src,out):
     if out in seen:
@@ -56,6 +57,7 @@ for exe in ["ffmpeg","ffprobe"]:
 if os.getenv("BOOKSPLICE_NOTICES"):
     shutil.copytree(os.environ["BOOKSPLICE_NOTICES"], res/"Licenses", dirs_exist_ok=True)
 sign(bin/"BookSpliceVerify")
+sign(bin/"BookSpliceListen")
 market = subprocess.check_output(["node", "web/plugin/package.mjs"], text=True).strip()
 shutil.copytree(market, res/"BookSplice-Local", dirs_exist_ok=True)
 run("node", "scripts/runtime/bundle.cjs", res)

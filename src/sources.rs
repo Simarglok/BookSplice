@@ -224,8 +224,12 @@ pub fn align(tracks: &[f64], chapters: &[Chapter]) -> Option<Vec<Aligned>> {
 }
 
 // Chapter suggestions for one request, in the reply format.
-pub fn changes(request: &Value, aligned: &[Aligned], asin: &str, region: &str) -> Vec<Value> {
-    let source = chapters_url(asin, region);
+pub fn aligned_changes(
+    request: &Value,
+    aligned: &[Aligned],
+    source: &str,
+    describe: impl Fn(&Aligned) -> String,
+) -> Vec<Value> {
     request["chapters"]
         .as_array()
         .into_iter()
@@ -233,12 +237,7 @@ pub fn changes(request: &Value, aligned: &[Aligned], asin: &str, region: &str) -
         .filter_map(|c| {
             let p = c["position"].as_u64()? as usize;
             let a = aligned.get(p.checked_sub(1)?)?;
-            let span = if a.first == a.last {
-                format!(", chapter {}", a.first)
-            } else {
-                format!(", chapters {}–{} merged by duration", a.first, a.last)
-            };
-            let place = format!("Audible chapter list for ASIN {asin}{span}");
+            let place = describe(a);
             Some(if a.timed {
                 json!({"id":c["id"],"position":p,"value":a.title,"duration":a.seconds.round() as u64,
                     "source":source,"reason":format!("{place}.")})
@@ -250,6 +249,21 @@ pub fn changes(request: &Value, aligned: &[Aligned], asin: &str, region: &str) -
             })
         })
         .collect()
+}
+fn span(a: &Aligned, one: &str, many: &str) -> String {
+    if a.first == a.last {
+        format!(", {one} {}", a.first)
+    } else {
+        format!(", {many} {}–{} merged by duration", a.first, a.last)
+    }
+}
+pub fn changes(request: &Value, aligned: &[Aligned], asin: &str, region: &str) -> Vec<Value> {
+    aligned_changes(request, aligned, &chapters_url(asin, region), |a| {
+        format!(
+            "Audible chapter list for ASIN {asin}{}",
+            span(a, "chapter", "chapters")
+        )
+    })
 }
 
 fn get(url: &str) -> Option<Value> {
@@ -319,20 +333,217 @@ pub fn find_asin(title: &str, author: &str, seconds: f64, region: &str) -> Optio
         .map(|(asin, _)| asin.to_string())
 }
 
+pub struct Fields {
+    pub title: String,
+    pub author: String,
+    pub narrator: String,
+    pub publisher: String,
+    pub year: String,
+    pub runtime: f64,
+}
+pub fn product_url(asin: &str, region: &str) -> String {
+    let store = match region {
+        "uk" => "co.uk",
+        "de" => "de",
+        "fr" => "fr",
+        "es" => "es",
+        "it" => "it",
+        "jp" => "co.jp",
+        "ca" => "ca",
+        "au" => "com.au",
+        _ => "com",
+    };
+    format!("https://www.audible.{store}/pd/{asin}")
+}
+pub fn audible_book(asin: &str, region: &str) -> Option<Fields> {
+    if !valid_asin(asin) {
+        return None;
+    }
+    let q = if region == "us" {
+        String::new()
+    } else {
+        format!("?region={region}")
+    };
+    let d = get(&format!("https://api.audnex.us/books/{asin}{q}"))?;
+    let names = |k: &str| {
+        d[k].as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x["name"].as_str().map(clean))
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Some(Fields {
+        title: clean(d["title"].as_str()?),
+        author: names("authors"),
+        narrator: names("narrators"),
+        publisher: clean(d["publisherName"].as_str().unwrap_or("")),
+        year: d["releaseDate"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(4)
+            .collect(),
+        runtime: d["runtimeLengthMin"].as_f64().unwrap_or(0.),
+    })
+}
+// Runtime rounded to minutes within 1.5% or two minutes of the book.
+pub fn same_runtime(minutes: f64, seconds: f64) -> bool {
+    minutes == 0. || (minutes - seconds / 60.).abs() <= (seconds / 60. * 0.015).max(2.)
+}
+fn hours(seconds: f64) -> String {
+    let m = (seconds / 60.).round() as u64;
+    format!("{} h {} min", m / 60, m % 60)
+}
+pub fn fields(a: &Audible, total: f64) -> Vec<Value> {
+    let Some(b) = &a.book else { return vec![] };
+    let mut reason = format!("Audible edition {}", a.asin);
+    for x in [&b.publisher, &b.year] {
+        if !x.is_empty() {
+            reason += &format!(", {x}");
+        }
+    }
+    if b.runtime > 0. {
+        reason += &format!(", {} (this book {})", hours(b.runtime * 60.), hours(total));
+    }
+    reason.push('.');
+    let source = product_url(&a.asin, a.region);
+    [
+        ("title", &b.title),
+        ("author", &b.author),
+        ("narrator", &b.narrator),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .map(|(id, v)| json!({"id":id,"value":v,"reason":reason,"source":source}))
+    .collect()
+}
+
 pub struct Audible {
     pub asin: String,
     pub region: &'static str,
-    pub chapters: usize,
+    pub aligned: Option<Vec<Aligned>>,
+    pub book: Option<Fields>,
+}
+pub struct Release {
+    pub id: String,
+    pub title: String,
+    pub date: String,
     pub aligned: Vec<Aligned>,
 }
-// Chapters for a known ASIN, or for the catalog edition with the same runtime.
-pub fn audible(
+pub struct Direct {
+    pub audible: Option<Audible>,
+    pub release: Option<Release>,
+    pub messages: Vec<String>,
+}
+fn generic(s: &str) -> bool {
+    let s = s.trim().to_lowercase();
+    let words = [
+        "track",
+        "трек",
+        "part",
+        "часть",
+        "chapter",
+        "глава",
+        "cd",
+        "disc",
+        "диск",
+        "файл",
+        "file",
+    ];
+    let rest = words
+        .iter()
+        .find_map(|w| s.strip_prefix(w))
+        .unwrap_or(&s)
+        .trim();
+    let rest = rest
+        .split_once(" of ")
+        .or_else(|| rest.split_once(" из "))
+        .map_or(rest, |(a, _)| a.trim());
+    !rest.is_empty()
+        && (rest.bytes().all(|b| b.is_ascii_digit()) || rest.chars().all(|c| "ivxlc".contains(c)))
+}
+// MusicBrainz audiobook releases with track titles and durations. One request
+// per second, as the service asks.
+pub fn musicbrainz(title: &str, tracks: &[f64]) -> (Option<Release>, bool) {
+    if title.trim().is_empty() {
+        return (None, false);
+    }
+    let base = "https://musicbrainz.org/ws/2/release";
+    let query = format!(
+        "release:\"{}\" AND secondarytype:audiobook",
+        title.replace(['"', '\\'], " ")
+    );
+    let url = search_url(base, &[("query", &query), ("fmt", "json"), ("limit", "10")]);
+    // MusicBrainz often answers "busy" (503) to the first request: retry.
+    let retry = |url: &str| {
+        (0..3u64).find_map(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1500 * attempt));
+            }
+            get(url)
+        })
+    };
+    let Some(found) = retry(&url).filter(|d| d["releases"].is_array()) else {
+        return (None, false);
+    };
+    let mut numbered = false;
+    for r in found["releases"].as_array().into_iter().flatten().take(10) {
+        let count = r["track-count"].as_u64().unwrap_or(0) as usize;
+        let Some(id) = r["id"].as_str() else { continue };
+        if count < tracks.len() || count > tracks.len() * 8 {
+            continue;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let Some(d) = retry(&format!("{base}/{id}?inc=recordings&fmt=json")) else {
+            continue;
+        };
+        let list: Vec<Chapter> = d["media"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|m| m["tracks"].as_array().cloned().unwrap_or_default())
+            .map(|t| Chapter {
+                title: clean(t["title"].as_str().unwrap_or("")),
+                seconds: t["length"].as_f64().unwrap_or(0.) / 1000.,
+            })
+            .collect();
+        if list.is_empty() || list.iter().any(|t| t.seconds <= 0.) {
+            continue;
+        }
+        let Some(aligned) = align(tracks, &list) else {
+            continue;
+        };
+        if aligned.iter().all(|a| generic(&a.title)) {
+            numbered = true;
+            continue;
+        }
+        return (
+            Some(Release {
+                id: id.into(),
+                title: clean(d["title"].as_str().unwrap_or("")),
+                date: d["date"].as_str().unwrap_or("").into(),
+                aligned,
+            }),
+            false,
+        );
+    }
+    (None, numbered)
+}
+pub fn release_url(id: &str) -> String {
+    format!("https://musicbrainz.org/release/{id}")
+}
+
+// Search without ChatGPT: the Audible edition (known ASIN or the catalog
+// edition with the same runtime), then a MusicBrainz release.
+pub fn direct(
     asin: Option<&str>,
     language: &str,
     title: &str,
     author: &str,
     tracks: &[f64],
-) -> Result<Audible, String> {
+) -> Direct {
     let first = region(language);
     let regions: Vec<&'static str> = if first == "us" {
         vec!["us", "uk", "ca", "au"]
@@ -340,37 +551,71 @@ pub fn audible(
         vec![first]
     };
     let total: f64 = tracks.iter().sum();
+    let mut out = Direct {
+        audible: None,
+        release: None,
+        messages: vec![],
+    };
     for &r in &regions {
-        let asin = match asin {
+        let code = match asin {
             Some(a) => a.to_string(),
             None => match find_asin(title, author, total, r) {
                 Some(a) => a,
                 None => continue,
             },
         };
-        if let Some(list) = audible_chapters(&asin, r) {
-            let chapters = list.len();
-            return match align(tracks, &list) {
-                Some(aligned) => Ok(Audible {
-                    asin,
-                    region: r,
-                    chapters,
-                    aligned,
-                }),
-                None => Err(crate::trf!(
-                    "У Audible глав — {}. Их длительности не сходятся с {} дорожками книги, ничего не изменено.",
-                    "Audible lists {} chapters. Their durations do not fit the {} tracks of this book, so nothing was changed.",
-                    chapters,
-                    tracks.len()
-                )),
-            };
+        let book = audible_book(&code, r);
+        if let Some(b) = &book {
+            if !same_runtime(b.runtime, total) {
+                out.messages.push(crate::trf!(
+                    "Издание Audible {} длится {}, а эта книга — {}. Это другое издание, оно не использовано.",
+                    "Audible edition {} lasts {}, this book {}. It is a different edition, so it was not used.",
+                    code,
+                    hours(b.runtime * 60.),
+                    hours(total)
+                ));
+                break;
+            }
         }
+        let list = audible_chapters(&code, r);
+        if book.is_none() && list.is_none() {
+            continue;
+        }
+        let chapters = list.as_ref().map_or(0, Vec::len);
+        let aligned = list.and_then(|l| align(tracks, &l));
+        if aligned.is_none() && chapters > 0 {
+            out.messages.push(crate::trf!(
+                "У Audible глав — {}. Их длительности не сходятся с {} дорожками, взяты только поля книги.",
+                "Audible lists {} chapters. Their durations do not fit the {} tracks, so only book fields are used.",
+                chapters,
+                tracks.len()
+            ));
+        }
+        out.audible = Some(Audible {
+            asin: code,
+            region: r,
+            aligned,
+            book,
+        });
+        break;
     }
-    Err(crate::tr!(
-        "Издание Audible с такой длительностью не найдено.",
-        "No Audible edition with this runtime was found."
-    )
-    .into())
+    if out.audible.as_ref().is_none_or(|a| a.aligned.is_none()) {
+        let name = out
+            .audible
+            .as_ref()
+            .and_then(|a| a.book.as_ref())
+            .map_or(title, |b| b.title.as_str())
+            .to_string();
+        let (release, numbered) = musicbrainz(&name, tracks);
+        if numbered {
+            out.messages.push(crate::tr!(
+                "Издание MusicBrainz совпадает по длительностям дорожек, но названия там только номера.",
+                "A MusicBrainz release matches the track durations but has only numbered titles."
+            ).into());
+        }
+        out.release = release;
+    }
+    out
 }
 
 // LitRes lists the files of an audiobook with exact durations but without
@@ -472,22 +717,26 @@ mod tests {
             .iter()
             .map(|c| c["seconds"].as_f64().unwrap())
             .collect();
-        let a = audible(
+        let d = direct(
             None,
             "en",
             "Words of Radiance",
             "Brandon Sanderson",
             &tracks,
-        )
-        .unwrap();
+        );
+        let a = d.audible.unwrap();
+        let aligned = a.aligned.clone().unwrap();
         println!(
-            "asin {} region {} chapters {} untimed {}",
+            "asin {} region {} untimed {}",
             a.asin,
             a.region,
-            a.chapters,
-            a.aligned.iter().filter(|x| !x.timed).count()
+            aligned.iter().filter(|x| !x.timed).count()
         );
-        assert_eq!(a.aligned[93].title, "79. Toward the Center");
+        let f = fields(&a, tracks.iter().sum());
+        println!("{}", f[2]);
+        assert_eq!(f[2]["value"], "Michael Kramer, Kate Reading");
+        assert_eq!(aligned[93].title, "79. Toward the Center");
+        assert!(generic("Часть 12") && generic("Track 3 of 40") && !generic("Prologue"));
         let files = get("https://api.litres.ru/foundation/api/arts/282202/files/grouped").unwrap();
         let secs: Vec<f64> = files["payload"]["data"][0]["files"]
             .as_array()
@@ -562,4 +811,26 @@ mod tests {
         assert_eq!(c[1]["basis"], "order");
         assert!(c[1].get("duration").is_none());
     }
+}
+
+// BOOKSPLICE_MB="title|s1:s2:..." cargo test live_musicbrainz -- --ignored --nocapture
+#[test]
+#[ignore]
+fn live_musicbrainz() {
+    let spec = std::env::var("BOOKSPLICE_MB").unwrap();
+    let (title, secs) = spec.split_once('|').unwrap();
+    let tracks: Vec<f64> = secs.split(':').map(|s| s.parse().unwrap()).collect();
+    let (found, _) = musicbrainz(title, &tracks);
+    let r = found.expect("release");
+    println!(
+        "{} {} {} aligned {}",
+        r.id,
+        r.title,
+        r.date,
+        r.aligned.len()
+    );
+    for a in r.aligned.iter().take(4) {
+        println!("{} {}", a.title, a.timed);
+    }
+    assert_eq!(r.aligned.len(), tracks.len());
 }
