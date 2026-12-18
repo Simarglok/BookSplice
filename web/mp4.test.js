@@ -31,6 +31,10 @@ test("preserves multiple edits, Unicode chapters and a short last chunk", async 
   assert.deepEqual(result.edits, edits);
   assert.deepEqual(result.ranges, [[payload, 257 * 21]]);
   assert.equal(result.frames, 258000);
+  // Each chapter sample: length, UTF-8 text, then the 12-byte encd atom marking UTF-8.
+  const name = new TextEncoder().encode("Глава 1");
+  const sample = Uint8Array.of(0, name.length, ...name, 0, 0, 0, 12, 0x65, 0x6e, 0x63, 0x64, 0, 0, 1, 0);
+  assert.deepEqual(body.slice(0, sample.length), sample);
 });
 test("64-bit offsets and durations in a sparse book larger than 4 GiB", async () => {
   const count = 4200000,

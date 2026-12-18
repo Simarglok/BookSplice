@@ -1,7 +1,8 @@
-## BookSplice 0.4.0 Beta 15
+## BookSplice 0.4.0 Beta 16
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
+- Web: chapter titles with characters outside basic Latin (Cyrillic, “•”, curly quotes) now show correctly in Apple Books and other AVFoundation players. Earlier web-built M4B files marked chapter text with the wrong encoding, so such titles appeared garbled, for example “,Ä¢” instead of “•”. Rebuild those books to fix them. Desktop-built files were not affected.
 - **Find without ChatGPT** (web and desktop): BookSplice looks up the edition itself. It takes the Audible ASIN from the ChatGPT reply or from the file tags (asin, audible_asin, CDEK); the web app can also ask for one. It checks that the Audible runtime matches your book, fills title, author, narrator with publisher and year as evidence, and matches Audible chapters to your tracks by duration. Without an Audible match it tries MusicBrainz audiobook releases by title and matches their tracks by duration. Everything is shown for review; nothing is applied automatically.
 - Tables of contents with a different number of entries: BookSplice first skips credits and very short tracks at the start and end of the book and matches one entry per remaining track. If the counts still differ and ChatGPT returned page numbers (contentsPages and contentsEnd), it estimates which chapter each track starts with at an even reading pace: "A … B" when a track holds several chapters, "B (continued)" when a chapter spans several tracks. These are order-only estimates; check them against the audio.
 - Desktop, macOS 26 or later, experiment: **Listen to chapter openings** recognises the first 12 seconds of each chapter on the Mac and shows what was heard next to each suggestion, so you can check titles without playing every track. Audio never leaves the computer; Apple may download the speech model once. Russian and English were tested with synthetic speech only.
@@ -43,6 +44,8 @@ The macOS archive is for Apple Silicon, ad-hoc signed and not notarized. Extract
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
+
+Веб: названия глав с символами вне базовой латиницы (кириллица, «•», типографские кавычки) теперь правильно показываются в Apple Books и других плеерах на AVFoundation. Раньше M4B из веб-версии помечал текст глав неверной кодировкой, и такие названия искажались, например «,Ä¢» вместо «•». Пересоберите такие книги. Файлы, собранные на компьютере, не затронуты.
 
 «Найти без ChatGPT» (веб и компьютер): BookSplice сам ищет издание. ASIN Audible берётся из ответа ChatGPT или из тегов файлов (asin, audible_asin, CDEK), веб-версия может его спросить. Приложение проверяет, что длительность издания Audible совпадает с вашей книгой, предлагает название, автора и чтеца с издательством и годом в обосновании и сопоставляет главы Audible с дорожками по длительности. Если Audible не подошёл, ищет аудиокниги в MusicBrainz по названию и сопоставляет их дорожки по длительности. Всё показывается для проверки, само ничего не применяется.
 
