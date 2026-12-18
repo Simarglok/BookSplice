@@ -179,6 +179,14 @@ export function halve(pages, index) {
 
 // Track states for the whole book. Absent ids have not been requested yet.
 export const done = (s) => s === "matched" || s === "renamed";
+// After Apply, suggestions left unselected count as declined, so a follow-up
+// can ask for those tracks again.
+export function decline(states, request, applied) {
+  for (const ch of request.chapters)
+    if (states[ch.id] === "review" && !applied.has(ch.id))
+      states[ch.id] = "missing";
+  return states;
+}
 export function record(states, request, changes, current) {
   const byId = new Map(changes.map((c) => [c.id, c]));
   for (const ch of request.chapters) {
@@ -200,13 +208,16 @@ export function progress(layout, states) {
       missing: 0,
       pending: 0,
     },
-    open = [];
+    open = [],
+    ask = [];
   layout.forEach((c, i) => {
     const s = states[c.id] ?? "pending";
     count[s]++;
     if (!done(s)) open.push(i + 1);
+    // A follow-up skips tracks whose suggestion still waits for review.
+    if (!done(s) && s !== "review") ask.push(i + 1);
   });
-  return { ...count, total: layout.length, open };
+  return { ...count, total: layout.length, open, ask };
 }
 export function summary(p, ru) {
   const parts = [
