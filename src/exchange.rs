@@ -1068,13 +1068,17 @@ impl Exchange {
         let modal = dialog.show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() * 0.92).min(880.) - 40.);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tr!("Метаданные через ChatGPT", "Metadata with ChatGPT")).font(serif(26.)));
+                ui.label(RichText::new(tr!("Метаданные через ChatGPT · эксперимент", "Metadata with ChatGPT · experimental")).font(serif(26.)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("×").clicked() {
                         open = false
                     }
                 });
             });
+            ui.label(RichText::new(tr!(
+                "Экспериментальная функция: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением.",
+                "Experimental: suggestions can be incomplete or wrong, so check every one before applying."
+            )).color(MUTED));
             ui.separator();
             if let Some(p) = &mut self.pending {
                 let (parts, failed, finished) = p.poll();

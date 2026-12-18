@@ -342,6 +342,11 @@ try {
       );
     }
     await p.setViewportSize({ width: 390, height: 844 });
+    if (process.env.SCREEN)
+      for (const [k, top] of [["top", 0], ["review", 1e6]]) {
+        await p.locator("#exchange").evaluate((e, y) => (e.scrollTop = y), top);
+        await p.screenshot({ path: "../target/exchange-" + (wk ? "wk" : "cr") + "-" + i + "-" + k + ".png" });
+      }
     const boxes = p.locator("#changes input[type=checkbox]");
     assert.equal(await boxes.count(), 3);
     assert.equal(await boxes.nth(2).isChecked(), false);

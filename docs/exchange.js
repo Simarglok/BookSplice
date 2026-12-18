@@ -94,11 +94,21 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         (layout.findIndex((x) => x.id === id) + 1) +
         " · " +
         duration(Math.round(layout.find((x) => x.id === id).start));
+  // The ChatGPT search is experimental: say so wherever it is offered.
+  function badge() {
+    const b = document.createElement("span");
+    b.className = "badge";
+    b.textContent = say("Experimental", "Эксперимент");
+    return b;
+  }
   function sync(busy) {
     $("lookup").hidden = !tracks().length || !!busy;
-    $("lookup").textContent =
+    $("lookup").replaceChildren(
       say("Find metadata with ChatGPT", "Найти метаданные через ChatGPT") +
-      (history.length ? " ✓" : "");
+        (history.length ? " ✓" : "") +
+        " ",
+      badge(),
+    );
   }
   function forget() {
     try {
@@ -334,10 +344,13 @@ export function exchange({ tracks, editable, render, tr, duration }) {
           },
         };
     }
-    $("exchangeTitle").textContent = $("lookup").textContent;
+    $("exchangeTitle").replaceChildren(
+      say("Find metadata with ChatGPT", "Найти метаданные через ChatGPT") + " ",
+      badge(),
+    );
     $("instructions").textContent = say(
-      "Review the selected text. Open with request puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
-      "Проверьте выбранные данные. «Открыть с запросом» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
+      "Experimental: suggestions can be incomplete or wrong, so check every one before applying. Review the selected text. Open with request puts it in a ChatGPT link that may be saved in history or sent immediately. Paste the JSON reply below. Audio and artwork stay local. Find without ChatGPT sends the title to MusicBrainz and the Audible ASIN to api.audnex.us.",
+      "Экспериментальная функция: предложения могут быть неполными или ошибочными, проверяйте каждое перед применением. Проверьте выбранные данные. «Открыть с запросом» добавит их в ссылку ChatGPT. Запрос может отправиться сразу и сохраниться в истории. Вставьте ответ JSON ниже. Аудио и обложка остаются на устройстве. «Найти без ChatGPT» отправляет название в MusicBrainz и ASIN Audible на api.audnex.us.",
     );
     $("openChatApp").textContent = say(
       "Open app only ↗",

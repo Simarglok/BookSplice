@@ -300,8 +300,8 @@ impl App {
                     [ui.available_width(), 44.],
                     action(
                         crate::tr!(
-                            "Найти метаданные через ChatGPT",
-                            "Find metadata with ChatGPT"
+                            "Найти метаданные через ChatGPT (эксперимент)",
+                            "Find metadata with ChatGPT (experimental)"
                         ),
                         false,
                     )
