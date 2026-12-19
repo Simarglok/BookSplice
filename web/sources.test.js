@@ -8,7 +8,30 @@ import {
   audibleChapters,
   cleanTitle,
   chaptersURL,
+  asinFrom,
+  searchURL,
+  musicbrainz,
 } from "./sources.js";
+
+test("a busy MusicBrainz is reported apart from not found", async () => {
+  const busy = async () => ({ ok: false, status: 503 });
+  let calls = 0;
+  const counted = async (...a) => (calls++, busy(...a));
+  assert.deepEqual(await musicbrainz("Words of Radiance", [60], counted, async () => {}), { unavailable: true });
+  assert.equal(calls, 5);
+  const empty = async () => ({ ok: true, json: async () => ({ releases: [] }) });
+  assert.equal(await musicbrainz("Words of Radiance", [60], empty, async () => {}), null);
+});
+
+test("ASIN comes from a pasted Audible link or code", () => {
+  assert.equal(asinFrom("https://www.audible.com/pd/Words-of-Radiance-Audiobook/B00HWF0MHW?qid=1&sr=1-1"), "B00HWF0MHW");
+  assert.equal(asinFrom("https://www.audible.co.uk/pd/B00HWF0MHW"), "B00HWF0MHW");
+  assert.equal(asinFrom("  b00hwf0mhw "), "B00HWF0MHW");
+  assert.equal(asinFrom("https://www.amazon.com/dp/B00HWF0MHW/ref=x"), "B00HWF0MHW");
+  assert.equal(asinFrom("Words of Radiance"), "");
+  assert.equal(asinFrom("https://www.audible.com/search?keywords=B00HWF0MHW1"), "");
+  assert.equal(searchURL("Words of Radiance Brandon Sanderson", "uk"), "https://www.audible.co.uk/search?keywords=Words%20of%20Radiance%20Brandon%20Sanderson");
+});
 
 test("language comes from tag codes first, then from title and author", () => {
   assert.equal(detectLanguage("rus", "Words", "Author"), "ru");

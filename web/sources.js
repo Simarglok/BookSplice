@@ -167,6 +167,19 @@ const STORES = {
 };
 export const productURL = (asin, region) =>
   "https://www.audible." + (STORES[region] || "com") + "/pd/" + asin;
+// Audible's catalog API does not allow requests from web pages (no CORS), so
+// the web app cannot search Audible by title; the desktop app can. The user
+// opens this store search and pastes the edition link instead.
+export const searchURL = (query, region) =>
+  "https://www.audible." + (STORES[region] || "com") + "/search?keywords=" +
+  encodeURIComponent(query);
+// ASIN from a pasted ASIN or Audible product link.
+export function asinFrom(text) {
+  const s = String(text || "").trim();
+  const link = /\/(?:pd|dp)\/(?:[^/?#]*\/)?([A-Z0-9]{10})(?:[/?#]|$)/i.exec(s);
+  const code = (link?.[1] || /^\s*([A-Z0-9]{10})\s*$/i.exec(s)?.[1] || "").toUpperCase();
+  return validAsin(code) ? code : "";
+}
 
 async function json(url, fetcher, timeout = 15000) {
   const abort = new AbortController();
@@ -261,9 +274,10 @@ export async function musicbrainz(title, tracks, fetcher = fetch, wait = pause) 
   if (!title) return null;
   const quoted = '"' + title.replace(/["\\]/g, " ") + '"';
   const base = "https://musicbrainz.org/ws/2/release";
-  // MusicBrainz often answers "busy" (503) to the first request: retry.
+  // MusicBrainz often answers "busy" (503) for a while: retry with backoff.
+  // { unavailable: true } means no answer, so "not found" is not final.
   const get = async (url) => {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       if (attempt) await wait(1500 * attempt);
       const d = await json(url, fetcher);
       if (d) return d;
@@ -276,13 +290,16 @@ export async function musicbrainz(title, tracks, fetcher = fetch, wait = pause) 
       encodeURIComponent("release:" + quoted + " AND secondarytype:audiobook") +
       "&fmt=json&limit=10",
   );
-  const releases = (found?.releases || [])
+  if (!Array.isArray(found?.releases)) return { unavailable: true };
+  const releases = found.releases
     .filter((r) => r["track-count"] >= tracks.length && r["track-count"] <= tracks.length * 8)
     .slice(0, 4);
-  let best = null;
+  let best = null,
+    missed = 0;
   for (const r of releases) {
     await wait(1100);
     const d = await get(base + "/" + r.id + "?inc=recordings&fmt=json");
+    if (!d) missed++;
     const list = (d?.media || [])
       .flatMap((m) => m.tracks || [])
       .map((t) => ({ title: cleanTitle(t.title || ""), seconds: (t.length || 0) / 1000 }));
@@ -299,7 +316,7 @@ export async function musicbrainz(title, tracks, fetcher = fetch, wait = pause) 
     if (!result.generic) return result;
     best ||= result;
   }
-  return best;
+  return best || (missed ? { unavailable: true } : null);
 }
 export const releaseURL = (id) => "https://musicbrainz.org/release/" + id;
 

@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as td:
 (contents/"Info.plist").write_bytes(plistlib.dumps(dict(
     CFBundleIdentifier="local.booksplice.beta",CFBundleName="BookSplice",
     CFBundleExecutable="BookSplice",CFBundlePackageType="APPL",
-    CFBundleIconFile="BookSplice",CFBundleVersion="44",CFBundleShortVersionString="0.4.0", CFBundleDisplayName="BookSplice Beta", CFBundleLocalizations=["en","ru"],
+    CFBundleIconFile="BookSplice",CFBundleVersion="45",CFBundleShortVersionString="0.4.0", CFBundleDisplayName="BookSplice Beta", CFBundleLocalizations=["en","ru"],
     NSHighResolutionCapable=True,NSSpeechRecognitionUsageDescription="BookSplice recognises the first seconds of each chapter on this Mac to check chapter titles.",NSPrincipalClass="NSApplication")))
 seen={}
 def bundle(src,out):

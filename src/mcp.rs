@@ -584,7 +584,10 @@ fn find_metadata(b: &Book, a: &Value) -> Result<Value, String> {
         "source": source,
         "suggestions": suggestions,
         "messages": d.messages,
-        "hint": if suggestions.is_empty() {
+        "musicbrainz_busy": d.busy,
+        "hint": if suggestions.is_empty() && d.busy {
+            "MusicBrainz did not answer (it is often busy). Wait a minute and call find_metadata again, or pass the Audible asin of the exact edition."
+        } else if suggestions.is_empty() {
             "Nothing matched by duration. Search the web for the exact edition (publisher, narrator, runtime), then call find_metadata again with its Audible asin, or set titles with update_book."
         } else {
             "Review the suggestions, then pass the ones you accept to update_book: title/author/narrator fields and chapters as {id, title}."

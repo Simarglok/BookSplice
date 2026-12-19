@@ -436,6 +436,8 @@ pub struct Direct {
     pub audible: Option<Audible>,
     pub release: Option<Release>,
     pub messages: Vec<String>,
+    // MusicBrainz did not answer, so "not found" is not final.
+    pub busy: bool,
 }
 fn generic(s: &str) -> bool {
     let s = s.trim().to_lowercase();
@@ -464,11 +466,20 @@ fn generic(s: &str) -> bool {
     !rest.is_empty()
         && (rest.bytes().all(|b| b.is_ascii_digit()) || rest.chars().all(|c| "ivxlc".contains(c)))
 }
+// What MusicBrainz gave: a matching release, a match with only numbered
+// titles, or no answer at all (the service is often busy).
+#[derive(Default)]
+pub struct Musicbrainz {
+    pub release: Option<Release>,
+    pub numbered: bool,
+    pub unavailable: bool,
+}
 // MusicBrainz audiobook releases with track titles and durations. One request
 // per second, as the service asks.
-pub fn musicbrainz(title: &str, tracks: &[f64]) -> (Option<Release>, bool) {
+pub fn musicbrainz(title: &str, tracks: &[f64]) -> Musicbrainz {
+    let mut out = Musicbrainz::default();
     if title.trim().is_empty() {
-        return (None, false);
+        return out;
     }
     let base = "https://musicbrainz.org/ws/2/release";
     let query = format!(
@@ -476,9 +487,9 @@ pub fn musicbrainz(title: &str, tracks: &[f64]) -> (Option<Release>, bool) {
         title.replace(['"', '\\'], " ")
     );
     let url = search_url(base, &[("query", &query), ("fmt", "json"), ("limit", "10")]);
-    // MusicBrainz often answers "busy" (503) to the first request: retry.
+    // MusicBrainz often answers "busy" (503) for a while: retry with backoff.
     let retry = |url: &str| {
-        (0..3u64).find_map(|attempt| {
+        (0..5u64).find_map(|attempt| {
             if attempt > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(1500 * attempt));
             }
@@ -486,9 +497,10 @@ pub fn musicbrainz(title: &str, tracks: &[f64]) -> (Option<Release>, bool) {
         })
     };
     let Some(found) = retry(&url).filter(|d| d["releases"].is_array()) else {
-        return (None, false);
+        out.unavailable = true;
+        return out;
     };
-    let mut numbered = false;
+    let (mut tried, mut answered) = (0, 0);
     for r in found["releases"].as_array().into_iter().flatten().take(10) {
         let count = r["track-count"].as_u64().unwrap_or(0) as usize;
         let Some(id) = r["id"].as_str() else { continue };
@@ -496,9 +508,11 @@ pub fn musicbrainz(title: &str, tracks: &[f64]) -> (Option<Release>, bool) {
             continue;
         }
         std::thread::sleep(std::time::Duration::from_millis(1100));
+        tried += 1;
         let Some(d) = retry(&format!("{base}/{id}?inc=recordings&fmt=json")) else {
             continue;
         };
+        answered += 1;
         let list: Vec<Chapter> = d["media"]
             .as_array()
             .into_iter()
@@ -516,20 +530,20 @@ pub fn musicbrainz(title: &str, tracks: &[f64]) -> (Option<Release>, bool) {
             continue;
         };
         if aligned.iter().all(|a| generic(&a.title)) {
-            numbered = true;
+            out.numbered = true;
             continue;
         }
-        return (
-            Some(Release {
-                id: id.into(),
-                title: clean(d["title"].as_str().unwrap_or("")),
-                date: d["date"].as_str().unwrap_or("").into(),
-                aligned,
-            }),
-            false,
-        );
+        out.release = Some(Release {
+            id: id.into(),
+            title: clean(d["title"].as_str().unwrap_or("")),
+            date: d["date"].as_str().unwrap_or("").into(),
+            aligned,
+        });
+        out.numbered = false;
+        return out;
     }
-    (None, numbered)
+    out.unavailable = answered < tried;
+    out
 }
 pub fn release_url(id: &str) -> String {
     format!("https://musicbrainz.org/release/{id}")
@@ -555,6 +569,7 @@ pub fn direct(
         audible: None,
         release: None,
         messages: vec![],
+        busy: false,
     };
     for &r in &regions {
         let code = match asin {
@@ -606,14 +621,15 @@ pub fn direct(
             .and_then(|a| a.book.as_ref())
             .map_or(title, |b| b.title.as_str())
             .to_string();
-        let (release, numbered) = musicbrainz(&name, tracks);
-        if numbered {
+        let mb = musicbrainz(&name, tracks);
+        if mb.numbered {
             out.messages.push(crate::tr!(
                 "Издание MusicBrainz совпадает по длительностям дорожек, но названия там только номера.",
                 "A MusicBrainz release matches the track durations but has only numbered titles."
             ).into());
         }
-        out.release = release;
+        out.busy = mb.unavailable && mb.release.is_none();
+        out.release = mb.release;
     }
     out
 }
@@ -820,8 +836,7 @@ fn live_musicbrainz() {
     let spec = std::env::var("BOOKSPLICE_MB").unwrap();
     let (title, secs) = spec.split_once('|').unwrap();
     let tracks: Vec<f64> = secs.split(':').map(|s| s.parse().unwrap()).collect();
-    let (found, _) = musicbrainz(title, &tracks);
-    let r = found.expect("release");
+    let r = musicbrainz(title, &tracks).release.expect("release");
     println!(
         "{} {} {} aligned {}",
         r.id,

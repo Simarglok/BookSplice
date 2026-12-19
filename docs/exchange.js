@@ -29,6 +29,9 @@ import {
   musicbrainz,
   releaseURL,
   validAsin,
+  asinFrom,
+  searchURL,
+  audibleRegion,
 } from "./sources.js";
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
@@ -112,7 +115,9 @@ export function exchange({ tracks, editable, render, tr, duration }) {
   // and above the suggestions they describe in review.
   function place(name) {
     if (name === "review") $("changes").before(feedback);
-    else $(name === "request" ? "stepRequest" : "stepReply").append(feedback);
+    // Catalog results sit above the ChatGPT steps: they are the main path.
+    else if (name === "request") $("stepRequest").before(feedback);
+    else $("stepReply").append(feedback);
   }
   for (const [k, id] of [
     ["request", "stepRequest"],
@@ -650,24 +655,70 @@ export function exchange({ tracks, editable, render, tr, duration }) {
     feedback.append(el);
   }
   const hours = (s) => duration(Math.round(s));
+  // An inline field for an Audible link or ASIN, with a store search for
+  // this book. Audible blocks title searches from web pages.
+  function asinForm(r) {
+    const box = document.createElement("div"),
+      field = document.createElement("input"),
+      find = document.createElement("button"),
+      store = document.createElement("a"),
+      region = audibleRegion(request.book?.language),
+      query = [session.base.title, session.base.author].filter(Boolean).join(" ");
+    box.id = "asinBox";
+    field.id = "asinInput";
+    field.type = "text";
+    field.autocomplete = "off";
+    field.spellcheck = false;
+    field.placeholder = say("Audible link or ASIN", "Ссылка Audible или ASIN");
+    field.setAttribute("aria-label", field.placeholder);
+    find.type = "button";
+    find.id = "asinFind";
+    find.textContent = say("Use this edition", "Взять это издание");
+    store.id = "audibleSearch";
+    store.href = searchURL(query, region);
+    store.target = "_blank";
+    store.rel = "noopener noreferrer";
+    store.textContent = say("Find the book on Audible ↗", "Найти книгу на Audible ↗");
+    const go = () => {
+      const asin = asinFrom(field.value);
+      if (!asin) {
+        field.setCustomValidity(say("Paste an Audible book link or a 10-character ASIN.", "Вставьте ссылку на книгу в Audible или ASIN из 10 знаков."));
+        return field.reportValidity();
+      }
+      field.setCustomValidity("");
+      direct({ ...(r || {}), changes: r?.changes || [], asin }, find);
+    };
+    find.onclick = go;
+    field.onkeydown = (e) => e.key === "Enter" && go();
+    field.oninput = () => field.setCustomValidity("");
+    const hint = document.createElement("span");
+    hint.textContent = say(
+      "Audible does not let web pages search its catalog by title. Open the book on Audible and paste its link here: chapters are then matched by duration. The desktop app searches Audible by itself.",
+      "Audible не даёт веб-страницам искать в каталоге по названию. Откройте книгу на Audible и вставьте сюда ссылку — главы сопоставятся по длительности. Настольное приложение ищет в Audible само.",
+    );
+    box.append(hint, store, field, find);
+    feedback.append(box);
+  }
   async function direct(r, button, auto = false) {
     const label = button.textContent,
-      asked = session?.request;
-    if (auto)
+      asked = session?.request,
+      before = input.value;
+    let asin = r?.asin || tracks().map((t) => t.asin).find(validAsin),
+      edition = null,
+      mb = null;
+    if (auto === true)
       say2(
         "info",
-        "Searching Audible and MusicBrainz…",
-        "Ищем издание в Audible и MusicBrainz…",
+        asin ? "Searching Audible and MusicBrainz…" : "Searching MusicBrainz…",
+        asin ? "Ищем издание в Audible и MusicBrainz…" : "Ищем издание в MusicBrainz…",
       );
     button.disabled = true;
     button.textContent = say("Searching…", "Поиск…");
     const seconds = layout.map((c) => c.seconds),
       total = seconds.reduce((a, b) => a + b, 0),
       language = request.book?.language;
-    let asin = r?.asin || tracks().map((t) => t.asin).find(validAsin),
-      edition = null,
-      mb = null;
     const messages = [];
+    let busy = false;
     const lookup = async () => {
       edition = asin ? await audibleEdition(asin, language, seconds) : null;
       if (edition?.runtimeMismatch) {
@@ -689,7 +740,10 @@ export function exchange({ tracks, editable, render, tr, duration }) {
       const title =
         r?.changes.find((c) => c.id === "title")?.value || session.base.title;
       mb = await musicbrainz(title, seconds);
-      if (mb?.generic) {
+      if (mb?.unavailable) {
+        busy = true;
+        mb = null;
+      } else if (mb?.generic) {
         messages.push([
           "note",
           "MusicBrainz release “" + mb.title + "” matches the track durations but has only numbered titles.",
@@ -698,21 +752,15 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         mb = null;
       }
     }
-    // Results of the automatic search are dropped once the user moved on.
-    if (auto && (asked !== session?.request || rows.length || input.value.trim())) {
+    // Results of an automatic search are dropped once the user moved on.
+    if (
+      asked !== session?.request ||
+      (auto === true && (rows.length || input.value.trim())) ||
+      (auto === "reply" && input.value !== before)
+    ) {
       button.disabled = false;
       button.textContent = label;
       return;
-    }
-    if (!edition && !mb && !asin && !auto) {
-      const typed = window.prompt(
-        say(
-          "Nothing found automatically. Enter the Audible ASIN or a link to the Audible page of this edition.",
-          "Автоматически ничего не найдено. Введите ASIN или ссылку на страницу этого издания на Audible.",
-        ),
-      );
-      asin = /\b([A-Z0-9]{10})\b/.exec(String(typed || "").toUpperCase())?.[1];
-      if (asin) await lookup();
     }
     button.disabled = false;
     button.textContent = label;
@@ -728,13 +776,33 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         ),
       );
     if (!found.length) {
+      // After a ChatGPT reply its suggestions stay on screen.
+      if (auto === "reply") {
+        for (const m of messages) say2(...m);
+        if (!messages.length)
+          say2("note", "Audible has no data for ASIN " + asin + ".", "У Audible нет данных по ASIN " + asin + ".");
+        return;
+      }
       reset();
       for (const m of messages) say2(...m);
-      return say2(
-        "warning",
-        "Audible and MusicBrainz have no edition with matching durations. Ask ChatGPT below.",
-        "В Audible и MusicBrainz нет издания с подходящими длительностями. Спросите ChatGPT ниже.",
-      );
+      if (busy)
+        say2(
+          "warning",
+          "MusicBrainz is busy and did not answer. Search again in a minute.",
+          "MusicBrainz сейчас перегружен и не ответил. Повторите поиск через минуту.",
+        );
+      else
+        say2(
+          "warning",
+          r?.asin
+            ? "This Audible edition does not fit, and MusicBrainz has no edition with matching durations."
+            : "MusicBrainz has no edition with matching durations.",
+          r?.asin
+            ? "Это издание Audible не подходит, а в MusicBrainz нет издания с подходящими длительностями."
+            : "В MusicBrainz нет издания с подходящими длительностями.",
+        );
+      asinForm(r);
+      return say2("note", "Or ask ChatGPT below.", "Или спросите ChatGPT ниже.");
     }
     const ids = new Set(found.map((c) => c.id));
     const kept = (r?.changes || [])
@@ -949,6 +1017,10 @@ export function exchange({ tracks, editable, render, tr, duration }) {
         );
         button.onclick = () => direct(r, button);
         feedback.append(button);
+        // Audible chapters carry durations, so use them right away; the
+        // button stays for a retry if the lookup fails.
+        directUsed = r.asin;
+        direct(r, button, "reply");
       }
       stepTitles();
       step("review");

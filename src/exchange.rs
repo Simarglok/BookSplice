@@ -918,10 +918,17 @@ impl Exchange {
         }
         let mut messages = d.messages;
         if found.is_empty() {
-            messages.push(tr!(
-                "В Audible и MusicBrainz нет издания с подходящими длительностями. Спросите ChatGPT ниже.",
-                "Audible and MusicBrainz have no edition with matching durations. Ask ChatGPT below."
-            ).into());
+            messages.push(if d.busy {
+                tr!(
+                    "MusicBrainz сейчас перегружен и не ответил, а в Audible подходящего издания нет. Повторите поиск через минуту или спросите ChatGPT ниже.",
+                    "MusicBrainz is busy and did not answer, and Audible has no matching edition. Search again in a minute or ask ChatGPT below."
+                )
+            } else {
+                tr!(
+                    "В Audible и MusicBrainz нет издания с подходящими длительностями. Спросите ChatGPT ниже.",
+                    "Audible and MusicBrainz have no edition with matching durations. Ask ChatGPT below."
+                )
+            }.into());
             self.found = Some(messages.join(" "));
             return;
         }

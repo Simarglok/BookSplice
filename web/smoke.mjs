@@ -222,9 +222,18 @@ try {
     p.evaluate(() => [...document.querySelectorAll("#exchange .step")].filter((e) => e.open).map((e) => e.id));
   assert.deepEqual(await opened(), ["stepRequest"]);
   // The catalog search runs first; ChatGPT is offered when it finds nothing.
+  // WebKit under Playwright fails the routed cross-origin fetch, which reads
+  // as a busy MusicBrainz after the retries.
   await p.waitForFunction(() =>
-    /нет издания|no edition/i.test(document.querySelector("#feedback").textContent),
+    /нет издания|no edition|перегружен|is busy/i.test(document.querySelector("#feedback").textContent),
+    null,
+    { timeout: 40000 },
   );
+  // Audible blocks title searches from web pages: the user pastes a link.
+  assert.match(await p.getAttribute("#audibleSearch", "href"), /^https:\/\/www\.audible\.com\/search\?keywords=/);
+  await p.fill("#asinInput", "not a link");
+  await p.click("#asinFind");
+  assert.equal(await p.evaluate(() => document.querySelector("#asinInput").validity.valid), false);
   assert.equal((await p.innerText("#lookup")).trim(), "Найти метаданные");
   assert.equal(await p.locator("#splitBatch").count(), 0);
   assert.equal(await p.getAttribute("#sendToChat", "class"), "primary");
@@ -322,7 +331,10 @@ try {
   await openStep("stepReply");
   await p.fill("#response", JSON.stringify({ ...same, asin: "B00HWF0MHW" }));
   await p.click("#readResponse");
+  // An ASIN in the reply starts the Audible lookup at once.
+  await p.waitForFunction(() => !document.querySelector("#audible")?.disabled, null, { timeout: 60000 });
   assert.match(await p.innerText("#audible"), /Audible.*B00HWF0MHW/);
+  assert.match(await p.innerText("#feedback"), /нет данных по ASIN B00HWF0MHW/);
   await openStep("stepReply");
   await p.fill("#response", JSON.stringify({ ...same, batch: 2 }));
   await p.click("#readResponse");
