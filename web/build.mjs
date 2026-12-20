@@ -18,6 +18,20 @@ execFileSync("rustc", [
   out + "credits.wasm",
 ]);
 fs.chmodSync(out + "credits.wasm", 0o644);
+// EPUB editing: src/epub.rs through web/epub.rs.
+execFileSync("rustc", [
+  "--edition=2021",
+  "--crate-type=cdylib",
+  "--target=wasm32-unknown-unknown",
+  "-C",
+  "opt-level=s",
+  "-C",
+  "strip=symbols",
+  "epub.rs",
+  "-o",
+  out + "epub.wasm",
+]);
+fs.chmodSync(out + "epub.wasm", 0o644);
 await build({
   entryPoints: ["worker.js"],
   bundle: true,
@@ -41,6 +55,9 @@ const assets = [
   "icon.png",
   "icon-192.png",
   "credits.wasm",
+  "epub.wasm",
+  "epub.js",
+  "ebook.js",
   "worker.js",
   "notices.txt",
 ];

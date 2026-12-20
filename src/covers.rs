@@ -389,11 +389,13 @@ struct Editor {
     mode: Mode,
     position: f32,
     preview: Option<TextureHandle>,
+    // Ebook covers keep their own proportions; audiobook covers are square.
+    free: bool,
 }
 impl Editor {
-    fn new(bytes: Vec<u8>, info: String) -> Option<Self> {
+    fn new(bytes: Vec<u8>, info: String, free: bool) -> Option<Self> {
         let im = decode(&bytes)?;
-        let mode = if im.width() == im.height() {
+        let mode = if free || im.width() == im.height() {
             Mode::Original
         } else {
             Mode::Blur
@@ -405,6 +407,7 @@ impl Editor {
             mode,
             position: 0.5,
             preview: None,
+            free,
         })
     }
     fn output(&self) -> Option<Vec<u8>> {
@@ -420,15 +423,17 @@ impl Editor {
     }
     fn show(&mut self, ui: &mut Ui) -> bool {
         let before = (self.mode, self.position);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.mode,
-                Mode::Blur,
-                tr!("Размытый фон", "Soft background"),
-            );
-            ui.selectable_value(&mut self.mode, Mode::Crop, tr!("Обрезка", "Square crop"));
-            ui.selectable_value(&mut self.mode, Mode::Original, tr!("Оригинал", "Original"));
-        });
+        if !self.free {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(
+                    &mut self.mode,
+                    Mode::Blur,
+                    tr!("Размытый фон", "Soft background"),
+                );
+                ui.selectable_value(&mut self.mode, Mode::Crop, tr!("Обрезка", "Square crop"));
+                ui.selectable_value(&mut self.mode, Mode::Original, tr!("Оригинал", "Original"));
+            });
+        }
         if self.mode == Mode::Crop && self.im.width() != self.im.height() {
             ui.add(
                 Slider::new(&mut self.position, 0.0..=1.0)
@@ -492,6 +497,7 @@ pub struct Search {
     failed: bool,
     editor: Option<Editor>,
     local: bool,
+    free: bool,
 }
 impl Search {
     pub fn open(&mut self, title: &str, author: &str, language: &str) {
@@ -510,9 +516,14 @@ impl Search {
         *self = Self {
             visible: true,
             local: true,
-            editor: Editor::new(bytes.to_vec(), String::new()),
+            editor: Editor::new(bytes.to_vec(), String::new(), false),
             ..Default::default()
         }
+    }
+    /// Cover search for an ebook: the picture keeps its proportions.
+    pub fn open_book(&mut self, title: &str, author: &str, language: &str) {
+        self.open(title, author, language);
+        self.free = true;
     }
     fn task(
         &mut self,
@@ -773,6 +784,7 @@ impl Search {
                                             .map(|r| format!("{} · {}", r.title, r.info))
                                             .collect::<Vec<_>>()
                                             .join("\n"),
+                                        self.free,
                                     )
                                 }
                             }
@@ -881,7 +893,7 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
             .encode_image(&im)
             .unwrap();
-        let mut ed = Editor::new(jpeg.clone(), String::new()).unwrap();
+        let mut ed = Editor::new(jpeg.clone(), String::new(), false).unwrap();
         assert_eq!(decode(&ed.output().unwrap()).unwrap().width(), 128);
         ed.mode = Mode::Original;
         assert_eq!(ed.output().unwrap(), jpeg);
@@ -897,7 +909,7 @@ mod tests {
             Cover::new(jpeg, &ctx).unwrap()
         };
         let small = make(64);
-        let mut editor = Editor::new(small.bytes.clone(), String::new()).unwrap();
+        let mut editor = Editor::new(small.bytes.clone(), String::new(), false).unwrap();
         editor.mode = Mode::Crop;
         editor.position = 0.25;
         let (tx, rx) = mpsc::channel();

@@ -127,7 +127,11 @@ function duplicate(a, b) {
   for (let i = 0; i < a.hash.length; i++) d += Math.abs(a.hash[i] - b.hash[i]);
   return d <= 16 * 16 * 3 * 3;
 }
+// The same search serves the audiobook cover (square layouts) and the ebook
+// cover (original proportions only): open() switches the target.
 export function gallery({ language, apply, current, tr }) {
+  const audio = { language, apply, square: true };
+  let target = audio;
   const dialog = $("coverSearch"),
     results = $("coverResults"),
     query = $("coverQuery"),
@@ -181,15 +185,15 @@ export function gallery({ language, apply, current, tr }) {
       task.signal.removeEventListener("abort", cancel);
     }
   }
-  $("findCover").onclick = () => {
+  function show(text, to) {
+    target = to;
     reset();
-    query.value = [$("title").value, $("author").value]
-      .join(" ")
-      .trim()
-      .slice(0, 250);
+    query.value = text.trim().slice(0, 250);
     dialog.showModal();
     query.focus();
-  };
+  }
+  $("findCover").onclick = () =>
+    show([$("title").value, $("author").value].join(" "), audio);
   $("closeCovers").onclick = () => dialog.close();
   dialog.onclose = reset;
   query.oninput = reset;
@@ -252,7 +256,7 @@ export function gallery({ language, apply, current, tr }) {
       entries = [];
     }
     if (task !== job) return;
-    rows = editions(work, entries, language());
+    rows = editions(work, entries, target.language());
     format.value = "";
     lang.replaceChildren(
       new Option(t("All languages", "Все языки"), ""),
@@ -464,7 +468,9 @@ export function gallery({ language, apply, current, tr }) {
     $("coverDetails").textContent = list
       .map((r) => r.title + " · " + describe(r))
       .join("\n");
-    mode.value = asset.w === asset.h ? "original" : "blur";
+    mode.value =
+      asset.w === asset.h || !target.square ? "original" : "blur";
+    mode.hidden = !target.square;
     slider.value = 50;
     $("coverApply").disabled = true;
     canvas.width = 1;
@@ -505,7 +511,7 @@ export function gallery({ language, apply, current, tr }) {
               canvas.toBlob(resolve, "image/jpeg", 0.9),
             );
       const bytes = new Uint8Array(await blob.arrayBuffer());
-      if (selected === item && editor.open && apply(bytes)) {
+      if (selected === item && editor.open && target.apply(bytes)) {
         editor.close();
         dialog.close();
       }
@@ -516,6 +522,7 @@ export function gallery({ language, apply, current, tr }) {
     }
   };
   $("editCover").onclick = () => {
+    target = audio;
     const bytes = current(),
       img = $("preview");
     if (!bytes || !img.naturalWidth) return;
@@ -540,5 +547,9 @@ export function gallery({ language, apply, current, tr }) {
       },
       [],
     );
+  };
+  return {
+    // Ebook covers keep their proportions.
+    open: (text, opts) => show(text, { ...opts, square: false }),
   };
 }

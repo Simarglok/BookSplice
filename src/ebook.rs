@@ -1,0 +1,1022 @@
+// The Ebooks tab: open an EPUB, edit its metadata and cover, and save a new
+// EPUB next to it. The original file is never changed. The same core as the
+// web app (src/epub.rs) does the reading and writing.
+use crate::epub;
+use crate::theme::*;
+use crate::{tr, trf};
+use eframe::egui::*;
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+};
+
+// Form fields as text. Several authors are separated by "&", as in Calibre,
+// because names may contain commas.
+#[derive(Clone, Default, PartialEq)]
+struct Form {
+    title: String,
+    authors: String,
+    series: String,
+    series_index: String,
+    language: String,
+    publisher: String,
+    date: String,
+    isbn: String,
+    subjects: String,
+    description: String,
+}
+fn tidy(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+fn list(s: &str, sep: &[char]) -> Vec<String> {
+    s.split(sep).map(tidy).filter(|x| !x.is_empty()).collect()
+}
+impl Form {
+    fn from(m: &epub::Meta) -> Self {
+        Self {
+            title: m.title.clone(),
+            authors: m.authors.join(" & "),
+            series: m.series.clone(),
+            series_index: m.series_index.clone(),
+            language: m.language.clone(),
+            publisher: m.publisher.clone(),
+            date: m.date.clone(),
+            isbn: m.isbn.clone(),
+            subjects: m.subjects.join(", "),
+            description: m.description.clone(),
+        }
+    }
+    fn meta(&self) -> epub::Meta {
+        epub::Meta {
+            title: tidy(&self.title),
+            authors: list(&self.authors, &['&']),
+            series: tidy(&self.series),
+            series_index: tidy(&self.series_index),
+            language: tidy(&self.language),
+            publisher: tidy(&self.publisher),
+            date: tidy(&self.date),
+            isbn: tidy(&self.isbn),
+            subjects: list(&self.subjects, &[',', ';']),
+            // Paragraph breaks in a description are kept.
+            description: self.description.trim().to_string(),
+        }
+    }
+}
+// Which fields differ, in form order. The original is compared after the
+// same clean-up, so a book with odd spacing does not count as changed.
+fn changes(book: &epub::Meta, form: &Form) -> Vec<&'static str> {
+    let (a, b) = (Form::from(book).meta(), form.meta());
+    let mut out = vec![];
+    for (k, same) in [
+        ("title", a.title == b.title),
+        ("authors", a.authors == b.authors),
+        ("series", a.series == b.series),
+        ("series_index", a.series_index == b.series_index),
+        ("language", a.language == b.language),
+        ("publisher", a.publisher == b.publisher),
+        ("date", a.date == b.date),
+        ("isbn", a.isbn == b.isbn),
+        ("subjects", a.subjects == b.subjects),
+        ("description", a.description == b.description),
+    ] {
+        if !same {
+            out.push(k)
+        }
+    }
+    out
+}
+fn field_name(k: &str) -> &'static str {
+    match k {
+        "title" => tr!("название", "title"),
+        "authors" => tr!("авторы", "authors"),
+        "series" => tr!("серия", "series"),
+        "series_index" => tr!("номер в серии", "number in series"),
+        "language" => tr!("язык", "language"),
+        "publisher" => tr!("издательство", "publisher"),
+        "date" => tr!("дата издания", "published"),
+        "isbn" => "ISBN",
+        "subjects" => tr!("жанры", "genres"),
+        "description" => tr!("аннотация", "description"),
+        _ => tr!("обложка", "cover"),
+    }
+}
+/// The suggested name of the new file: "Author - Title.epub".
+pub fn file_name(meta: &epub::Meta, original: &Path) -> String {
+    let pick = |s: &str| -> String {
+        let s: String = s
+            .chars()
+            .map(|c| {
+                if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect();
+        tidy(&s).chars().take(120).collect()
+    };
+    let (title, author) = (
+        pick(&meta.title),
+        pick(meta.authors.first().map_or("", |s| s.as_str())),
+    );
+    let stem = original
+        .file_stem()
+        .map_or(String::new(), |s| s.to_string_lossy().into_owned());
+    let name = if title.is_empty() {
+        format!("{stem} (BookSplice).epub")
+    } else if author.is_empty() {
+        format!("{title}.epub")
+    } else {
+        format!("{author} - {title}.epub")
+    };
+    // Never suggest the name of the file being edited.
+    if original
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&name))
+    {
+        format!("{} (BookSplice).epub", name.trim_end_matches(".epub"))
+    } else {
+        name
+    }
+}
+fn media_of(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', ..] => Some("image/png"),
+        [0xff, 0xd8, ..] => Some("image/jpeg"),
+        _ => None,
+    }
+}
+// A picture in the format of the cover it replaces, so the file keeps its name
+// and media type. A book without a cover gets the picture as it is.
+fn cover_for(bytes: &[u8], current: Option<&str>) -> Result<(Vec<u8>, String), String> {
+    let Some(have) = media_of(bytes) else {
+        return Err(tr!("Выберите JPEG или PNG.", "Choose a JPEG or PNG.").into());
+    };
+    if bytes.len() > 12 << 20 {
+        return Err(tr!(
+            "Выберите JPEG или PNG до 12 МБ.",
+            "Choose a JPEG or PNG under 12 MB."
+        )
+        .into());
+    }
+    let want = match current {
+        None => have,
+        Some(m @ ("image/jpeg" | "image/png")) => m,
+        Some(m) => {
+            return Err(trf!(
+                "Обложку в формате {} пока нельзя заменить.",
+                "A {} cover cannot be replaced yet.",
+                m
+            ))
+        }
+    };
+    if want == have {
+        return Ok((bytes.to_vec(), want.into()));
+    }
+    let im = image::load_from_memory(bytes).map_err(|_| {
+        tr!(
+            "Не удалось прочитать изображение.",
+            "Could not read this image."
+        )
+        .to_string()
+    })?;
+    let mut out = Vec::new();
+    let done = if want == "image/png" {
+        im.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .is_ok()
+    } else {
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92)
+            .encode_image(&im.to_rgb8())
+            .is_ok()
+    };
+    if done {
+        Ok((out, want.into()))
+    } else {
+        Err(tr!(
+            "Не удалось прочитать изображение.",
+            "Could not read this image."
+        )
+        .into())
+    }
+}
+// The new EPUB, checked by reading it back, written to `out`. A temporary
+// file next to it is renamed at the end, so a failed save never leaves half a
+// book under the chosen name.
+fn write(
+    data: &[u8],
+    book: &epub::Book,
+    meta: &epub::Meta,
+    cover: Option<&(Vec<u8>, String)>,
+    out: &Path,
+    ru: bool,
+) -> Result<(), String> {
+    let change = epub::Change {
+        meta,
+        cover: cover.map(|(b, m)| (b.as_slice(), m.as_str())),
+    };
+    let bytes = epub::save(data, book, &change)
+        .and_then(|bytes| epub::verify(&bytes, meta, &book.damaged).map(|_| bytes))
+        .map_err(|e| e.message(ru))?;
+    let tmp = out.with_extension("epub.part");
+    std::fs::write(&tmp, &bytes)
+        .and_then(|_| std::fs::rename(&tmp, out))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })
+}
+fn megabytes(n: usize) -> String {
+    let v = format!("{:.1}", n as f64 / 1048576.);
+    let v = v.trim_end_matches(".0");
+    if crate::language::ru() {
+        format!("{} МБ", v.replace('.', ","))
+    } else {
+        format!("{v} MB")
+    }
+}
+
+// Two fields in one row; `share` is the first one's part of the width.
+fn pair(ui: &mut Ui, a: (&str, &mut String, &str), b: (&str, &mut String, &str), share: f32) {
+    let gap = 10.;
+    let w = ui.available_width() - gap;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for ((title, value, hint), width) in [(a, w * share), (b, w * (1. - share))] {
+            ui.allocate_ui_with_layout(vec2(width, 0.), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(width);
+                field(ui, title, value, hint)
+            });
+        }
+    });
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Tone {
+    Warn,
+    Ok,
+}
+// A message in both languages, so switching the language updates it.
+struct Note {
+    ru: String,
+    en: String,
+    tone: Tone,
+}
+enum Ask {
+    Open(PathBuf),
+    Reset,
+}
+struct Loaded {
+    path: PathBuf,
+    data: Vec<u8>,
+    book: epub::Book,
+    cover: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct Editor {
+    loaded: Option<Loaded>,
+    form: Form,
+    replaced: Option<(Vec<u8>, String)>,
+    texture: Option<TextureHandle>,
+    size: Option<[usize; 2]>,
+    note: Option<Note>,
+    ask: Option<Ask>,
+    saving: Option<mpsc::Receiver<Result<PathBuf, String>>>,
+    saved: Option<PathBuf>,
+    more: bool,
+}
+impl Editor {
+    /// Edits for the screenshot test.
+    #[cfg(test)]
+    pub fn demo_edit(&mut self) {
+        self.form.title = "New title".into();
+        self.form.series = "Saga".into();
+        self.form.series_index = "3".into();
+        self.form.isbn = "978-0-7653-2636-0".into();
+        self.more = true;
+    }
+    pub fn busy(&self) -> bool {
+        self.saving.is_some()
+    }
+    fn list(&self) -> Vec<&'static str> {
+        let Some(l) = &self.loaded else {
+            return vec![];
+        };
+        let mut v = changes(&l.book.meta, &self.form);
+        if self.replaced.is_some() {
+            v.push("cover")
+        }
+        v
+    }
+    fn say(&mut self, ru: impl Into<String>, en: impl Into<String>, tone: Tone) {
+        self.note = Some(Note {
+            ru: ru.into(),
+            en: en.into(),
+            tone,
+        })
+    }
+    /// Open a book, asking first when edits would be lost.
+    pub fn request_open(&mut self, path: PathBuf) {
+        if self.busy() {
+            return;
+        }
+        if self.list().is_empty() {
+            self.open(path)
+        } else {
+            self.ask = Some(Ask::Open(path))
+        }
+    }
+    pub fn request_reset(&mut self) {
+        if self.busy() {
+            return;
+        }
+        if self.list().is_empty() {
+            *self = Self::default()
+        } else {
+            self.ask = Some(Ask::Reset)
+        }
+    }
+    fn open(&mut self, path: PathBuf) {
+        let data = match std::fs::read(&path) {
+            Ok(d) => d,
+            Err(e) => {
+                let e = e.to_string();
+                return self.say(
+                    format!("Не удалось открыть файл: {e}"),
+                    format!("Could not open this file: {e}"),
+                    Tone::Warn,
+                );
+            }
+        };
+        match epub::open(&data) {
+            Ok(book) => {
+                let cover = book
+                    .cover
+                    .as_ref()
+                    .and_then(|c| book.entries.iter().find(|e| e.name == c.path))
+                    .and_then(|e| epub::read(&data, e).ok())
+                    .unwrap_or_default();
+                *self = Self {
+                    form: Form::from(&book.meta),
+                    loaded: Some(Loaded {
+                        path,
+                        data,
+                        book,
+                        cover,
+                    }),
+                    ..Default::default()
+                };
+                let m = &self.loaded.as_ref().unwrap().book.meta;
+                if m.title.is_empty() && m.authors.is_empty() {
+                    self.say(
+                        "У книги нет названия и автора. Заполните их перед сохранением.",
+                        "The book has no title or author yet. Fill them in before saving.",
+                        Tone::Warn,
+                    )
+                }
+            }
+            Err(e) => self.say(e.message(true), e.message(false), Tone::Warn),
+        }
+    }
+    pub fn choose(&mut self) {
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter("EPUB", &["epub"])
+            .pick_file()
+        {
+            self.request_open(p)
+        }
+    }
+    /// A new cover from the search window or a file.
+    pub fn set_cover(&mut self, bytes: &[u8]) {
+        let Some(l) = &self.loaded else { return };
+        match cover_for(bytes, l.book.cover.as_ref().map(|c| c.media.as_str())) {
+            Ok(c) => {
+                self.replaced = Some(c);
+                self.texture = None;
+                self.note = None;
+                self.saved = None;
+            }
+            Err(e) => self.say(e.clone(), e, Tone::Warn),
+        }
+    }
+    fn cover_file(&mut self) {
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter(tr!("Обложка", "Cover"), &["jpg", "jpeg", "png"])
+            .pick_file()
+        {
+            match std::fs::read(&p) {
+                Ok(b) => self.set_cover(&b),
+                Err(e) => {
+                    let e = e.to_string();
+                    self.say(e.clone(), e, Tone::Warn)
+                }
+            }
+        }
+    }
+    fn cover_bytes(&self) -> &[u8] {
+        match (&self.replaced, &self.loaded) {
+            (Some((b, _)), _) => b,
+            (None, Some(l)) => &l.cover,
+            _ => &[],
+        }
+    }
+    fn save(&mut self, ctx: &Context) {
+        let Some(l) = &self.loaded else { return };
+        let meta = self.form.meta();
+        if meta.title.is_empty() {
+            return self.say(
+                "Введите название перед сохранением.",
+                "Enter a title before saving.",
+                Tone::Warn,
+            );
+        }
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(tr!("Сохранить EPUB", "Save EPUB"))
+            .set_file_name(file_name(&meta, &l.path))
+            .add_filter("EPUB", &["epub"]);
+        if let Some(dir) = l.path.parent() {
+            dialog = dialog.set_directory(dir)
+        }
+        let Some(mut out) = dialog.save_file() else {
+            return;
+        };
+        out.set_extension("epub");
+        let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a == b,
+        };
+        if same(&out, &l.path) {
+            return self.say(
+                "Выберите другое имя: исходный файл BookSplice не меняет.",
+                "Choose another name: BookSplice does not change the original file.",
+                Tone::Warn,
+            );
+        }
+        let (data, book, cover) = (l.data.clone(), l.book.clone(), self.replaced.clone());
+        let ru = crate::language::ru();
+        let (tx, rx) = mpsc::channel();
+        self.saving = Some(rx);
+        self.note = None;
+        self.saved = None;
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let result = write(&data, &book, &meta, cover.as_ref(), &out, ru).map(|_| out);
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+    fn poll(&mut self, ctx: &Context) {
+        if let Some(rx) = &self.saving {
+            let result = match rx.try_recv() {
+                Ok(r) => r,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => Err(tr!("Сохранение прервано", "Saving was interrupted").into()),
+            };
+            self.saving = None;
+            match result {
+                Ok(p) => {
+                    let name = p
+                        .file_name()
+                        .map_or(String::new(), |n| n.to_string_lossy().into());
+                    self.say(
+                        format!("Сохранено и проверено: {name}"),
+                        format!("Saved and checked: {name}"),
+                        Tone::Ok,
+                    );
+                    self.saved = Some(p);
+                }
+                Err(e) => self.say(
+                    format!("Не удалось сохранить: {e}"),
+                    format!("Could not save: {e}"),
+                    Tone::Warn,
+                ),
+            }
+        }
+        if self.texture.is_none() && !self.cover_bytes().is_empty() {
+            if let Ok(im) = image::load_from_memory(self.cover_bytes()) {
+                self.size = Some([im.width() as usize, im.height() as usize]);
+                let im = im.thumbnail(480, 480).to_rgba8();
+                self.texture = Some(ctx.load_texture(
+                    "ebook-cover",
+                    ColorImage::from_rgba_unmultiplied(
+                        [im.width() as usize, im.height() as usize],
+                        im.as_raw(),
+                    ),
+                    TextureOptions::LINEAR,
+                ))
+            } else {
+                self.size = None;
+            }
+        }
+    }
+    /// Asks before discarding edits.
+    pub fn dialogs(&mut self, ctx: &Context) {
+        self.poll(ctx);
+        let Some(ask) = &self.ask else { return };
+        let (mut yes, mut no) = (false, false);
+        let modal = Modal::new(Id::new("ebook-discard"))
+            .frame(Frame::NONE.fill(WHITE).corner_radius(18).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.set_width(420.);
+                ui.label(
+                    RichText::new(tr!(
+                        "Отменить правки этой книги?",
+                        "Discard the changes to this book?"
+                    ))
+                    .font(serif(24.)),
+                );
+                ui.add_space(6.);
+                ui.label(tr!(
+                    "Изменения ещё не сохранены в новый EPUB. Исходный файл не менялся.",
+                    "The changes are not saved to a new EPUB yet. The original file is unchanged."
+                ));
+                ui.add_space(12.);
+                ui.horizontal(|ui| {
+                    yes = btn(ui, tr!("Отменить правки", "Discard"), true).clicked();
+                    no = btn(ui, tr!("Вернуться", "Keep editing"), false).clicked();
+                });
+            });
+        if yes {
+            match ask {
+                Ask::Open(p) => {
+                    let p = p.clone();
+                    self.open(p)
+                }
+                Ask::Reset => *self = Self::default(),
+            }
+        } else if no || modal.should_close() {
+            self.ask = None
+        }
+    }
+    /// Left card: cover and fields.
+    pub fn sidebar(&mut self, ui: &mut Ui, covers: &mut crate::covers::Search) {
+        let has = self.loaded.is_some() && !self.busy();
+        let h = (ui.available_height() * 0.32).clamp(90., 215.);
+        let ratio = self.texture.as_ref().map_or(0.7, |t| {
+            let [w, th] = t.size();
+            (w as f32 / th.max(1) as f32).clamp(0.5, 2.)
+        });
+        let full = ui.available_width();
+        let w = (h * ratio).min(full);
+        let (row, _) = ui.allocate_exact_size(vec2(full, w / ratio), Sense::hover());
+        let r = Rect::from_center_size(row.center(), vec2(w, w / ratio));
+        let response = ui.interact(r, ui.id().with("ebook-cover"), Sense::click());
+        let p = ui.painter();
+        p.rect_filled(r, 12., if self.texture.is_some() { INK } else { PALE });
+        if let Some(tex) = &self.texture {
+            draw(p, tex, r)
+        } else {
+            picture(p, r.center() - vec2(0., 14.));
+            p.text(
+                r.center() + vec2(0., 19.),
+                Align2::CENTER_CENTER,
+                if self.cover_bytes().is_empty() {
+                    tr!("Нет обложки", "No cover")
+                } else {
+                    tr!("Обложка не показана", "Cover not shown")
+                },
+                bold(13.),
+                TEAL,
+            );
+        }
+        if has
+            && response
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(tr!("Выбрать JPEG или PNG", "Choose a JPEG or PNG"))
+                .clicked()
+        {
+            self.cover_file()
+        }
+        ui.add_enabled_ui(has, |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button(tr!("Найти обложку", "Find cover"))
+                    .clicked()
+                {
+                    let m = self.form.meta();
+                    covers.open_book(
+                        &m.title,
+                        m.authors.first().map_or("", |s| s.as_str()),
+                        &m.language,
+                    );
+                }
+                if ui.small_button(tr!("Из файла", "From file")).clicked() {
+                    self.cover_file()
+                }
+                if self.replaced.is_some() && ui.small_button(tr!("Вернуть", "Restore")).clicked()
+                {
+                    self.replaced = None;
+                    self.texture = None;
+                }
+            });
+        });
+        ui.add_space(8.);
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_enabled_ui(has, |ui| self.fields(ui));
+            });
+    }
+    fn fields(&mut self, ui: &mut Ui) {
+        let f = &mut self.form;
+        field(
+            ui,
+            tr!("Название", "Title"),
+            &mut f.title,
+            tr!("Название книги", "Book title"),
+        );
+        field(
+            ui,
+            tr!("Авторы", "Authors"),
+            &mut f.authors,
+            tr!("Нескольких разделяйте знаком &", "Separate several with &"),
+        );
+        pair(
+            ui,
+            (tr!("Серия", "Series"), &mut f.series, ""),
+            ("№", &mut f.series_index, ""),
+            0.74,
+        );
+        ui.add_space(4.);
+        CollapsingHeader::new(
+            RichText::new(tr!(
+                "Язык, ISBN, аннотация…",
+                "Language, ISBN, description…"
+            ))
+            .color(MUTED),
+        )
+        .id_salt("ebook-more")
+        .open(if self.more { Some(true) } else { None })
+        .show(ui, |ui| {
+            field(ui, tr!("Язык", "Language"), &mut f.language, "en, ru, de…");
+            field(ui, tr!("Издательство", "Publisher"), &mut f.publisher, "");
+            pair(
+                ui,
+                (tr!("Дата издания", "Published"), &mut f.date, "2014-03-04"),
+                ("ISBN", &mut f.isbn, ""),
+                0.5,
+            );
+            field(
+                ui,
+                tr!("Жанры", "Genres"),
+                &mut f.subjects,
+                tr!("Через запятую", "Separated by commas"),
+            );
+            ui.label(RichText::new(tr!("Аннотация", "Description")).size(14.));
+            ui.add(
+                TextEdit::multiline(&mut f.description)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(5)
+                    .margin(Margin::symmetric(11, 9))
+                    .font(FontId::proportional(14.)),
+            );
+        });
+        self.more = false;
+    }
+    /// Right card: the file, facts, warnings and contents, or a place to drop one.
+    pub fn book(&mut self, ui: &mut Ui, art: &TextureHandle) {
+        let Some(l) = &self.loaded else {
+            return self.empty(ui, art);
+        };
+        let (name, path) = (
+            l.path
+                .file_name()
+                .map_or(String::new(), |n| n.to_string_lossy().into()),
+            l.path.display().to_string(),
+        );
+        let mut other = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr!("Книга", "Book")).font(bold(19.)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                other = ui
+                    .add_enabled(
+                        !self.busy(),
+                        action(tr!("+ Другая книга", "+ Another book"), false),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked();
+                ui.add(Label::new(RichText::new(&name).color(MUTED)).truncate())
+                    .on_hover_text(path);
+            });
+        });
+        if other {
+            return self.choose();
+        }
+        let l = self.loaded.as_ref().unwrap();
+        ui.add_space(10.);
+        let cover = if self.replaced.is_some() {
+            tr!("новая, ещё не сохранена", "new, not saved yet")
+        } else if l.cover.is_empty() {
+            tr!("нет", "none")
+        } else {
+            tr!("есть", "yes")
+        };
+        let cover = match self.size {
+            Some([w, h]) if !self.cover_bytes().is_empty() => format!("{cover} · {w} × {h}"),
+            _ => cover.to_string(),
+        };
+        Grid::new("ebook-facts")
+            .num_columns(2)
+            .spacing([16., 7.])
+            .show(ui, |ui| {
+                for (k, v) in [
+                    (tr!("Размер", "Size"), megabytes(l.data.len())),
+                    ("EPUB", l.book.version.clone()),
+                    (
+                        tr!("Файлов в порядке чтения", "Files in reading order"),
+                        l.book.chapters.to_string(),
+                    ),
+                    (tr!("Обложка", "Cover"), cover),
+                ] {
+                    ui.label(RichText::new(k).color(MUTED));
+                    ui.label(v);
+                    ui.end_row();
+                }
+            });
+        let mut warnings = vec![];
+        if !l.book.damaged.is_empty() {
+            warnings.push(trf!(
+                "Уже повреждено в этом файле и будет скопировано как есть: {}",
+                "Already damaged in this file and copied as is: {}",
+                l.book.damaged.join(", ")
+            ));
+        }
+        let isbn = self.form.isbn.trim();
+        if !isbn.is_empty() && epub::isbn(isbn).is_none() {
+            warnings.push(
+                tr!(
+                    "Контрольная цифра ISBN не сходится. Проверьте номер.",
+                    "The ISBN checksum does not match. Check the number."
+                )
+                .into(),
+            );
+        }
+        if self.size.is_some_and(|[w, h]| w.max(h) < 600) {
+            warnings.push(
+                tr!(
+                    "Обложка маленькая, в читалках она может выглядеть размытой.",
+                    "The cover is small; readers may show it blurred."
+                )
+                .into(),
+            );
+        }
+        if !warnings.is_empty() {
+            ui.add_space(10.);
+        }
+        for w in warnings {
+            ui.label(RichText::new(w).color(Color32::from_rgb(146, 64, 0)));
+        }
+        ui.add_space(10.);
+        if l.book.toc.is_empty() {
+            ui.label(RichText::new(tr!("Оглавления нет", "No table of contents")).color(MUTED));
+            return;
+        }
+        ui.label(
+            RichText::new(trf!(
+                "Оглавление · {}",
+                "Table of contents · {}",
+                l.book.toc.len()
+            ))
+            .font(bold(15.)),
+        );
+        ui.add_space(4.);
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.;
+                for t in &l.book.toc {
+                    ui.horizontal(|ui| {
+                        ui.add_space(t.depth.min(4) as f32 * 16.);
+                        ui.add(Label::new(&t.title).truncate());
+                    });
+                }
+            });
+    }
+    fn empty(&mut self, ui: &mut Ui, art: &TextureHandle) {
+        let r = ui.available_rect_before_wrap();
+        let p = ui.painter();
+        let c = r.center();
+        p.rect_filled(r, 13., Color32::from_rgb(249, 251, 248));
+        p.extend(Shape::dashed_line(
+            &[
+                r.left_top(),
+                r.right_top(),
+                r.right_bottom(),
+                r.left_bottom(),
+                r.left_top(),
+            ],
+            Stroke::new(1.2, Color32::from_rgb(169, 197, 187)),
+            6.,
+            5.,
+        ));
+        let y = c.y + 30.;
+        draw(
+            p,
+            art,
+            Rect::from_center_size(
+                pos2(c.x, y - 83.),
+                vec2(215., (r.height() - 175.).clamp(64., 126.)),
+            ),
+        );
+        p.text(
+            pos2(c.x, y),
+            Align2::CENTER_CENTER,
+            tr!("Перетащите EPUB сюда", "Drop an EPUB here"),
+            serif((r.width() / 16.).clamp(20., 28.)),
+            INK,
+        );
+        p.text(
+            pos2(c.x, y + 29.),
+            Align2::CENTER_CENTER,
+            tr!(
+                "Правьте название, авторов, серию и обложку. Исходный файл не меняется.",
+                "Edit title, authors, series and cover. The original file stays unchanged."
+            ),
+            FontId::proportional(14.),
+            MUTED,
+        );
+        let mut b = child(
+            ui,
+            Rect::from_center_size(pos2(c.x, y + 76.), vec2(160., 42.)),
+            "ebook-choose",
+        );
+        if b.add_sized(
+            [160., 42.],
+            action(tr!("Выбрать EPUB", "Choose EPUB"), true),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .clicked()
+        {
+            self.choose()
+        }
+    }
+    /// Height the bottom card needs.
+    pub fn foot(&self) -> f32 {
+        if self.note.is_some() {
+            96.
+        } else {
+            72.
+        }
+    }
+    /// Bottom card: what changed, undo and save.
+    pub fn bottom(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if let Some(n) = &self.note {
+            let text = if crate::language::ru() { &n.ru } else { &n.en };
+            ui.add(
+                Label::new(RichText::new(text).color(match n.tone {
+                    Tone::Warn => Color32::from_rgb(163, 55, 39),
+                    Tone::Ok => TEAL,
+                }))
+                .truncate(),
+            )
+            .on_hover_text(text);
+        }
+        let list = self.list();
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let state = if self.loaded.is_none() {
+                tr!("Книга не выбрана", "No book")
+            } else if self.busy() {
+                tr!("Сохраняем и проверяем…", "Saving and checking…")
+            } else if list.is_empty() {
+                tr!("Изменений нет", "No changes")
+            } else {
+                tr!("Изменено:", "Changed:")
+            };
+            if self.busy() {
+                ui.spinner();
+            }
+            ui.label(RichText::new(state).font(bold(17.)));
+            let right = 300.;
+            ui.allocate_ui_with_layout(
+                vec2((ui.available_width() - right).max(60.), 40.),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    label(
+                        ui,
+                        &list
+                            .iter()
+                            .map(|k| field_name(k))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                },
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !self.busy() && !list.is_empty(),
+                        action(tr!("Сохранить EPUB…", "Save EPUB…"), true),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(tr!(
+                        "Новый файл рядом с исходным. Исходный не меняется.",
+                        "A new file next to the original. The original is not changed."
+                    ))
+                    .clicked()
+                {
+                    self.save(&ctx)
+                }
+                if !list.is_empty()
+                    && !self.busy()
+                    && btn(ui, tr!("Отменить правки", "Undo changes"), false).clicked()
+                {
+                    let l = self.loaded.as_ref().unwrap();
+                    self.form = Form::from(&l.book.meta);
+                    self.replaced = None;
+                    self.texture = None;
+                    self.note = None;
+                }
+                if let Some(p) = self.saved.clone() {
+                    if btn(ui, tr!("Показать файл", "Show file"), false)
+                        .on_hover_text(p.display().to_string())
+                        .clicked()
+                    {
+                        crate::reveal(&p)
+                    }
+                }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn form_changes_and_names() {
+        let meta = epub::Meta {
+            title: "Old  title".into(),
+            authors: vec!["A, B".into(), "C".into()],
+            subjects: vec!["x".into(), "y".into()],
+            ..Default::default()
+        };
+        let mut f = Form::from(&meta);
+        assert!(changes(&meta, &f).is_empty());
+        f.title = " Old title ".into();
+        f.subjects = "x;  y".into();
+        assert!(changes(&meta, &f).is_empty());
+        f.authors = "A, B & D".into();
+        f.isbn = "978-0-7653-2636-2".into();
+        assert_eq!(changes(&meta, &f), ["authors", "isbn"]);
+        assert_eq!(f.meta().authors, ["A, B", "D"]);
+        let m = f.meta();
+        assert_eq!(
+            file_name(&m, Path::new("/x/old.epub")),
+            "A, B - Old title.epub"
+        );
+        assert_eq!(
+            file_name(&m, Path::new("/x/A, B - Old title.epub")),
+            "A, B - Old title (BookSplice).epub"
+        );
+        let empty = epub::Meta::default();
+        assert_eq!(
+            file_name(&empty, Path::new("/x/old.epub")),
+            "old (BookSplice).epub"
+        );
+        let bad = epub::Meta {
+            title: "a/b: c?".into(),
+            ..Default::default()
+        };
+        assert_eq!(file_name(&bad, Path::new("old.epub")), "a b c.epub");
+    }
+    #[test]
+    fn writes_a_checked_copy() {
+        let data = epub::tests::book3();
+        let book = epub::open(&data).unwrap();
+        let mut form = Form::from(&book.meta);
+        form.title = "New title".into();
+        form.authors = "Anna Smith & Bob Jones".into();
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("new.epub");
+        let jpeg = (b"\xff\xd8\xff new".to_vec(), "image/jpeg".to_string());
+        write(&data, &book, &form.meta(), Some(&jpeg), &out, false).unwrap();
+        let saved = std::fs::read(&out).unwrap();
+        let back = epub::open(&saved).unwrap();
+        assert!(changes(&back.meta, &form).is_empty());
+        let c = back.cover.as_ref().unwrap();
+        let e = back.entries.iter().find(|e| e.name == c.path).unwrap();
+        assert_eq!(epub::read(&saved, e).unwrap(), jpeg.0);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        // A target that cannot be written leaves nothing behind.
+        let bad = dir.path().join("missing/new.epub");
+        assert!(write(&data, &book, &form.meta(), None, &bad, false).is_err());
+    }
+    #[test]
+    fn cover_keeps_the_book_format() {
+        let im = image::RgbImage::new(40, 60);
+        let mut png = vec![];
+        image::DynamicImage::ImageRgb8(im)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let (jpeg, media) = cover_for(&png, Some("image/jpeg")).unwrap();
+        assert_eq!(
+            (media.as_str(), media_of(&jpeg)),
+            ("image/jpeg", Some("image/jpeg"))
+        );
+        assert_eq!(image::load_from_memory(&jpeg).unwrap().height(), 60);
+        assert_eq!(cover_for(&png, None).unwrap().1, "image/png");
+        assert!(cover_for(&png, Some("image/gif")).is_err());
+        assert!(cover_for(b"GIF89a", None).is_err());
+    }
+}

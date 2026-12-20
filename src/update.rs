@@ -467,6 +467,10 @@ impl Updater {
         });
         Self(s)
     }
+    #[cfg(test)]
+    pub fn fixed(state: State) -> Self {
+        Self(Arc::new(Mutex::new(state)))
+    }
     pub fn state(&self) -> State {
         self.0.lock().unwrap().clone()
     }

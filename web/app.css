@@ -204,7 +204,8 @@ input::placeholder {
   color: #87948f;
 }
 /* The cover box takes the image's proportions; square until one is set. */
-#cover {
+#cover,
+#ebookCover {
   --cover-height: clamp(160px, 26vh, 240px);
   position: relative;
   aspect-ratio: var(--cover-ratio, 1);
@@ -217,18 +218,21 @@ input::placeholder {
   border-color: transparent;
   color: #426c63;
 }
-#coverText {
+#coverText,
+#ebookCoverText {
   display: flex;
   align-items: center;
   flex-direction: column;
   gap: 9px;
 }
-#cover svg {
+#cover svg,
+#ebookCover svg {
   width: 32px;
   height: 32px;
   stroke-width: 1.3;
 }
-#preview {
+#preview,
+#ebookPreview {
   inset: 0;
   width: 100%;
   height: 100%;
@@ -267,6 +271,7 @@ h2 {
   padding: 3px 8px;
 }
 #drop,
+#ebookDrop,
 #busy {
   flex: auto;
   display: flex;
@@ -464,7 +469,8 @@ progress {
     grid-template-columns: 30% 1fr;
     gap: 10px 13px;
   }
-  #cover {
+  #cover,
+  #ebookCover {
     grid-row: 1/4;
     width: 100%;
     align-self: start;
@@ -545,7 +551,8 @@ progress {
   .workspace section {
     padding: 18px;
   }
-  #cover {
+  #cover,
+  #ebookCover {
     --cover-height: 150px;
   }
 }
@@ -577,7 +584,8 @@ progress {
   }
 }
 @media (max-width: 740px) {
-  #coverText {
+  #coverText,
+  #ebookCoverText {
     overflow-wrap: anywhere;
   }
   .summary {
@@ -1153,3 +1161,178 @@ footer {
     grid-template-columns: 1fr;
   }
 }
+
+/* Audiobooks and Ebooks tabs */
+.tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: 14px;
+  padding: 3px;
+  background: #eef2ee;
+  border-radius: 11px;
+}
+.tabs button {
+  border: 0;
+  background: none;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  color: #456560;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.tabs button[aria-selected="true"] {
+  background: #fff;
+  color: #12393a;
+  box-shadow: 0 1px 3px #12393a22;
+}
+@media (max-width: 800px) {
+  .bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 10px 0;
+    row-gap: 8px;
+  }
+  .tabs {
+    order: 10;
+    width: 100%;
+    margin: 0;
+  }
+  .tabs button {
+    flex: 1;
+    min-height: 40px;
+  }
+}
+/* Ebooks */
+#ebookView .coverActions {
+  display: flex;
+  justify-content: center;
+}
+#ebookView .coverActions button {
+  margin: 0;
+  font-size: 13px;
+  min-height: 32px;
+  padding: 4px;
+}
+textarea {
+  width: 100%;
+  min-width: 0;
+  background: #fdfdfc;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 15px;
+  border: 1px solid #d7dedb;
+  border-radius: 9px;
+  resize: vertical;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 5.5em;
+  gap: 10px;
+}
+#eMore .pair {
+  grid-template-columns: 1fr 1fr;
+}
+#eMore {
+  display: grid;
+  gap: 15px;
+}
+#eMore summary,
+#ebookToc summary {
+  cursor: pointer;
+  color: #456560;
+  font-weight: 540;
+  font-size: 14px;
+}
+#ebookBook {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+#ebookBook .row {
+  min-height: 34px;
+}
+#ebookBook .row button {
+  padding: 0 9px;
+  min-height: 34px;
+}
+#ebookName {
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+#ebookInfo {
+  display: grid;
+  gap: 14px;
+}
+#ebookFacts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 7px 16px;
+  font-size: 14px;
+}
+#ebookFacts dt {
+  color: var(--muted);
+}
+#ebookWarnings p {
+  margin: 0 0 6px;
+  color: #924000;
+}
+#ebookToc ol {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 46vh;
+  overflow: auto;
+  font-size: 14px;
+  display: block;
+}
+#ebookToc li {
+  display: block;
+  padding: 5px 0;
+  border-top: 1px solid #eef1ee;
+}
+#ebookNotice {
+  margin-top: 14px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: #eef5f1;
+  color: #1f4d45;
+}
+#ebookNotice.warn {
+  background: #fff4e8;
+  color: #8a3d00;
+}
+#ebookNotice.ok {
+  background: #e5f6ed;
+  color: #006447;
+}
+#ebookChanges {
+  color: var(--muted);
+  margin-left: 6px;
+}
+@media (max-width: 740px) {
+  #ebookDetails {
+    display: flex;
+  }
+  #ebookCover {
+    grid-row: auto;
+    width: min(60%, calc(var(--cover-height) * var(--cover-ratio, 1)));
+    align-self: center;
+  }  #ebookDetails label {
+    grid-column: auto;
+  }
+}
+#ebookView .summary {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+#ebookView .summary > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+

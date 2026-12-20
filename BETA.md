@@ -1,21 +1,33 @@
-## BookSplice 0.5.0 Beta 1
+## BookSplice 0.5.0 Beta 2
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- Starts the 0.5.0 beta line, which will add ebooks: EPUB conversion and metadata. This beta has the same features as [BookSplice 0.4.0](https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0).
-- Desktop: BookSplice Beta now updates itself. It shows its version next to the name and offers **Update to …** when a newer beta or stable release is out; the archive is checked against the release SHA256.txt before the app is replaced and restarted. Install this beta once by hand; later betas arrive through the update button.
-- BookSplice Beta is a separate app from BookSplice and can be installed next to it.
+- New **Ebooks** tab in the desktop app and the web app: open an EPUB and edit its title, authors, series and number, language, publisher, date, ISBN, genres, description and cover. Drop an `.epub` on the window, or choose one.
+- Saving writes a **new** EPUB (suggested name "Author - Title.epub"); the original file is never changed. Only the changed metadata is rewritten, the rest of the book is copied byte for byte, and the new file is read back and checked before it counts as saved.
+- Series are written for both Calibre and EPUB 3 readers. Authors are separated with `&`. The cover keeps its proportions and its format; **Find cover** searches Open Library as for audiobooks.
+- The tab also shows the EPUB version, the table of contents, and warnings: an ISBN with a wrong checksum, a small cover, files that were already damaged in the source.
+- Books with DRM are refused; BookSplice does not remove protection.
+- Desktop: in a narrow window the update button says just **Update**, so the tabs fit.
+- Tested on 1,916 EPUB files from a real library: all opened, saved and passed the read-back check; EPUBCheck found no new problems in the saved copies.
 
 ### Testing notes
 
-The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract the entire Windows x64 archive before running BookSplice.exe. The Windows build is cross-compiled and has not been run on Windows, including the updater.
+The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract the entire Windows x64 archive before running BookSplice.exe. The Windows build is cross-compiled and has not been run on Windows, including the updater. If you have BookSplice Beta 1, use its **Update** button.
 
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-Начало линейки бет 0.5.0, в которой появятся электронные книги: конвертация в EPUB и метаданные. По возможностям эта бета совпадает с [BookSplice 0.4.0](https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0).
+Новая вкладка **«Электронные книги»** в приложении и в PWA: откройте EPUB и поправьте название, авторов, серию и номер, язык, издательство, дату, ISBN, жанры, аннотацию и обложку. Файл `.epub` можно перетащить в окно или выбрать.
 
-Приложение: BookSplice Beta теперь обновляется само. Версия показана рядом с названием; когда выходит новая бета или стабильный релиз, появляется кнопка «Обновить до …». Архив сверяется с SHA256.txt релиза, затем приложение заменяется и перезапускается. Эту бету нужно установить вручную один раз, следующие придут через кнопку обновления.
+При сохранении создаётся **новый** EPUB (имя по умолчанию «Автор - Название.epub»), исходный файл не меняется. Переписываются только изменённые метаданные, остальное копируется байт в байт, а новый файл читается заново и проверяется.
 
-BookSplice Beta — отдельное приложение, его можно держать рядом с BookSplice.
+Серия записывается и для Calibre, и для читалок EPUB 3. Авторов разделяйте знаком `&`. Обложка сохраняет пропорции и формат; **«Найти обложку»** ищет в Open Library, как для аудиокниг.
+
+Вкладка показывает версию EPUB, оглавление и предупреждения: неверная контрольная цифра ISBN, маленькая обложка, файлы, повреждённые ещё в исходнике.
+
+Книги с DRM не открываются: BookSplice не снимает защиту.
+
+Проверено на 1916 EPUB из настоящей библиотеки: все открылись, сохранились и прошли повторную проверку; EPUBCheck не нашёл новых ошибок в сохранённых копиях.
+
+Если стоит BookSplice Beta 1, обновитесь кнопкой **«Обновить»**.

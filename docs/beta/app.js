@@ -2,6 +2,7 @@ import { gallery } from "./covers.js";
 import { updates } from "./updates.js";
 import { exchange } from "./exchange.js";
 import { timeline } from "./metadata.js";
+import { ebooks } from "./ebook.js";
 // Old installations may have cached the former root-to-app redirect.
 // The migration entry bypasses that HTTP cache once.
 if (location.search === "?migrate=web4") {
@@ -10,6 +11,30 @@ if (location.search === "?migrate=web4") {
 
 const $ = (id) => document.getElementById(id);
 const dict = {
+  tabAudio: ["Audiobooks", "Аудиокниги"],
+  tabEbook: ["Ebooks", "Электронные книги"],
+  ebookHeading: ["Edit an ebook", "Оформить электронную книгу"],
+  authors: ["Authors", "Авторы"],
+  authorsHint: ["Separate several with &", "Нескольких разделяйте знаком &"],
+  series: ["Series", "Серия"],
+  seriesIndex: ["No.", "№"],
+  moreFields: ["Language, publisher, ISBN, description", "Язык, издательство, ISBN, аннотация"],
+  language: ["Language", "Язык"],
+  publisher: ["Publisher", "Издательство"],
+  published: ["Published", "Дата издания"],
+  subjects: ["Genres", "Жанры"],
+  subjectsHint: ["Separated by commas", "Через запятую"],
+  description: ["Description", "Аннотация"],
+  ebookBook: ["Book", "Книга"],
+  ebookOther: ["Another book", "Другая книга"],
+  ebookDrop: ["Drop an EPUB here", "Перетащите EPUB сюда"],
+  ebookHint: [
+    "Edit title, authors, series and cover. The original file stays unchanged.",
+    "Правьте название, авторов, серию и обложку. Исходный файл не меняется.",
+  ],
+  ebookChoose: ["Choose EPUB", "Выбрать EPUB"],
+  ebookUndo: ["Undo changes", "Отменить правки"],
+  ebookSave: ["Save EPUB", "Сохранить EPUB"],
   updateApp: ["Check for updates", "Проверить обновления"],
   editCover: ["Edit", "Правка"],
   allFormats: ["All editions", "Все издания"],
@@ -158,6 +183,7 @@ function language() {
     x.placeholder = tr(x.dataset.ph);
   $("cover").setAttribute("aria-label", tr("cover"));
   render();
+  books?.render();
 }
 $("language").onchange = () => {
   try {
@@ -165,6 +191,21 @@ $("language").onchange = () => {
   } catch {}
   language();
 };
+// Audiobooks and Ebooks keep their own work; the tab is remembered.
+const tabKey = storage.replace("language", "tab");
+function tab(name) {
+  const ebook = name === "ebook";
+  $("audioView").hidden = ebook;
+  $("ebookView").hidden = !ebook;
+  $("tabAudio").setAttribute("aria-selected", !ebook);
+  $("tabEbook").setAttribute("aria-selected", ebook);
+  try {
+    localStorage.setItem(tabKey, ebook ? "ebook" : "audio");
+  } catch {}
+}
+const onEbooks = () => !$("ebookView").hidden;
+$("tabAudio").onclick = () => tab("audio");
+$("tabEbook").onclick = () => tab("ebook");
 function message(code = "", what = "", error = false) {
   notice = code;
   detail = what;
@@ -478,6 +519,7 @@ $("clearCover").onclick = () => {
   }
 };
 $("reset").onclick = () => {
+  if (onEbooks()) return void books.reset();
   if (
     (tracks.length || cover || fields.some((id) => $(id).value)) &&
     !confirm(tr(download ? "saveFirst" : "reset"))
@@ -584,6 +626,13 @@ window.ondragleave = (e) => {
 window.ondrop = async (e) => {
   e.preventDefault();
   document.body.classList.remove("drag");
+  // An EPUB opens in the Ebooks tab, audio in the Audiobooks tab.
+  const epub = [...e.dataTransfer.files].find((f) => /\.epub$/i.test(f.name));
+  if (epub) {
+    tab("ebook");
+    return books.take(epub);
+  }
+  if (onEbooks()) tab("audio");
   if (busy) return;
   const entries = [...e.dataTransfer.items]
     .map((x) => x.webkitGetAsEntry?.())
@@ -606,11 +655,28 @@ window.onbeforeunload = (e) => {
 window.addEventListener("pagehide", (e) => {
   if (!e.persisted) worker?.postMessage({ type: "clean" });
 });
+const gallerySearch = gallery({
+  tr,
+  language: () => tracks.find((t) => t.hints?.language)?.hints.language,
+  current: () => cover,
+  apply: (bytes) => {
+    if (!editable()) return false;
+    setCover(bytes);
+    message();
+    render();
+    return true;
+  },
+});
+const books = ebooks({ gallery: gallerySearch });
+try {
+  tab(localStorage.getItem(tabKey) === "ebook" ? "ebook" : "audio");
+} catch {}
 language();
 updates(
   () =>
     !!(
       busy ||
+      books.dirty() ||
       coverReads ||
       tracks.length ||
       cover ||
@@ -624,15 +690,3 @@ updates(
     ),
 );
 
-gallery({
-  tr,
-  language: () => tracks.find((t) => t.hints?.language)?.hints.language,
-  current: () => cover,
-  apply: (bytes) => {
-    if (!editable()) return false;
-    setCover(bytes);
-    message();
-    render();
-    return true;
-  },
-});

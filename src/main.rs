@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod covers;
 mod desktop;
+mod ebook;
+mod epub;
 mod exchange;
 mod install;
 mod language;
@@ -12,6 +14,8 @@ mod picker;
 #[cfg(target_os = "macos")]
 mod picker_mac;
 mod prompt;
+#[cfg(test)]
+mod shot;
 mod sources;
 mod update;
 #[derive(Default)]
@@ -74,6 +78,10 @@ struct App {
     picker: Option<picker::Picker>,
     updater: Option<update::Updater>,
     update_open: bool,
+    // The Ebooks tab is shown instead of the audiobook editor.
+    ebooks: bool,
+    books: ebook::Editor,
+    book_covers: covers::Search,
 }
 impl App {
     fn has_work(&self) -> bool {
@@ -87,6 +95,9 @@ impl App {
         *self = Self {
             logo: self.logo.take(),
             art: self.art.take(),
+            updater: self.updater.take(),
+            ebooks: self.ebooks,
+            books: std::mem::take(&mut self.books),
             ..Default::default()
         }
     }
@@ -690,7 +701,7 @@ impl App {
             }
             self.done = None;
             if self.book.tracks.is_empty() {
-                *self = Self::default()
+                self.reset()
             }
         }
     }
@@ -753,15 +764,7 @@ impl App {
                     .on_hover_text(p.display().to_string())
                     .clicked()
                 {
-                    #[cfg(target_os = "macos")]
-                    let _ = std::process::Command::new("/usr/bin/open")
-                        .arg("-R")
-                        .arg(p)
-                        .spawn();
-                    #[cfg(windows)]
-                    let _ = std::process::Command::new("explorer.exe")
-                        .arg(p.parent().unwrap())
-                        .spawn();
+                    reveal(p)
                 }
             } else {
                 ui.label(RichText::new(clock(self.book.seconds())).font(bold(19.)));
@@ -793,6 +796,24 @@ impl App {
         });
     }
 }
+/// Show a file in Finder or Explorer.
+pub fn reveal(p: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(p)
+        .spawn();
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(p.parent().unwrap_or(p))
+        .spawn();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = p;
+}
+fn is_epub(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+}
 fn is_picture(path: &std::path::Path) -> bool {
     matches!(
         path.extension()
@@ -806,12 +827,13 @@ fn is_picture(path: &std::path::Path) -> bool {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.poll(ctx);
-        if self.rx.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+        if (self.rx.is_some() || self.books.busy()) && ctx.input(|i| i.viewport().close_requested())
+        {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.stop.store(true, Ordering::Relaxed);
             self.closing = true
         }
-        if self.closing && self.rx.is_none() {
+        if self.closing && self.rx.is_none() && !self.books.busy() {
             ctx.send_viewport_cmd(ViewportCommand::Close)
         }
         #[cfg(not(target_os = "macos"))]
@@ -821,7 +843,12 @@ impl eframe::App for App {
                 self.import(ctx, paths)
             }
         }
-        if !self.closing && !self.converting && !self.exchange.visible && !self.covers.visible {
+        if !self.closing
+            && !self.converting
+            && !self.exchange.visible
+            && !self.covers.visible
+            && !self.book_covers.visible
+        {
             let (now, paths) = ctx.input(|i| {
                 (
                     i.time,
@@ -832,7 +859,16 @@ impl eframe::App for App {
                         .collect(),
                 )
             });
-            let ready = self.drops.poll(now, paths, self.rx.is_some());
+            let mut ready = self.drops.poll(now, paths, self.rx.is_some());
+            // An EPUB opens in the Ebooks tab; everything else is audio.
+            if let Some(i) = ready.iter().position(|p| is_epub(p)) {
+                let path = ready.swap_remove(i);
+                ready.retain(|p| !is_epub(p));
+                self.ebooks = true;
+                self.books.request_open(path);
+            } else if !ready.is_empty() {
+                self.ebooks = false;
+            }
             if let Some(d) = self.drops.deadline {
                 if d > now {
                     ctx.request_repaint_after(std::time::Duration::from_secs_f64(d - now))
@@ -842,10 +878,11 @@ impl eframe::App for App {
         }
         let busy = self.rx.is_some();
         self.reset_dialog(ctx);
+        self.books.dialogs(ctx);
         if self.updater.is_none() {
             self.updater = Some(update::Updater::start(ctx.clone()));
         }
-        self.update_dialog(ctx, busy);
+        self.update_dialog(ctx, busy || self.books.busy());
 
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
@@ -880,29 +917,7 @@ impl eframe::App for App {
                     bold(22.),
                     INK,
                 );
-                // Version next to the name; it links to its release notes.
-                let version = p.text(
-                    name.right_center() + vec2(8., 2.),
-                    Align2::LEFT_CENTER,
-                    update::label(update::CURRENT),
-                    FontId::proportional(13.),
-                    MUTED,
-                );
-                if ui
-                    .interact(version.expand(4.), Id::new("version"), Sense::click())
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text(crate::tr!(
-                        "Что нового в этой версии",
-                        "What's new in this version"
-                    ))
-                    .clicked()
-                {
-                    update::open(&format!(
-                        "https://github.com/Simarglok/BookSplice/releases/tag/v{}",
-                        update::CURRENT
-                    ));
-                }
-                child(
+                let controls = child(
                     ui,
                     Rect::from_min_size(pos2(x, 0.), vec2(width, header)),
                     "header",
@@ -955,7 +970,7 @@ impl eframe::App for App {
                     }
                     if ui
                         .add_enabled(
-                            !busy,
+                            !busy && !self.books.busy(),
                             action(crate::tr!("Новая книга", "New book"), false)
                                 .min_size(vec2(0., 34.)),
                         )
@@ -966,7 +981,9 @@ impl eframe::App for App {
                         ))
                         .clicked()
                     {
-                        if self.has_work() {
+                        if self.ebooks {
+                            self.books.request_reset()
+                        } else if self.has_work() {
                             self.reset_ask = true
                         } else {
                             self.reset()
@@ -976,31 +993,83 @@ impl eframe::App for App {
                     if let Some(update::State::Available(r) | update::State::Failed(r, _)) =
                         self.updater.as_ref().map(|u| u.state())
                     {
+                        // A narrow window keeps room for the tabs.
+                        let text = if view.width() < 900. {
+                            crate::tr!("Обновить", "Update").to_string()
+                        } else {
+                            crate::trf!("Обновить до {}", "Update to {}", update::label(&r.version))
+                        };
                         if ui
-                            .add(
-                                action(
-                                    &crate::trf!(
-                                        "Обновить до {}",
-                                        "Update to {}",
-                                        update::label(&r.version)
-                                    ),
-                                    true,
-                                )
-                                .min_size(vec2(0., 34.)),
-                            )
+                            .add(action(&text, true).min_size(vec2(0., 34.)))
                             .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(crate::trf!(
+                                "Доступна BookSplice {}",
+                                "BookSplice {} is available",
+                                update::label(&r.version)
+                            ))
                             .clicked()
                         {
                             self.update_open = true
                         }
                     }
+                })
+                .response
+                .rect
+                .left();
+                // Audiobooks and Ebooks tabs after the name. The version
+                // makes room for them in a narrow window.
+                let version_text = update::label(update::CURRENT);
+                let version_width = ctx.fonts(|f| {
+                    f.layout_no_wrap(version_text.clone(), FontId::proportional(13.), MUTED)
+                        .size()
+                        .x
                 });
+                let short = controls - name.right() < version_width + 320.;
+                let tabs_x = if short {
+                    name.right() + 18.
+                } else {
+                    let version = p.text(
+                        name.right_center() + vec2(8., 2.),
+                        Align2::LEFT_CENTER,
+                        version_text,
+                        FontId::proportional(13.),
+                        MUTED,
+                    );
+                    // The version links to its release notes.
+                    if ui
+                        .interact(version.expand(4.), Id::new("version"), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(crate::tr!(
+                            "Что нового в этой версии",
+                            "What's new in this version"
+                        ))
+                        .clicked()
+                    {
+                        update::open(&format!(
+                            "https://github.com/Simarglok/BookSplice/releases/tag/v{}",
+                            update::CURRENT
+                        ));
+                    }
+                    version.right() + 22.
+                };
+                if let Some(ebooks) = tabs(
+                    ui,
+                    Rect::from_min_max(pos2(tabs_x, 0.), pos2(controls - 12., header)),
+                    self.ebooks,
+                    controls - tabs_x < 300.,
+                ) {
+                    self.ebooks = ebooks
+                }
                 let top = header + if compact { 70. } else { 98. };
                 let mid = (header + top) / 2.;
                 p.text(
                     pos2(x, mid),
                     Align2::LEFT_CENTER,
-                    crate::tr!("Создать аудиокнигу", "Create an audiobook"),
+                    if self.ebooks {
+                        crate::tr!("Оформить электронную книгу", "Edit an ebook")
+                    } else {
+                        crate::tr!("Создать аудиокнигу", "Create an audiobook")
+                    },
                     serif(if width < 820. { 34. } else { 43. }),
                     INK,
                 );
@@ -1016,7 +1085,9 @@ impl eframe::App for App {
                 );
                 lock(&p, privacy.left_center() - vec2(16., 0.));
                 let gap = if compact { 12. } else { 18. };
-                let foot = if busy {
+                let foot = if self.ebooks {
+                    self.books.foot()
+                } else if busy {
                     84.
                 } else if self.confirm {
                     114.
@@ -1038,6 +1109,14 @@ impl eframe::App for App {
                         r.shrink(if compact { 14. } else { 19. }),
                         if left { "sidebar" } else { "parts" },
                     );
+                    if self.ebooks {
+                        if left {
+                            self.books.sidebar(&mut area, &mut self.book_covers)
+                        } else {
+                            self.books.book(&mut area, self.art.as_ref().unwrap())
+                        }
+                        continue;
+                    }
                     if busy {
                         area.disable()
                     }
@@ -1049,11 +1128,16 @@ impl eframe::App for App {
                 }
                 let r = Rect::from_min_size(pos2(x, bottom + gap), vec2(width, foot));
                 card(ui, r);
-                self.bottom(&mut child(
+                let mut area = child(
                     ui,
                     r.shrink2(vec2(20., if foot > 100. { 10. } else { 15. })),
                     "bottom",
-                ));
+                );
+                if self.ebooks {
+                    self.books.bottom(&mut area)
+                } else {
+                    self.bottom(&mut area)
+                }
             });
         if let Some(pic) = self.covers.show(ctx) {
             self.book.cover = pic;
@@ -1064,11 +1148,68 @@ impl eframe::App for App {
             }
             ctx.request_repaint();
         }
+        if let Some(pic) = self.book_covers.show(ctx) {
+            self.books.set_cover(&pic);
+            ctx.request_repaint();
+        }
         if self.exchange.show(ctx, &mut self.book, busy) {
             self.done = None;
             self.msg.clear();
         }
     }
+}
+/// The two tabs in the header. Returns the chosen tab when it changes.
+fn tabs(ui: &mut Ui, area: Rect, ebooks: bool, short: bool) -> Option<bool> {
+    let labels = if short {
+        [crate::tr!("Аудио", "Audio"), "EPUB"]
+    } else {
+        [
+            crate::tr!("Аудиокниги", "Audiobooks"),
+            crate::tr!("Электронные книги", "Ebooks"),
+        ]
+    };
+    let font = bold(14.);
+    let widths =
+        labels.map(|l| ui.fonts(|f| f.layout_no_wrap(l.into(), font.clone(), INK).size().x) + 26.);
+    let size = vec2(widths[0] + widths[1] + 8., 38.);
+    if area.width() < size.x {
+        return None;
+    }
+    let r = Rect::from_min_size(pos2(area.left(), area.center().y - size.y / 2.), size);
+    ui.painter()
+        .rect_filled(r, 11., Color32::from_rgb(238, 242, 238));
+    let mut x = r.left() + 3.;
+    let mut out = None;
+    for (i, label) in labels.into_iter().enumerate() {
+        let b = Rect::from_min_size(pos2(x, r.top() + 3.), vec2(widths[i], size.y - 6.));
+        x += widths[i] + 2.;
+        let on = ebooks == (i == 1);
+        let response = ui
+            .interact(b, Id::new(("tab", i)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let p = ui.painter();
+        if on {
+            p.rect_filled(b.translate(vec2(0., 1.)), 8., Color32::from_black_alpha(14));
+            p.rect_filled(b, 8., WHITE);
+        }
+        p.text(
+            b.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font.clone(),
+            if on {
+                INK
+            } else if response.hovered() {
+                TEAL
+            } else {
+                Color32::from_rgb(69, 101, 96)
+            },
+        );
+        if response.clicked() && !on {
+            out = Some(i == 1)
+        }
+    }
+    out
 }
 fn main() -> eframe::Result {
     language::init();
@@ -1094,7 +1235,17 @@ fn main() -> eframe::Result {
         },
         Box::new(|cc| {
             configure(&cc.egui_ctx);
-            Ok(Box::new(App::default()))
+            let mut app = App::default();
+            // `BookSplice book.epub` opens the book in the Ebooks tab.
+            if let Some(path) = std::env::args_os()
+                .nth(1)
+                .map(PathBuf::from)
+                .filter(|p| is_epub(p))
+            {
+                app.ebooks = true;
+                app.books.request_open(path);
+            }
+            Ok(Box::new(app))
         }),
     )
 }

@@ -1,0 +1,101 @@
+// Ebooks tab: open an EPUB, edit fields, replace the cover, save, read back.
+// node ebook-smoke.mjs [iphone]
+import { chromium, webkit, devices } from "playwright";
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { zip } from "./zip.test-helper.mjs";
+import { load, open, cover } from "./epub.js";
+
+const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">x</dc:identifier><dc:title>Old title</dc:title><dc:creator>Anna Smith</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c" href="c.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine><itemref idref="n"/></spine></package>`;
+// A real 2×3 JPEG so the browser can show and re-encode it.
+const jpeg = Buffer.from(
+  "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAADAAIBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=",
+  "base64",
+);
+const book = zip([
+  ["mimetype", "application/epub+zip"],
+  ["META-INF/container.xml", `<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>`],
+  ["OPS/book.opf", opf],
+  ["OPS/nav.xhtml", `<html><body><nav epub:type="toc"><ol><li><a href="#">Chapter One</a></li><li><a href="#">Chapter Two</a></li></ol></nav></body></html>`],
+  ["OPS/c.jpg", new Uint8Array(jpeg)],
+]);
+const s = http
+  .createServer((q, r) => {
+    const p = q.url === "/" ? "index.html" : path.basename(q.url.split("?")[0]);
+    if (!fs.existsSync("../docs/" + p)) return r.writeHead(404).end();
+    r.setHeader(
+      "content-type",
+      { js: "text/javascript", wasm: "application/wasm", html: "text/html", css: "text/css", webmanifest: "application/manifest+json", png: "image/png" }[p.split(".").at(-1)] || "text/plain",
+    );
+    fs.createReadStream("../docs/" + p).pipe(r);
+  })
+  .listen(0, "127.0.0.1");
+const iphone = process.argv.includes("iphone");
+const b = await (iphone ? webkit : chromium).launch(iphone ? {} : { channel: "chrome" });
+const shots = process.env.BOOKSPLICE_SHOTS;
+try {
+  const ctx = await b.newContext({ ...(iphone ? devices["iPhone 13"] : { viewport: { width: 1100, height: 860 } }), acceptDownloads: true, locale: "ru-RU" });
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(15000);
+  p.on("pageerror", (e) => console.log("pageerror", e));
+  // Force the download path, which every browser has.
+  await p.addInitScript(() => {
+    delete window.showSaveFilePicker;
+    window.showSaveFilePicker = undefined;
+  });
+  await p.goto("http://127.0.0.1:" + s.address().port + "/");
+  await p.selectOption("#language", "ru");
+  await p.click("#tabEbook");
+  assert.equal(await p.isVisible("#ebookDrop"), true);
+  assert.equal(await p.isVisible("#drop"), false);
+  if (shots) await p.screenshot({ path: shots + "/ebook-empty" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  await p.setInputFiles("#ebookFile", { name: "old.epub", mimeType: "application/epub+zip", buffer: Buffer.from(book) });
+  await p.waitForFunction(() => document.querySelector("#eTitle").value === "Old title");
+  assert.equal(await p.inputValue("#eAuthors"), "Anna Smith");
+  assert.match(await p.innerText("#ebookState"), /Изменений нет/);
+  assert.ok(await p.isDisabled("#ebookSave"));
+  assert.match(await p.innerText("#ebookToc summary"), /Оглавление · 2/);
+  await p.fill("#eTitle", "New title");
+  await p.fill("#eAuthors", "Anna Smith & Bob Jones");
+  await p.fill("#eSeries", "Saga");
+  await p.fill("#eSeriesIndex", "3");
+  await p.click("#eMore summary");
+  await p.fill("#eIsbn", "978-0-7653-2636-3");
+  assert.match(await p.innerText("#ebookWarnings"), /ISBN/);
+  await p.fill("#eIsbn", "978-0-7653-2636-2");
+  assert.doesNotMatch(await p.innerText("#ebookWarnings"), /ISBN/);
+  assert.match(await p.innerText("#ebookWarnings"), /маленькая/);
+  // A PNG replaces the JPEG cover and is converted to JPEG.
+  await p.setInputFiles("#ebookImage", "../icon.png");
+  await p.waitForFunction(() => /обложка/.test(document.querySelector("#ebookChanges").textContent));
+  assert.match(await p.innerText("#ebookChanges"), /название, авторы, серия, номер в серии, ISBN, обложка/);
+  if (shots) await p.screenshot({ path: shots + "/ebook-edit" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  const [download] = await Promise.all([p.waitForEvent("download"), p.click("#ebookSave")]);
+  assert.equal(download.suggestedFilename(), "Anna Smith - New title.epub");
+  const saved = fs.readFileSync(await download.path());
+  await p.waitForFunction(() => /Сохранено/.test(document.querySelector("#ebookNotice").textContent));
+  await load(fs.readFileSync("../docs/epub.wasm"));
+  const m = open(new Uint8Array(saved));
+  assert.equal(m.title, "New title");
+  assert.deepEqual(m.authors, ["Anna Smith", "Bob Jones"]);
+  assert.equal(m.series, "Saga");
+  assert.equal(m.series_index, "3");
+  assert.equal(m.isbn, "9780765326362");
+  const c = cover();
+  assert.ok(c[0] === 0xff && c[1] === 0xd8, "cover is JPEG");
+  assert.ok(c.length > jpeg.length);
+  // Undo restores the file's values; a damaged or non-EPUB file is refused.
+  await p.click("#ebookUndo");
+  assert.equal(await p.inputValue("#eTitle"), "Old title");
+  await p.setInputFiles("#ebookFile", { name: "x.epub", mimeType: "application/epub+zip", buffer: Buffer.from("not a zip") });
+  await p.waitForFunction(() => /не является ZIP/.test(document.querySelector("#ebookNotice").textContent));
+  // The audiobook tab is untouched.
+  await p.click("#tabAudio");
+  assert.equal(await p.isVisible("#drop"), true);
+  console.log((iphone ? "webkit iphone" : "chrome") + " PASS ebook open, edit, cover, save, read back");
+} finally {
+  await b.close();
+  s.close();
+}

@@ -83,7 +83,7 @@ try {
     await p.waitForURL(base);
     await p.waitForSelector("#choose");
   }
-  assert.equal(await p.locator("h1").innerText(), "Создать аудиокнигу");
+  assert.equal(await p.locator("#audioView h1").innerText(), "Создать аудиокнигу");
   async function checkLayout(state) {
     const sizes = [
       [320, 568],
