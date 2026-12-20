@@ -1,10 +1,19 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod covers;
+mod desktop;
+mod exchange;
+mod install;
 mod language;
+mod listen;
+mod mcp;
 mod media;
 #[cfg(any(not(target_os = "macos"), test))]
 mod picker;
 #[cfg(target_os = "macos")]
 mod picker_mac;
+mod prompt;
+mod sources;
+mod update;
 #[derive(Default)]
 struct Drops {
     paths: Vec<PathBuf>,
@@ -30,13 +39,8 @@ use std::{
     sync::{atomic::Ordering, mpsc},
     thread,
 };
-const INK: Color32 = Color32::from_rgb(29, 41, 59);
-const MUTED: Color32 = Color32::from_rgb(90, 106, 124);
-const BG: Color32 = Color32::from_rgb(244, 246, 249);
-const LINE: Color32 = Color32::from_rgb(219, 225, 232);
-const TEAL: Color32 = Color32::from_rgb(0, 110, 99);
-const GOLD: Color32 = Color32::from_rgb(255, 190, 109);
-const WHITE: Color32 = Color32::WHITE;
+mod theme;
+use theme::*;
 enum Event {
     Progress(String, f32),
     Loaded(Vec<Track>, Vec<u8>, Vec<String>),
@@ -46,8 +50,12 @@ enum Event {
 }
 #[derive(Default)]
 struct App {
+    logo: Option<TextureHandle>,
+    art: Option<TextureHandle>,
+    exchange: exchange::Exchange,
     book: Book,
     cover: Option<TextureHandle>,
+    covers: covers::Search,
     rx: Option<mpsc::Receiver<Event>>,
     stop: Stop,
     progress: f32,
@@ -55,6 +63,8 @@ struct App {
     error: bool,
     done: Option<PathBuf>,
     confirm: bool,
+    // "New book" waits for confirmation when there is work to lose.
+    reset_ask: bool,
     skipped: Vec<String>,
     multiple_albums: bool,
     closing: bool,
@@ -62,55 +72,145 @@ struct App {
     converting: bool,
     #[cfg(not(target_os = "macos"))]
     picker: Option<picker::Picker>,
-}
-fn btn(ui: &mut Ui, s: &str, primary: bool) -> Response {
-    ui.add(
-        Button::new(
-            RichText::new(s)
-                .size(14.)
-                .color(if primary { WHITE } else { INK }),
-        )
-        .min_size(vec2(if primary { 154. } else { 88. }, 34.))
-        .corner_radius(8)
-        .fill(if primary { TEAL } else { WHITE })
-        .stroke(Stroke::new(1., if primary { TEAL } else { LINE })),
-    )
-}
-fn label(ui: &mut Ui, s: &str) {
-    ui.label(RichText::new(s).size(13.).color(MUTED));
-}
-fn bars(p: &Painter, center: Pos2, scale: f32, color: Color32) {
-    for (i, h) in [8., 17., 29., 14., 22., 39., 24., 11., 20., 12., 6.]
-        .iter()
-        .enumerate()
-    {
-        let x = center.x + (i as f32 - 5.) * 9. * scale;
-        p.rect_filled(
-            Rect::from_center_size(pos2(x, center.y), vec2(5., h * 2.) * scale),
-            3.,
-            color,
-        );
-    }
-}
-fn field(ui: &mut Ui, title: &str, value: &mut String, hint: &str) {
-    label(ui, title);
-    Frame::NONE
-        .fill(BG)
-        .stroke(Stroke::new(1., LINE))
-        .corner_radius(7)
-        .show(ui, |ui| {
-            ui.add(
-                TextEdit::singleline(value)
-                    .frame(false)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(hint)
-                    .margin(Margin::symmetric(9, 7))
-                    .font(FontId::proportional(15.)),
-            );
-        });
-    ui.add_space(6.);
+    updater: Option<update::Updater>,
+    update_open: bool,
 }
 impl App {
+    fn has_work(&self) -> bool {
+        !self.book.tracks.is_empty()
+            || !self.book.cover.is_empty()
+            || [&self.book.title, &self.book.author, &self.book.narrator]
+                .iter()
+                .any(|s| !s.trim().is_empty())
+    }
+    fn reset(&mut self) {
+        *self = Self {
+            logo: self.logo.take(),
+            art: self.art.take(),
+            ..Default::default()
+        }
+    }
+    // A newer release: what it is, and install or open its page.
+    fn update_dialog(&mut self, ctx: &Context, busy: bool) {
+        let Some(updater) = self.updater.clone() else {
+            return;
+        };
+        let state = updater.state();
+        if state == update::State::Restart {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if !self.update_open {
+            return;
+        }
+        let release = match &state {
+            update::State::Available(r)
+            | update::State::Installing(r)
+            | update::State::Failed(r, _) => r.clone(),
+            _ => {
+                self.update_open = false;
+                return;
+            }
+        };
+        let installing = matches!(state, update::State::Installing(_));
+        let (mut install, mut page, mut later) = (false, false, false);
+        let modal = Modal::new(Id::new("update"))
+            .frame(Frame::NONE.fill(WHITE).corner_radius(18).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.set_width(440.);
+                ui.label(
+                    RichText::new(crate::trf!(
+                        "Доступна BookSplice {}",
+                        "BookSplice {} is available",
+                        update::label(&release.version)
+                    ))
+                    .font(serif(24.)),
+                );
+                ui.add_space(6.);
+                ui.label(crate::trf!(
+                    "Установлена версия {}. Обновление скачивается с GitHub, проверяется по контрольной сумме релиза, затем BookSplice перезапустится. Книги и настройки не затрагиваются.",
+                    "You have {}. The update is downloaded from GitHub, checked against the release checksum, then BookSplice restarts. Books and settings are not touched.",
+                    update::label(update::CURRENT)
+                ));
+                if let update::State::Failed(_, e) = &state {
+                    ui.add_space(8.);
+                    ui.colored_label(Color32::from_rgb(175, 32, 40), e);
+                }
+                if busy {
+                    ui.add_space(8.);
+                    ui.label(crate::tr!(
+                        "Дождитесь окончания сборки M4B, чтобы обновиться.",
+                        "Wait for the M4B build to finish before updating."
+                    ));
+                }
+                ui.add_space(12.);
+                ui.horizontal(|ui| {
+                    if installing {
+                        ui.spinner();
+                        ui.label(crate::tr!(
+                            "Скачиваем и проверяем…",
+                            "Downloading and checking…"
+                        ));
+                    } else if update::installable() {
+                        install = ui
+                            .add_enabled(
+                                !busy,
+                                action(crate::tr!("Обновить и перезапустить", "Update and restart"), true),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked();
+                    }
+                    page = btn(ui, crate::tr!("Что нового", "What's new"), false).clicked();
+                    if !installing {
+                        later = btn(ui, crate::tr!("Позже", "Later"), false).clicked();
+                    }
+                });
+            });
+        if install {
+            updater.install(release.clone(), ctx.clone());
+        }
+        if page {
+            update::open(&release.page);
+        }
+        if later || (!installing && modal.should_close()) {
+            self.update_open = false
+        }
+    }
+    // Same question as the web app before clearing a book.
+    fn reset_dialog(&mut self, ctx: &Context) {
+        if !self.reset_ask {
+            return;
+        }
+        let (mut yes, mut no) = (false, false);
+        let modal = Modal::new(Id::new("new-book"))
+            .frame(Frame::NONE.fill(WHITE).corner_radius(18).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.set_width(420.);
+                ui.label(RichText::new(crate::tr!("Начать новую книгу?", "Start a new book?")).font(serif(24.)));
+                ui.add_space(6.);
+                ui.label(if self.done.is_some() {
+                    crate::tr!(
+                        "Части, обложка, метаданные и названия глав будут сброшены. Сохранённый M4B останется на диске.",
+                        "Parts, cover, metadata and chapter titles will be cleared. The saved M4B stays on disk."
+                    )
+                } else {
+                    crate::tr!(
+                        "Части, обложка, метаданные и названия глав будут сброшены. M4B ещё не создан.",
+                        "Parts, cover, metadata and chapter titles will be cleared. No M4B has been created yet."
+                    )
+                });
+                ui.add_space(12.);
+                ui.horizontal(|ui| {
+                    yes = btn(ui, crate::tr!("Сбросить", "Clear"), true).clicked();
+                    no = btn(ui, crate::tr!("Отмена", "Cancel"), false).clicked();
+                });
+            });
+        if yes {
+            self.reset()
+        } else if no || modal.should_close() {
+            self.reset_ask = false
+        }
+    }
     fn review_message(&self) -> String {
         crate::trf!(
             "{}Проверьте состав книги. {}",
@@ -203,6 +303,8 @@ impl App {
                 }
                 Event::Loaded(t, pic, skip) => {
                     self.cover = None;
+                    self.exchange = Default::default();
+                    self.book.renames.clear();
                     self.book.add(t, pic);
                     self.msg.clear();
                     let albums = self
@@ -248,29 +350,41 @@ impl App {
             ctx.request_repaint()
         }
     }
+
+    fn folder(&mut self, ctx: &Context) {
+        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+            self.import(ctx, vec![path])
+        }
+    }
     fn sidebar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let (r, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 159.), Sense::click());
+        let h = (ui.available_height()
+            - 230.
+            - if self.book.tracks.is_empty() { 0. } else { 52. }
+            - 36.)
+            .clamp(70., 215.);
+        // The box takes the cover's proportions; square until one is set.
+        let ratio = self.cover.as_ref().map_or(1., |t| {
+            let [w, th] = t.size();
+            (w as f32 / th.max(1) as f32).clamp(0.5, 2.)
+        });
+        let full = ui.available_width();
+        let w = (h * ratio).min(full);
+        let (row, _) = ui.allocate_exact_size(vec2(full, w / ratio), Sense::hover());
+        let r = Rect::from_center_size(row.center(), vec2(w, w / ratio));
+        let response = ui.interact(r, ui.id().with("cover"), Sense::click());
         let p = ui.painter();
-        p.rect_filled(r, 12., INK);
+        p.rect_filled(r, 12., if self.cover.is_some() { INK } else { PALE });
         if let Some(tex) = &self.cover {
-            let size = tex.size_vec2();
-            let ratio = (r.width() / size.x).min(r.height() / size.y);
-            p.image(
-                tex.id(),
-                Rect::from_center_size(r.center(), size * ratio),
-                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                WHITE,
-            );
+            draw(p, tex, r)
         } else {
-            bars(p, r.center() - vec2(0., 12.), 0.85, GOLD);
+            picture(p, r.center() - vec2(0., 14.));
             p.text(
-                r.center() + vec2(0., 44.),
+                r.center() + vec2(0., 19.),
                 Align2::CENTER_CENTER,
                 crate::tr!("Добавить обложку", "Add cover"),
-                FontId::proportional(14.),
-                WHITE,
+                bold(14.),
+                TEAL,
             );
         }
         if response
@@ -285,14 +399,31 @@ impl App {
                 self.import(&ctx, vec![p])
             }
         }
-        if self.cover.is_some()
-            && ui
-                .small_button(crate::tr!("Убрать обложку", "Remove cover"))
+        ui.horizontal(|ui| {
+            if ui
+                .small_button(crate::tr!("Найти обложку", "Find cover"))
                 .clicked()
-        {
-            self.cover = None;
-            self.book.cover.clear()
-        }
+            {
+                let language = self
+                    .book
+                    .tracks
+                    .iter()
+                    .find(|t| !t.language.is_empty())
+                    .map_or("", |t| t.language.as_str());
+                self.covers
+                    .open(&self.book.title, &self.book.author, language);
+            }
+            if self.cover.is_some() && ui.small_button(crate::tr!("Правка", "Edit")).clicked()
+            {
+                self.covers.edit(&self.book.cover);
+            }
+            if self.cover.is_some() && ui.small_button(crate::tr!("Убрать", "Remove")).clicked()
+            {
+                self.cover = None;
+                self.book.cover.clear();
+                self.done = None;
+            }
+        });
         ui.add_space(10.);
         field(
             ui,
@@ -312,84 +443,138 @@ impl App {
             &mut self.book.narrator,
             crate::tr!("Имя чтеца", "Narrator name"),
         );
+
+        if !self.book.tracks.is_empty()
+            && ui
+                .add_sized(
+                    [ui.available_width(), 44.],
+                    action(crate::tr!("Найти метаданные", "Find metadata"), false).wrap(),
+                )
+                .clicked()
+        {
+            self.exchange.open(&self.book)
+        }
     }
     fn tracks(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let empty = self.book.tracks.is_empty();
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(if empty {
-                    crate::tr!("Части книги", "Book parts").into()
-                } else {
-                    crate::trf!("Части • {}", "Parts • {}", self.book.tracks.len())
-                })
-                .size(18.)
-                .strong(),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if btn(ui, crate::tr!("Добавить…", "Add…"), false)
-                    .on_hover_text(crate::tr!(
-                        "Выбрать папку или несколько файлов",
-                        "Choose a folder or multiple files"
-                    ))
-                    .clicked()
-                {
-                    self.choose(&ctx)
-                }
-            });
+            ui.label(RichText::new(crate::tr!("Части книги", "Book parts")).font(bold(19.)));
+            Frame::NONE
+                .fill(PALE)
+                .corner_radius(12)
+                .inner_margin(Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(self.book.tracks.len().to_string())
+                            .color(TEAL)
+                            .font(bold(13.)),
+                    );
+                });
+            if !empty {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if btn(ui, crate::tr!("Папка", "Folder"), false).clicked() {
+                        self.folder(&ctx)
+                    }
+                    if btn(ui, crate::tr!("+ Добавить", "+ Add"), false).clicked() {
+                        self.choose(&ctx)
+                    }
+                });
+            }
         });
-        ui.add_space(10.);
+        ui.add_space(8.);
         if empty {
-            let (r, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+            let r = ui.available_rect_before_wrap();
             let p = ui.painter();
             let c = r.center();
-            p.rect_filled(
-                r,
-                14.,
-                if resp.hovered() {
-                    Color32::from_rgb(229, 244, 241)
-                } else {
-                    BG
-                },
-            );
-            p.rect_stroke(r, 14., Stroke::new(1., LINE), StrokeKind::Inside);
-            p.circle_filled(c - vec2(0., 47.), 26., TEAL);
-            p.line_segment(
-                [c - vec2(11., 47.), c - vec2(-11., 47.)],
-                Stroke::new(2.5, WHITE),
-            );
-            p.line_segment(
-                [c - vec2(0., 58.), c - vec2(0., 36.)],
-                Stroke::new(2.5, WHITE),
+            p.rect_filled(r, 13., Color32::from_rgb(249, 251, 248));
+            p.extend(Shape::dashed_line(
+                &[
+                    r.left_top(),
+                    r.right_top(),
+                    r.right_bottom(),
+                    r.left_bottom(),
+                    r.left_top(),
+                ],
+                Stroke::new(1.2, Color32::from_rgb(169, 197, 187)),
+                6.,
+                5.,
+            ));
+            let y = c.y + 38.;
+            draw(
+                p,
+                self.art.as_ref().unwrap(),
+                Rect::from_center_size(
+                    pos2(c.x, y - 83.),
+                    vec2(215., (r.height() - 175.).clamp(64., 126.)),
+                ),
             );
             p.text(
-                c + vec2(0., 10.),
+                pos2(c.x, y),
                 Align2::CENTER_CENTER,
                 crate::tr!("Перетащите файлы или папку", "Drop files or a folder here"),
-                FontId::proportional(18.),
+                serif((r.width() / 16.).clamp(20., 28.)),
                 INK,
             );
             p.text(
-                c + vec2(0., 39.),
+                pos2(c.x, y + 29.),
                 Align2::CENTER_CENTER,
                 crate::tr!(
-                    "Все части станут одной аудиокнигой",
-                    "All parts will become one audiobook"
+                    "Все части станут одной аудиокнигой в M4B.",
+                    "All parts will become one M4B audiobook."
                 ),
                 FontId::proportional(14.),
                 MUTED,
             );
-            if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                self.choose(&ctx)
-            }
+            p.text(
+                pos2(c.x, y + 119.),
+                Align2::CENTER_CENTER,
+                "MP3   ·   M4A   ·   M4B   ·   FLAC   ·   WAV   ·   AAC",
+                FontId::proportional(12.),
+                MUTED,
+            );
+            let mut buttons = child(
+                ui,
+                Rect::from_center_size(pos2(c.x, y + 73.), vec2(258., 42.)),
+                "import",
+            );
+            buttons.horizontal(|ui| {
+                if ui
+                    .add_sized(
+                        [151., 42.],
+                        action(crate::tr!("+ Выбрать файлы", "+ Choose files"), true),
+                    )
+                    .clicked()
+                {
+                    self.choose(&ctx)
+                }
+                if ui
+                    .add_sized([96., 42.], action(crate::tr!("Папка", "Folder"), false))
+                    .clicked()
+                {
+                    self.folder(&ctx)
+                }
+            });
             return;
         }
         let count = self.book.tracks.len();
         let mut change = None;
+        // Chapter titles as they will be written, with accepted renames.
+        let lens: Vec<f64> = self.book.tracks.iter().map(|t| t.seconds).collect();
+        let chapters = media::chapter_list(&self.book, &lens);
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (i, t) in self.book.tracks.iter().enumerate() {
+                    let prefix = format!("c{i}-");
+                    let own: Vec<_> = chapters
+                        .iter()
+                        .filter(|c| c.0.starts_with(&prefix))
+                        .collect();
+                    let renamed = own
+                        .iter()
+                        .filter(|c| self.book.renames.get(&c.0).is_some_and(|n| *n != c.2))
+                        .count();
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!("{:02}", i + 1))
@@ -402,22 +587,36 @@ impl App {
                             Layout::top_down(Align::Min),
                             |ui| {
                                 ui.add(
-                                    Label::new(RichText::new(name(&t.path)).size(15.)).truncate(),
+                                    Label::new(
+                                        RichText::new(if t.title.is_empty() {
+                                            name(&t.path)
+                                        } else {
+                                            t.title.clone()
+                                        })
+                                        .font(bold(15.)),
+                                    )
+                                    .truncate(),
                                 )
                                 .on_hover_text(t.path.display().to_string());
-                                label(
-                                    ui,
-                                    &crate::trf!(
-                                        "{}  •  {}  •  глав {}",
-                                        "{}  •  {}  •  Chapters {}",
-                                        t.codec.to_uppercase(),
-                                        clock(t.seconds),
-                                        t.chapters.len().max(1)
-                                    ),
+                                let mut meta = crate::trf!(
+                                    "{}  •  {}  •  глав {}",
+                                    "{}  •  {}  •  Chapters {}",
+                                    t.codec.to_uppercase(),
+                                    clock(t.seconds),
+                                    t.chapters.len().max(1)
                                 );
+                                if renamed > 0 {
+                                    meta += &crate::trf!(
+                                        "  •  переименовано {}",
+                                        "  •  {} renamed",
+                                        renamed
+                                    );
+                                }
+                                label(ui, &meta);
                             },
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().button_padding = vec2(6., 4.);
                             for (symbol, act, enabled, tip) in [
                                 (
                                     "×",
@@ -455,10 +654,35 @@ impl App {
                             }
                         });
                     });
+                    // Preview of the chapter titles that go into the M4B.
+                    CollapsingHeader::new(
+                        RichText::new(crate::tr!("Названия глав", "Chapter titles")).color(MUTED),
+                    )
+                    .id_salt(("chapters", i, &t.path))
+                    .show(ui, |ui| {
+                        for (id, start, title) in &own {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(clock(*start)).monospace().color(MUTED));
+                                match self.book.renames.get(id).filter(|n| *n != title) {
+                                    Some(new) => {
+                                        ui.add(
+                                            Label::new(RichText::new(new).color(TEAL)).truncate(),
+                                        )
+                                        .on_hover_text(crate::trf!("Было: {}", "Was: {}", title));
+                                    }
+                                    None => {
+                                        ui.add(Label::new(title.as_str()).truncate());
+                                    }
+                                }
+                            });
+                        }
+                    });
                     ui.separator();
                 }
             });
         if let Some((i, d)) = change {
+            self.exchange = Default::default();
+            self.book.renames.clear();
             if d == 0 {
                 self.book.tracks.remove(i);
             } else {
@@ -540,24 +764,18 @@ impl App {
                         .spawn();
                 }
             } else {
+                ui.label(RichText::new(clock(self.book.seconds())).font(bold(19.)));
                 let mode = if self.book.tracks.is_empty() {
                     crate::tr!(
-                        "Определение формата автоматически",
+                        "Формат определяется автоматически",
                         "Automatic format detection"
                     )
-                    .into()
+                } else if self.book.copy_audio() {
+                    crate::tr!("AAC без перекодирования", "AAC without re-encoding")
                 } else {
-                    format!(
-                        "{}  •  {}",
-                        clock(self.book.seconds()),
-                        if self.book.copy_audio() {
-                            crate::tr!("AAC без перекодирования", "AAC without re-encoding")
-                        } else {
-                            crate::tr!("AAC высокого качества", "High-quality AAC")
-                        }
-                    )
+                    crate::tr!("AAC высокого качества", "High-quality AAC")
                 };
-                label(ui, &mode);
+                label(ui, mode);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_enabled_ui(
@@ -603,7 +821,7 @@ impl eframe::App for App {
                 self.import(ctx, paths)
             }
         }
-        if !self.closing && !self.converting {
+        if !self.closing && !self.converting && !self.exchange.visible && !self.covers.visible {
             let (now, paths) = ctx.input(|i| {
                 (
                     i.time,
@@ -623,126 +841,247 @@ impl eframe::App for App {
             self.import(ctx, ready);
         }
         let busy = self.rx.is_some();
-        TopBottomPanel::top("head")
-            .exact_height(60.)
-            .frame(
-                Frame::NONE
-                    .fill(WHITE)
-                    .inner_margin(Margin::symmetric(22, 12)),
-            )
+        self.reset_dialog(ctx);
+        if self.updater.is_none() {
+            self.updater = Some(update::Updater::start(ctx.clone()));
+        }
+        self.update_dialog(ctx, busy);
+
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(BG))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
-                    ui.painter().rect_filled(r, 9., TEAL);
-                    bars(ui.painter(), r.center(), 0.28, WHITE);
-                    ui.label(RichText::new("BookSplice").size(22.).strong());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                !busy,
-                                Button::new(crate::tr!("Новая книга", "New book")).frame(false),
+                let view = ui.max_rect();
+                let compact = view.height() < 760.;
+                let width = (view.width() - if compact { 36. } else { 72. }).min(1080.);
+                let x = view.center().x - width / 2.;
+                let header = if compact { 58. } else { 70. };
+                let p = ui.painter().clone();
+                p.rect_filled(
+                    Rect::from_min_size(view.min, vec2(view.width(), header)),
+                    0.,
+                    Color32::from_rgb(255, 254, 250),
+                );
+                p.hline(view.x_range(), header, Stroke::new(1., LINE));
+                let logo = self
+                    .logo
+                    .get_or_insert_with(|| texture(ctx, "logo", include_bytes!("../icon.png")));
+                self.art.get_or_insert_with(|| {
+                    texture(ctx, "books", include_bytes!("../ui/books.png"))
+                });
+                draw(
+                    &p,
+                    logo,
+                    Rect::from_center_size(pos2(x + 18., header / 2.), vec2(36., 36.)),
+                );
+                let name = p.text(
+                    pos2(x + 47., header / 2.),
+                    Align2::LEFT_CENTER,
+                    "BookSplice",
+                    bold(22.),
+                    INK,
+                );
+                // Version next to the name; it links to its release notes.
+                let version = p.text(
+                    name.right_center() + vec2(8., 2.),
+                    Align2::LEFT_CENTER,
+                    update::label(update::CURRENT),
+                    FontId::proportional(13.),
+                    MUTED,
+                );
+                if ui
+                    .interact(version.expand(4.), Id::new("version"), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(crate::tr!(
+                        "Что нового в этой версии",
+                        "What's new in this version"
+                    ))
+                    .clicked()
+                {
+                    update::open(&format!(
+                        "https://github.com/Simarglok/BookSplice/releases/tag/v{}",
+                        update::CURRENT
+                    ));
+                }
+                child(
+                    ui,
+                    Rect::from_min_size(pos2(x, 0.), vec2(width, header)),
+                    "header",
+                )
+                .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    use language::Language;
+                    // Show the language in use: the saved choice, otherwise
+                    // the system one.
+                    let before = if language::ru() {
+                        Language::Russian
+                    } else {
+                        Language::English
+                    };
+                    let mut value = before;
+                    // Header controls share one height.
+                    ui.spacing_mut().interact_size.y = 34.;
+                    ui.spacing_mut().button_padding.y = 8.;
+                    ui.add_enabled_ui(!busy, |ui| {
+                        ComboBox::from_id_salt("ui-language")
+                            .width(110.)
+                            .selected_text(if before == Language::Russian {
+                                "Русский"
+                            } else {
+                                "English"
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut value, Language::English, "English");
+                                ui.selectable_value(&mut value, Language::Russian, "Русский");
+                            });
+                        let (r, _) = ui.allocate_exact_size(vec2(19., 20.), Sense::hover());
+                        globe(ui.painter(), r.center());
+                    });
+                    if value != before {
+                        if language::select(value).is_err() {
+                            self.error = true;
+                            self.msg = crate::tr!(
+                                "Не удалось сохранить язык",
+                                "Could not save language preference"
                             )
+                            .into()
+                        } else if self.done.is_some() {
+                            self.msg =
+                                crate::tr!("Готово • M4B проверен", "Done • M4B verified").into()
+                        } else if self.confirm {
+                            self.msg = self.review_message()
+                        }
+                        #[cfg(target_os = "macos")]
+                        picker_mac::refresh_menu();
+                        ctx.request_repaint();
+                    }
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            action(crate::tr!("Новая книга", "New book"), false)
+                                .min_size(vec2(0., 34.)),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(crate::tr!(
+                            "Сбросить текущую книгу и начать заново",
+                            "Clear the current book and start over"
+                        ))
+                        .clicked()
+                    {
+                        if self.has_work() {
+                            self.reset_ask = true
+                        } else {
+                            self.reset()
+                        }
+                    }
+                    // A newer release, left of New book.
+                    if let Some(update::State::Available(r) | update::State::Failed(r, _)) =
+                        self.updater.as_ref().map(|u| u.state())
+                    {
+                        if ui
+                            .add(
+                                action(
+                                    &crate::trf!(
+                                        "Обновить до {}",
+                                        "Update to {}",
+                                        update::label(&r.version)
+                                    ),
+                                    true,
+                                )
+                                .min_size(vec2(0., 34.)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            *self = Self::default()
+                            self.update_open = true
                         }
-                        use language::Language;
-                        let before = language::current();
-                        let mut value = before;
-                        let system = crate::tr!("Системный", "System");
-                        let choice = match before {
-                            Language::System => system,
-                            Language::English => "English",
-                            Language::Russian => "Русский",
-                        };
-                        ui.add_enabled_ui(!busy, |ui| {
-                            ComboBox::from_id_salt("ui-language")
-                                .width(125.)
-                                .selected_text(choice)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut value, Language::System, system);
-                                    ui.selectable_value(&mut value, Language::English, "English");
-                                    ui.selectable_value(&mut value, Language::Russian, "Русский");
-                                });
-                            ui.label(crate::tr!("Язык", "Language"));
-                        });
-                        if value != before {
-                            if language::select(value).is_err() {
-                                self.error = true;
-                                self.msg = crate::tr!(
-                                    "Не удалось сохранить язык",
-                                    "Could not save language preference"
-                                )
-                                .into()
-                            } else if self.done.is_some() {
-                                self.msg =
-                                    crate::tr!("Готово • M4B проверен", "Done • M4B verified")
-                                        .into()
-                            } else if self.confirm {
-                                self.msg = self.review_message()
-                            }
-                            #[cfg(target_os = "macos")]
-                            picker_mac::refresh_menu();
-                            ctx.request_repaint();
-                        }
-                    });
-                });
-            });
-        TopBottomPanel::bottom("bottom")
-            .exact_height(if busy {
-                82.
-            } else if self.confirm {
-                104.
-            } else if self.msg.is_empty() {
-                60.
-            } else {
-                86.
-            })
-            .frame(
-                Frame::NONE
-                    .fill(WHITE)
-                    .inner_margin(Margin::symmetric(22, 13)),
-            )
-            .show(ctx, |ui| self.bottom(ui));
-        CentralPanel::default()
-            .frame(Frame::NONE.fill(BG).inner_margin(16))
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.x = 14.;
-                ui.horizontal_top(|ui| {
-                    for left in [true, false] {
-                        let w = if left { 238. } else { ui.available_width() };
-                        let h = ui.available_height();
-                        ui.allocate_ui_with_layout(
-                            vec2(w, h),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                Frame::NONE
-                                    .fill(WHITE)
-                                    .corner_radius(14)
-                                    .inner_margin(16)
-                                    .show(ui, |ui| {
-                                        ui.set_min_size(vec2(w - 32., h - 32.));
-                                        ui.spacing_mut().item_spacing = vec2(7., 5.);
-                                        if busy {
-                                            ui.disable()
-                                        }
-                                        if left {
-                                            self.sidebar(ui)
-                                        } else {
-                                            self.tracks(ui)
-                                        }
-                                    });
-                            },
-                        );
                     }
                 });
+                let top = header + if compact { 70. } else { 98. };
+                let mid = (header + top) / 2.;
+                p.text(
+                    pos2(x, mid),
+                    Align2::LEFT_CENTER,
+                    crate::tr!("Создать аудиокнигу", "Create an audiobook"),
+                    serif(if width < 820. { 34. } else { 43. }),
+                    INK,
+                );
+                let privacy = p.text(
+                    pos2(x + width, mid),
+                    Align2::RIGHT_CENTER,
+                    crate::tr!(
+                        "Файлы остаются на устройстве",
+                        "Your files stay on this device"
+                    ),
+                    FontId::proportional(14.),
+                    MUTED,
+                );
+                lock(&p, privacy.left_center() - vec2(16., 0.));
+                let gap = if compact { 12. } else { 18. };
+                let foot = if busy {
+                    84.
+                } else if self.confirm {
+                    114.
+                } else if !self.msg.is_empty() {
+                    96.
+                } else {
+                    72.
+                };
+                let bottom = view.bottom() - gap * 2. - foot;
+                let side = (width * 0.29).max(249.);
+                for left in [true, false] {
+                    let r = Rect::from_min_max(
+                        pos2(if left { x } else { x + side + gap }, top),
+                        pos2(if left { x + side } else { x + width }, bottom),
+                    );
+                    card(ui, r);
+                    let mut area = child(
+                        ui,
+                        r.shrink(if compact { 14. } else { 19. }),
+                        if left { "sidebar" } else { "parts" },
+                    );
+                    if busy {
+                        area.disable()
+                    }
+                    if left {
+                        self.sidebar(&mut area)
+                    } else {
+                        self.tracks(&mut area)
+                    }
+                }
+                let r = Rect::from_min_size(pos2(x, bottom + gap), vec2(width, foot));
+                card(ui, r);
+                self.bottom(&mut child(
+                    ui,
+                    r.shrink2(vec2(20., if foot > 100. { 10. } else { 15. })),
+                    "bottom",
+                ));
             });
+        if let Some(pic) = self.covers.show(ctx) {
+            self.book.cover = pic;
+            self.cover = None;
+            self.done = None;
+            if !self.confirm {
+                self.msg.clear();
+            }
+            ctx.request_repaint();
+        }
+        if self.exchange.show(ctx, &mut self.book, busy) {
+            self.done = None;
+            self.msg.clear();
+        }
     }
 }
 fn main() -> eframe::Result {
     language::init();
+    // `BookSplice --mcp` serves agents over stdio instead of opening a window.
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        mcp::run();
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--update") {
+        std::process::exit(update::run_cli());
+    }
     let mut viewport = ViewportBuilder::default()
-        .with_inner_size([850., 686.])
+        .with_inner_size([1060., 840.])
         .with_min_inner_size([770., 672.]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icon.png")) {
         viewport = viewport.with_icon(icon)
@@ -754,19 +1093,7 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(|cc| {
-            let mut v = Visuals::light();
-            v.override_text_color = Some(INK);
-            v.extreme_bg_color = BG;
-            v.selection.bg_fill = TEAL;
-            v.selection.stroke.color = WHITE;
-            v.widgets.inactive.bg_fill = BG;
-            v.widgets.inactive.bg_stroke = Stroke::new(1., LINE);
-            v.widgets.hovered.bg_stroke = Stroke::new(1., TEAL);
-            cc.egui_ctx.set_visuals(v);
-            cc.egui_ctx.style_mut(|s| {
-                s.spacing.button_padding = vec2(12., 6.);
-                s.spacing.item_spacing = vec2(9., 6.);
-            });
+            configure(&cc.egui_ctx);
             Ok(Box::new(App::default()))
         }),
     )

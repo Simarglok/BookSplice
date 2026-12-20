@@ -15,6 +15,7 @@ res=contents/"Resources"
 for d in (lib,bin,res): d.mkdir(parents=True,exist_ok=True)
 shutil.copy2("target/release/booksplice",bin/"BookSplice")
 run("swiftc","-O","-suppress-warnings","scripts/validate.swift","-o",bin/"BookSpliceVerify")
+run("swiftc","-parse-as-library","-O","-suppress-warnings","scripts/listen.swift","-o",bin/"BookSpliceListen")
 with tempfile.TemporaryDirectory() as td:
     icons=Path(td)/"BookSplice.iconset"
     icons.mkdir()
@@ -22,11 +23,15 @@ with tempfile.TemporaryDirectory() as td:
         for multiplier,suffix in [(1,""),(2,"@2x")]:
             run("sips","-Z",str(n*multiplier),"icon.png","--out",icons/f"icon_{n}x{n}{suffix}.png")
     run("iconutil","-c","icns",icons,"-o",res/"BookSplice.icns")
+# Betas and stable releases are separate apps; the version comes from Cargo.
+import re
+version=re.search(r'^version = "([^"]+)"',Path("Cargo.toml").read_text(),re.M)[1]
+beta="-beta." in version
 (contents/"Info.plist").write_bytes(plistlib.dumps(dict(
-    CFBundleIdentifier="local.booksplice.app",CFBundleName="BookSplice",
+    CFBundleIdentifier="local.booksplice.beta" if beta else "local.booksplice.app",CFBundleName="BookSplice",
     CFBundleExecutable="BookSplice",CFBundlePackageType="APPL",
-    CFBundleIconFile="BookSplice",CFBundleVersion="4",CFBundleShortVersionString="0.3.0", CFBundleLocalizations=["en","ru"],
-    NSHighResolutionCapable=True,NSPrincipalClass="NSApplication")))
+    CFBundleIconFile="BookSplice",CFBundleVersion="46",CFBundleShortVersionString=version.split("-")[0], CFBundleDisplayName="BookSplice Beta" if beta else "BookSplice", CFBundleLocalizations=["en","ru"],
+    NSHighResolutionCapable=True,NSSpeechRecognitionUsageDescription="BookSplice recognises the first seconds of each chapter on this Mac to check chapter titles.",NSPrincipalClass="NSApplication")))
 seen={}
 def bundle(src,out):
     if out in seen:
@@ -56,6 +61,10 @@ for exe in ["ffmpeg","ffprobe"]:
 if os.getenv("BOOKSPLICE_NOTICES"):
     shutil.copytree(os.environ["BOOKSPLICE_NOTICES"], res/"Licenses", dirs_exist_ok=True)
 sign(bin/"BookSpliceVerify")
+sign(bin/"BookSpliceListen")
+market = subprocess.check_output(["node", "web/plugin/package.mjs"], text=True).strip()
+shutil.copytree(market, res/"BookSplice-Local", dirs_exist_ok=True)
+run("node", "scripts/runtime/bundle.cjs", res)
 sign(app)
 run("codesign","--verify","--deep","--strict",app)
 print("Ready",app,len(seen))

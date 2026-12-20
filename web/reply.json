@@ -1,0 +1,4 @@
+{"v":1,"request":"demo-42","revision":"rev-1","batch":1,"count":3,"changes":[
+{"id":"c1-0","value":"The Bell","position":2,"duration":60,"reason":"Synthetic TOC","source":"https://example.org/toc"},
+{"id":"narrator","value":"Test Reader","source":"https://example.org/cast","reason":"Synthetic cast"}
+]}

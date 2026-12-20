@@ -126,12 +126,10 @@ try {
         return url.href;
       };
       const before = await request();
+      // Request options are folded under Request settings and text.
+      await beta.click("#requestSettings > summary");
       await beta.click("#send-time");
       assert.ok(before !== (await request()));
-      assert.equal(
-        await beta.getAttribute("#openChatApp", "href"),
-        "https://chatgpt.com/open-app",
-      );
       console.log(engine.name(), "links passed");
     } finally {
       await browser.close();

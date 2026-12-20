@@ -1,0 +1,5 @@
+{
+ "v":1,"request":"demo-42","revision":"rev-1","batch":1,
+ "book":{"title":"The Copper Orchard of Zorvel","author":"A. Tessel","seconds":180},
+ "count":3,"chapters":[{"id":"c0-0","position":1,"seconds":60,"name":"Prologue"},{"id":"c1-0","position":2,"seconds":60,"name":"Track 2"},{"id":"c2-0","position":3,"seconds":60,"name":"Credits"}]
+}

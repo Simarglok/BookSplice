@@ -1,4 +1,7 @@
+import { gallery } from "./covers.js";
 import { updates } from "./updates.js";
+import { exchange } from "./exchange.js";
+import { timeline } from "./metadata.js";
 // Old installations may have cached the former root-to-app redirect.
 // The migration entry bypasses that HTTP cache once.
 if (location.search === "?migrate=web4") {
@@ -8,8 +11,36 @@ if (location.search === "?migrate=web4") {
 const $ = (id) => document.getElementById(id);
 const dict = {
   updateApp: ["Check for updates", "Проверить обновления"],
+  editCover: ["Edit", "Правка"],
+  allFormats: ["All editions", "Все издания"],
+  audioOnly: ["Audiobooks", "Аудиокниги"],
+  printOnly: ["Print", "Печатные"],
+  moreCovers: ["Show more", "Показать ещё"],
+  originalCover: ["Original proportions", "Исходные пропорции"],
+  blurCover: ["Square · soft background", "Квадрат · размытый фон"],
+  cropCover: ["Square · crop", "Квадрат · обрезка"],
+  positionCover: ["Crop position", "Положение кадра"],
+  backCover: ["Back", "Назад"],
+  applyImage: ["Apply", "Применить"],
+  previewCover: ["Cover preview", "Предпросмотр обложки"],
+  findCover: ["Find cover", "Найти обложку"],
+  coverInfo: [
+    "Open Library receives your search text. Images may load from Internet Archive. Check the edition.",
+    "Open Library получит текст поиска. Обложки могут загружаться из Internet Archive. Проверьте издание.",
+  ],
+  coverHint: ["Title and author", "Название и автор"],
+  search: ["Search", "Найти"],
+  searching: ["Searching…", "Идёт поиск…"],
+  noCovers: [
+    "No covers found. Try a shorter query.",
+    "Обложек нет. Попробуйте сократить запрос.",
+  ],
+  coverError: [
+    "Could not load covers. Try again.",
+    "Не удалось загрузить обложки. Повторите поиск.",
+  ],
+  applyCover: ["Use cover", "Выбрать"],
   new: ["New book", "Новая книга"],
-  system: ["System", "Системный"],
   heading: ["Create an audiobook", "Создать аудиокнигу"],
   private: ["Your files stay on this device", "Файлы остаются на устройстве"],
   cover: ["Add cover", "Добавить обложку"],
@@ -44,6 +75,9 @@ const dict = {
   down: ["Move down", "Ниже"],
   remove: ["Remove", "Удалить"],
   chapters: ["Chapters", "Глав"],
+  titles: ["Chapter titles", "Названия глав"],
+  renamed: ["renamed", "переименовано"],
+  was: ["Was", "Было"],
   failed: ["Could not finish", "Не удалось завершить"],
   saved: ["M4B saved", "M4B сохранён"],
   ready: [
@@ -110,11 +144,13 @@ const lossless = () =>
   tracks.every((t) => t.copy === tracks[0].copy);
 const storage = "booksplice-language";
 try {
-  $("language").value = localStorage.getItem(storage) || "auto";
+  $("language").value = localStorage.getItem(storage) || "";
 } catch {}
+// Show the language in use: the saved choice, otherwise the system one.
+if (!["en", "ru"].includes($("language").value))
+  $("language").value = /^ru\b/i.test(navigator.language) ? "ru" : "en";
 function language() {
-  const v = $("language").value;
-  ru = v === "ru" || (v === "auto" && /^ru\b/i.test(navigator.language));
+  ru = $("language").value === "ru";
   document.documentElement.lang = ru ? "ru" : "en";
   for (const x of document.querySelectorAll("[data-t]"))
     x.textContent = tr(x.dataset.t);
@@ -170,7 +206,15 @@ function setCover(bytes) {
   if ($("preview").src) URL.revokeObjectURL($("preview").src);
   cover = bytes;
   $("coverText").hidden = !!cover;
-  $("preview").hidden = $("clearCover").hidden = !cover;
+  $("preview").hidden = $("clearCover").hidden = $("editCover").hidden = !cover;
+  const box = $("cover");
+  box.style.removeProperty("--cover-ratio");
+  $("preview").onload = () => {
+    const { naturalWidth: w, naturalHeight: h } = $("preview");
+    // Keep extreme images readable: between 1:2 and 2:1.
+    if (w && h)
+      box.style.setProperty("--cover-ratio", Math.min(2, Math.max(0.5, w / h)));
+  };
   if (bytes)
     $("preview").src = URL.createObjectURL(
       new Blob([bytes], {
@@ -179,7 +223,17 @@ function setCover(bytes) {
     );
   else $("preview").removeAttribute("src");
 }
+const lookup = exchange({
+  tracks: () => tracks,
+  editable,
+  render,
+  tr,
+  duration,
+});
+// Parts whose chapter titles are expanded survive re-rendering.
+const openTitles = new Set();
 function render() {
+  lookup.sync(busy);
   const full = !!tracks.length;
   $("count").textContent = tracks.length;
   $("add").hidden = $("addFolder").hidden = !full || !!busy;
@@ -188,7 +242,8 @@ function render() {
   $("stage").textContent = tr(busy);
   $("list").hidden = !full || !!busy;
   $("reset").disabled = !!busy;
-  for (const id of [...fields, "cover", "clearCover"]) $(id).disabled = !!busy;
+  for (const id of [...fields, "cover", "clearCover", "findCover", "editCover"])
+    $(id).disabled = !!busy;
   $("duration").textContent = duration(
     Math.round(tracks.reduce((sum, t) => sum + t.seconds, 0)),
   );
@@ -201,6 +256,14 @@ function render() {
   const list = $("list"),
     scroll = list.scrollTop;
   list.replaceChildren();
+  // Chapter titles as they will be written, with accepted renames.
+  const edits = lookup.edits(),
+    names = edits?.names ?? {};
+  let layout = edits?.layout ?? [];
+  if (!edits && tracks.length)
+    try {
+      layout = timeline(tracks);
+    } catch {}
   tracks.forEach((t, i) => {
     const li = document.createElement("li"),
       number = document.createElement("span"),
@@ -210,12 +273,41 @@ function render() {
     name.textContent = t.title;
     name.title = t.file.name;
     number.textContent = String(i + 1).padStart(2, "0");
+    const own = layout.filter((c) => c.id.startsWith("c" + i + "-")),
+      renamed = own.filter((c) => names[c.id] && names[c.id] !== c.name);
     meta.textContent = [
       t.codec.toUpperCase(),
       duration(Math.round(t.seconds)),
       tr("chapters") + " " + (t.chapters.length || 1),
+      ...(renamed.length ? [renamed.length + " " + tr("renamed")] : []),
     ].join(" · ");
     div.append(name, meta);
+    if (own.length) {
+      const details = document.createElement("details"),
+        summary = document.createElement("summary"),
+        ol = document.createElement("div");
+      details.className = "titles";
+      details.open = openTitles.has(t);
+      details.ontoggle = () =>
+        details.open ? openTitles.add(t) : openTitles.delete(t);
+      summary.textContent = tr("titles");
+      for (const c of own) {
+        const row = document.createElement("div"),
+          time = document.createElement("time"),
+          title = document.createElement("span"),
+          next = names[c.id];
+        time.textContent = duration(Math.round(c.start));
+        title.textContent = next ?? c.name;
+        if (next && next !== c.name) {
+          title.className = "renamed";
+          title.title = tr("was") + ": " + c.name;
+        }
+        row.append(time, title);
+        ol.append(row);
+      }
+      details.append(summary, ol);
+      div.append(details);
+    }
     li.append(number, div);
     for (const [k, s, d] of [
       ["up", "↑", -1],
@@ -229,6 +321,7 @@ function render() {
       b.disabled = i + d < 0 || i + d >= tracks.length;
       b.onclick = () => {
         if (!editable()) return;
+        lookup.clear();
         tracks.splice(i, 1);
         if (d) tracks.splice(i + d, 0, t);
         if (!tracks.length) {
@@ -278,6 +371,7 @@ function receive({ data: d }) {
         (added.length > 1 && x.file.webkitRelativePath.split("/").at(-2)) ||
         x.title;
     }
+    if (added.length && tracks.length) lookup.clear();
     tracks.push(...added);
     $("author").value ||= tracks.find((x) => x.artist)?.artist || "";
     $("narrator").value ||= tracks.find((x) => x.narrator)?.narrator || "";
@@ -390,6 +484,7 @@ $("reset").onclick = () => {
   )
     return;
   clearDownload();
+  lookup.clear();
   tracks = [];
   setCover(null);
   review = false;
@@ -451,6 +546,7 @@ $("create").onclick = async () => {
       handle,
       tracks,
       info: {
+        edits: lookup.edits(),
         title: $("title").value.trim(),
         author: $("author").value.trim(),
         narrator: $("narrator").value.trim(),
@@ -527,3 +623,16 @@ updates(
       document.body.classList.contains("drag")
     ),
 );
+
+gallery({
+  tr,
+  language: () => tracks.find((t) => t.hints?.language)?.hints.language,
+  current: () => cover,
+  apply: (bytes) => {
+    if (!editable()) return false;
+    setCover(bytes);
+    message();
+    render();
+    return true;
+  },
+});

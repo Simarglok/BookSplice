@@ -392,7 +392,9 @@ export function finish({
   for (const [i, { name, start }] of chapters.entries()) {
     let v = enc(name);
     check(v.length <= 65535);
-    text.push(join(u16(v.length), v, box("encd", zero(4), u32(256))));
+    // QuickTime text encoding atom: 12 bytes, 0x100 = UTF-8. Players read
+    // anything else as Mac Roman.
+    text.push(join(u16(v.length), v, box("encd", u32(256))));
     const d = (chapters[i + 1]?.start ?? frames) - start;
     check(d > 0 && d < 4294967296);
     dur.push([1, d]);

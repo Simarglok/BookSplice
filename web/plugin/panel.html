@@ -1,0 +1,143 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>BookSplice</title>
+<style>
+  body {
+    font: 16px system-ui;
+    padding: 1rem;
+    color-scheme: light dark;
+  }
+  button {
+    font: inherit;
+    padding: 0.8rem;
+    border: 0;
+    border-radius: 12px;
+    background: #006e63;
+    color: white;
+  }
+  button:disabled {
+    opacity: 0.5;
+  }
+</style>
+<h2>BookSplice <small style="font-size: 13px; opacity: 0.65">0.2.1</small></h2>
+<p id="status" role="status"></p>
+<button hidden disabled id="go"></button>
+<script>
+  const go = document.querySelector("#go"),
+    statusText = document.querySelector("#status");
+  const say = (en, ru) => (navigator.language.startsWith("ru") ? ru : en);
+  const pending = new Map();
+  let seq = 0,
+    pair,
+    version = 0,
+    ready = false,
+    last,
+    draft;
+  function send(method, params, id) {
+    const message = { jsonrpc: "2.0", method, params };
+    if (id !== undefined) message.id = id;
+    window.parent.postMessage(message, "*");
+  }
+  function ask(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++seq;
+      const timeout = setTimeout(() => {
+        pending.delete(id);
+        reject(Error());
+      }, 15000);
+      pending.set(id, (r) => {
+        clearTimeout(timeout);
+        r.error || r.result?.isError ? reject(Error()) : resolve(r.result);
+      });
+      send(method, params, id);
+    });
+  }
+  function navigate(path) {
+    if (!path || path === last) return;
+    last = path;
+    version++;
+    pair = /^\/search\/([a-f0-9]{64})$/.exec(path)?.[1];
+    go.hidden = true;
+    go.disabled = !ready || !pair;
+    draft = null;
+    statusText.textContent =
+      pair && ready
+        ? say(
+            "Opening a new chat… Review the draft and press Send.",
+            "Открываю новый чат… Проверьте черновик и нажмите «Отправить».",
+          )
+        : say(
+            "Open this panel from BookSplice in a compatible client.",
+            "Откройте панель из BookSplice в совместимом клиенте.",
+          );
+    if (ready && pair) void openDraft();
+  }
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent || e.data?.jsonrpc !== "2.0") return;
+    const { id, method, params } = e.data;
+    if (!method && pending.has(id)) {
+      pending.get(id)(e.data);
+      pending.delete(id);
+    }
+    if (method === "openai/notifications/navigate") navigate(params?.url);
+    if (method === "ui/notifications/host-context-changed")
+      navigate(params?.["openai/deepLink"]?.url);
+  });
+  go.textContent = say("Open draft", "Открыть черновик");
+  go.onclick = openDraft;
+  async function openDraft() {
+    const current = version;
+    go.disabled = true;
+    go.hidden = true;
+    try {
+      if (!draft) {
+        const result = await ask("tools/call", {
+          name: "booksplice.claim",
+          arguments: { pair },
+        });
+        if (current !== version) return;
+        draft = result.content;
+      }
+      await ask("ui/message", {
+        role: "user",
+        content: draft,
+        _meta: { "openai/message": { target: "new", send: false } },
+      });
+      if (current !== version) return;
+      draft = null;
+      statusText.textContent = say(
+        "Press Send in the new chat, then return to BookSplice.",
+        "Нажмите «Отправить» в новом чате и вернитесь в BookSplice.",
+      );
+    } catch {
+      if (current !== version) return;
+      if (draft) {
+        statusText.textContent = say(
+          "If the chat did not open, try the button below.",
+          "Если чат не открылся, нажмите кнопку ниже.",
+        );
+        go.hidden = false;
+        go.disabled = false;
+      } else
+        statusText.textContent = say(
+          "Create a new request in BookSplice.",
+          "Создайте новый запрос в BookSplice.",
+        );
+    }
+  }
+  ask("ui/initialize", {
+    appInfo: { name: "BookSplice", version: "0.2.1" },
+    appCapabilities: {},
+    protocolVersion: "2026-01-26",
+  })
+    .then((r) => {
+      send("ui/notifications/initialized", {});
+      ready =
+        !!r.hostCapabilities?.experimental?.["openai/message"] &&
+        !!r.hostCapabilities?.message?.text;
+      const path = last || r.hostContext?.["openai/deepLink"]?.url || "/";
+      last = null;
+      navigate(path);
+    })
+    .catch(() => navigate("/"));
+</script>
