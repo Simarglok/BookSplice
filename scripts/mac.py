@@ -23,10 +23,14 @@ with tempfile.TemporaryDirectory() as td:
         for multiplier,suffix in [(1,""),(2,"@2x")]:
             run("sips","-Z",str(n*multiplier),"icon.png","--out",icons/f"icon_{n}x{n}{suffix}.png")
     run("iconutil","-c","icns",icons,"-o",res/"BookSplice.icns")
+# Betas and stable releases are separate apps; the version comes from Cargo.
+import re
+version=re.search(r'^version = "([^"]+)"',Path("Cargo.toml").read_text(),re.M)[1]
+beta="-beta." in version
 (contents/"Info.plist").write_bytes(plistlib.dumps(dict(
-    CFBundleIdentifier="local.booksplice.beta",CFBundleName="BookSplice",
+    CFBundleIdentifier="local.booksplice.beta" if beta else "local.booksplice.app",CFBundleName="BookSplice",
     CFBundleExecutable="BookSplice",CFBundlePackageType="APPL",
-    CFBundleIconFile="BookSplice",CFBundleVersion="45",CFBundleShortVersionString="0.4.0", CFBundleDisplayName="BookSplice Beta", CFBundleLocalizations=["en","ru"],
+    CFBundleIconFile="BookSplice",CFBundleVersion="46",CFBundleShortVersionString=version.split("-")[0], CFBundleDisplayName="BookSplice Beta" if beta else "BookSplice", CFBundleLocalizations=["en","ru"],
     NSHighResolutionCapable=True,NSSpeechRecognitionUsageDescription="BookSplice recognises the first seconds of each chapter on this Mac to check chapter titles.",NSPrincipalClass="NSApplication")))
 seen={}
 def bundle(src,out):

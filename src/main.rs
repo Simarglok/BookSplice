@@ -13,6 +13,7 @@ mod picker;
 mod picker_mac;
 mod prompt;
 mod sources;
+mod update;
 #[derive(Default)]
 struct Drops {
     paths: Vec<PathBuf>,
@@ -71,6 +72,8 @@ struct App {
     converting: bool,
     #[cfg(not(target_os = "macos"))]
     picker: Option<picker::Picker>,
+    updater: Option<update::Updater>,
+    update_open: bool,
 }
 impl App {
     fn has_work(&self) -> bool {
@@ -85,6 +88,92 @@ impl App {
             logo: self.logo.take(),
             art: self.art.take(),
             ..Default::default()
+        }
+    }
+    // A newer release: what it is, and install or open its page.
+    fn update_dialog(&mut self, ctx: &Context, busy: bool) {
+        let Some(updater) = self.updater.clone() else {
+            return;
+        };
+        let state = updater.state();
+        if state == update::State::Restart {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if !self.update_open {
+            return;
+        }
+        let release = match &state {
+            update::State::Available(r)
+            | update::State::Installing(r)
+            | update::State::Failed(r, _) => r.clone(),
+            _ => {
+                self.update_open = false;
+                return;
+            }
+        };
+        let installing = matches!(state, update::State::Installing(_));
+        let (mut install, mut page, mut later) = (false, false, false);
+        let modal = Modal::new(Id::new("update"))
+            .frame(Frame::NONE.fill(WHITE).corner_radius(18).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.set_width(440.);
+                ui.label(
+                    RichText::new(crate::trf!(
+                        "Доступна BookSplice {}",
+                        "BookSplice {} is available",
+                        update::label(&release.version)
+                    ))
+                    .font(serif(24.)),
+                );
+                ui.add_space(6.);
+                ui.label(crate::trf!(
+                    "Установлена версия {}. Обновление скачивается с GitHub, проверяется по контрольной сумме релиза, затем BookSplice перезапустится. Книги и настройки не затрагиваются.",
+                    "You have {}. The update is downloaded from GitHub, checked against the release checksum, then BookSplice restarts. Books and settings are not touched.",
+                    update::label(update::CURRENT)
+                ));
+                if let update::State::Failed(_, e) = &state {
+                    ui.add_space(8.);
+                    ui.colored_label(Color32::from_rgb(175, 32, 40), e);
+                }
+                if busy {
+                    ui.add_space(8.);
+                    ui.label(crate::tr!(
+                        "Дождитесь окончания сборки M4B, чтобы обновиться.",
+                        "Wait for the M4B build to finish before updating."
+                    ));
+                }
+                ui.add_space(12.);
+                ui.horizontal(|ui| {
+                    if installing {
+                        ui.spinner();
+                        ui.label(crate::tr!(
+                            "Скачиваем и проверяем…",
+                            "Downloading and checking…"
+                        ));
+                    } else if update::installable() {
+                        install = ui
+                            .add_enabled(
+                                !busy,
+                                action(crate::tr!("Обновить и перезапустить", "Update and restart"), true),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked();
+                    }
+                    page = btn(ui, crate::tr!("Что нового", "What's new"), false).clicked();
+                    if !installing {
+                        later = btn(ui, crate::tr!("Позже", "Later"), false).clicked();
+                    }
+                });
+            });
+        if install {
+            updater.install(release.clone(), ctx.clone());
+        }
+        if page {
+            update::open(&release.page);
+        }
+        if later || (!installing && modal.should_close()) {
+            self.update_open = false
         }
     }
     // Same question as the web app before clearing a book.
@@ -753,6 +842,10 @@ impl eframe::App for App {
         }
         let busy = self.rx.is_some();
         self.reset_dialog(ctx);
+        if self.updater.is_none() {
+            self.updater = Some(update::Updater::start(ctx.clone()));
+        }
+        self.update_dialog(ctx, busy);
 
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
@@ -780,13 +873,35 @@ impl eframe::App for App {
                     logo,
                     Rect::from_center_size(pos2(x + 18., header / 2.), vec2(36., 36.)),
                 );
-                p.text(
+                let name = p.text(
                     pos2(x + 47., header / 2.),
                     Align2::LEFT_CENTER,
                     "BookSplice",
                     bold(22.),
                     INK,
                 );
+                // Version next to the name; it links to its release notes.
+                let version = p.text(
+                    name.right_center() + vec2(8., 2.),
+                    Align2::LEFT_CENTER,
+                    update::label(update::CURRENT),
+                    FontId::proportional(13.),
+                    MUTED,
+                );
+                if ui
+                    .interact(version.expand(4.), Id::new("version"), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(crate::tr!(
+                        "Что нового в этой версии",
+                        "What's new in this version"
+                    ))
+                    .clicked()
+                {
+                    update::open(&format!(
+                        "https://github.com/Simarglok/BookSplice/releases/tag/v{}",
+                        update::CURRENT
+                    ));
+                }
                 child(
                     ui,
                     Rect::from_min_size(pos2(x, 0.), vec2(width, header)),
@@ -855,6 +970,28 @@ impl eframe::App for App {
                             self.reset_ask = true
                         } else {
                             self.reset()
+                        }
+                    }
+                    // A newer release, left of New book.
+                    if let Some(update::State::Available(r) | update::State::Failed(r, _)) =
+                        self.updater.as_ref().map(|u| u.state())
+                    {
+                        if ui
+                            .add(
+                                action(
+                                    &crate::trf!(
+                                        "Обновить до {}",
+                                        "Update to {}",
+                                        update::label(&r.version)
+                                    ),
+                                    true,
+                                )
+                                .min_size(vec2(0., 34.)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            self.update_open = true
                         }
                     }
                 });
@@ -939,6 +1076,9 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
         mcp::run();
         return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--update") {
+        std::process::exit(update::run_cli());
     }
     let mut viewport = ViewportBuilder::default()
         .with_inner_size([1060., 840.])

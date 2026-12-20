@@ -1,7 +1,5 @@
 # BookSplice
 
-**[BookSplice 0.4.0 Beta 1](BETA.md)** · [Beta PWA](https://simarglok.github.io/BookSplice/beta/)
-
 **[Open the web app](https://simarglok.github.io/BookSplice/)** · **[Download for macOS and Windows](https://github.com/Simarglok/BookSplice/releases/latest)** · [По-русски](#booksplice-на-русском) · [Build from source](#build-from-source)
 
 BookSplice turns a folder of audio tracks into a single chaptered M4B audiobook. Drop files or a folder into the window, check the order, title, author, narrator and cover, then choose **Create M4B**. Conversion runs locally. The original files stay in place.
@@ -15,6 +13,7 @@ Agents such as Claude Code and Codex can process a whole audiobook library throu
 - Existing chapters are kept. Files without chapters get a chapter at their start. The app does not detect silence or remove spoken content.
 - Explicit author and narrator credits take priority. Other tags vary by publisher, so review the suggested names before exporting. The output stores the author in artist and album artist, and the narrator in composer.
 - After writing the file, BookSplice checks the duration, chapters and credits and decodes the result. The macOS bundle also runs a native AVFoundation check. These checks cannot establish whether a recording contains the entire book.
+- The desktop app shows its version next to the name and checks GitHub Releases at start. When a newer release is out, **Update to …** downloads it, checks it against the release SHA-256 list, replaces the app and restarts it. Nothing is downloaded until you choose to update. `BookSplice --update` does the same from a terminal.
 - The interface follows the system language by default. Russian systems use Russian, all others use English. The language selector remembers your choice. Book metadata stays in its original language.
 
 ## Web app
@@ -113,6 +112,8 @@ BookSplice собирает одну аудиокнигу M4B из папки и
 
 Агенты вроде Claude Code и Codex могут оформить целую библиотеку аудиокниг через встроенный [MCP-сервер](MCP.md): `BookSplice --mcp`.
 
+
+Версия приложения показана рядом с названием. При запуске BookSplice проверяет релизы на GitHub; если вышла новая версия, кнопка «Обновить до …» скачивает её, сверяет с контрольными суммами релиза, заменяет приложение и перезапускает его. Без нажатия ничего не скачивается. Из терминала: `BookSplice --update`.
 
 Язык интерфейса выбирается вверху окна. В системном режиме используется русский для русской системы и английский для остальных языков. Выбор сохраняется. Переключение не переводит названия книг и глав.
 

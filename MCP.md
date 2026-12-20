@@ -6,22 +6,22 @@ The server is part of the desktop app and runs over stdio:
 
 | System | Command |
 | --- | --- |
-| macOS | `/Applications/BookSplice Beta.app/Contents/MacOS/BookSplice --mcp` |
-| Windows | `C:\path\to\BookSplice-Beta\BookSplice.exe --mcp` |
+| macOS | `/Applications/BookSplice.app/Contents/MacOS/BookSplice --mcp` |
+| Windows | `C:\path\to\BookSplice-Windows\BookSplice.exe --mcp` |
 
 ## Connect an agent
 
 **Claude Code**
 
 ```sh
-claude mcp add booksplice -- "/Applications/BookSplice Beta.app/Contents/MacOS/BookSplice" --mcp
+claude mcp add booksplice -- "/Applications/BookSplice.app/Contents/MacOS/BookSplice" --mcp
 ```
 
 **Codex CLI** (`~/.codex/config.toml`)
 
 ```toml
 [mcp_servers.booksplice]
-command = "/Applications/BookSplice Beta.app/Contents/MacOS/BookSplice"
+command = "/Applications/BookSplice.app/Contents/MacOS/BookSplice"
 args = ["--mcp"]
 ```
 
@@ -31,7 +31,7 @@ args = ["--mcp"]
 {
   "mcpServers": {
     "booksplice": {
-      "command": "/Applications/BookSplice Beta.app/Contents/MacOS/BookSplice",
+      "command": "/Applications/BookSplice.app/Contents/MacOS/BookSplice",
       "args": ["--mcp"]
     }
   }

@@ -1,4 +1,4 @@
-BookSplice 0.3.0 web dependencies
+BookSplice 0.4.0 web dependencies
 
 Build instructions and editable sources: https://github.com/Simarglok/BookSplice/tree/main/web
 
