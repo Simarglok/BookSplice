@@ -437,9 +437,23 @@ fn meta(t: &Tree, desc: usize) -> Meta {
         description: t
             .child(info, "annotation")
             .map(|a| paragraphs(t, a))
+            .filter(|d| !placeholder(d))
             .unwrap_or_default(),
         subjects,
     }
+}
+
+/// FB2 editors leave their template text in an empty annotation.
+fn placeholder(d: &str) -> bool {
+    let d = d.trim().trim_end_matches('.').to_lowercase();
+    [
+        "введите сюда краткую аннотацию",
+        "краткая аннотация",
+        "аннотация",
+        "annotation",
+        "enter a short annotation here",
+    ]
+    .contains(&d.as_str())
 }
 
 // ---------------------------------------------------------------- pictures
@@ -971,6 +985,24 @@ fn toc_all(
     }
 }
 
+/// The metadata of an FB2 without converting the text. The cover is not
+/// read.
+pub fn describe(d: &[u8], ru: bool) -> Result<Meta, Error> {
+    let xml = text(d, ru)?;
+    // Only the description is needed.
+    let end = xml.find("</description>").map_or(xml.len(), |i| i + 14);
+    let head = format!("{}</FictionBook>", &xml[..end]);
+    let t = Tree::new(&head);
+    let root = t
+        .els
+        .iter()
+        .position(|e| e.local() == "FictionBook")
+        .ok_or_else(|| broken(ru, "this is not an FB2 file", "это не файл FB2"))?;
+    Ok(t.child(root, "description")
+        .map(|d| meta(&t, d))
+        .unwrap_or_default())
+}
+
 /// Seconds since 1970 as an EPUB modification time.
 pub fn iso_time(secs: u64) -> String {
     let days = (secs / 86400) as i64;
@@ -1463,6 +1495,8 @@ pub(crate) mod tests {
     }
     #[test]
     fn converts_a_book() {
+        assert!(placeholder("Введите сюда краткую аннотацию "));
+        assert!(!placeholder("Аннотация к роману о драконах."));
         let data = cp1251_encode(SAMPLE);
         assert!(is_fb2(&data));
         let out = convert(&data, "2026-12-21T10:00:00Z", true).unwrap();
@@ -1527,6 +1561,11 @@ pub(crate) mod tests {
             }
         }
         assert_eq!(iso_time(1797835663), "2026-12-21T06:47:43Z");
+        let quick = describe(&data, true).unwrap();
+        assert_eq!(
+            (quick.title.as_str(), quick.series.as_str()),
+            ("Тёмный лес", "Лесные хроники")
+        );
         assert_eq!(
             no_marks("Сельский доктор[26] и {3} [a]"),
             "Сельский доктор и [a]"

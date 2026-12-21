@@ -1,6 +1,6 @@
 # BookSplice MCP server
 
-BookSplice includes an [MCP](https://modelcontextprotocol.io) server, so an AI agent such as Claude Code, Codex or Claude Desktop can sort out an audiobook library. The agent finds books in a folder tree, reads their parts and looks up the edition in Audible and MusicBrainz. It then fixes titles, credits and chapter names, picks a cover and builds one verified M4B per book. The server runs the same code as the BookSplice window.
+BookSplice includes an [MCP](https://modelcontextprotocol.io) server, so an AI agent such as Claude Code, Codex or Claude Desktop can sort out an audiobook library. The agent finds books in a folder tree, reads their parts and looks up the edition in Audible and MusicBrainz. It then fixes titles, credits and chapter names, picks a cover and builds one verified M4B per book. It can also tidy an ebook library: find EPUB and FB2 books with missing details, look them up in catalogs and save corrected EPUB copies. The server runs the same code as the BookSplice window.
 
 The server is part of the desktop app and runs over stdio:
 
@@ -40,6 +40,8 @@ args = ["--mcp"]
 
 Then ask, for example: *“Go through ~/Audiobooks/Incoming. For each book find the edition, fix the title, author, narrator and chapter titles, add a cover and build an M4B into ~/Audiobooks/Library. Show me anything uncertain before building.”*
 
+Or: *“Scan ~/Books for ebooks without a cover or author. For each one, find the details and save a fixed copy into ~/Books/Fixed. Show me the changes first.”*
+
 ## Tools
 
 | Tool | What it does |
@@ -53,6 +55,18 @@ Then ask, for example: *“Go through ~/Audiobooks/Incoming. For each book find 
 | `build_m4b` | Builds and verifies an M4B in the background. |
 | `build_status`, `cancel_build`, `close_book` | Follow, stop or forget a build or a book. |
 
+### Ebooks
+
+| Tool | What it does |
+| --- | --- |
+| `scan_ebooks` | Finds EPUB, FB2 and FB2.ZIP files in a folder tree and reads their metadata. Lists problems per book: no title, no author, invalid ISBN, no cover, not EPUB. |
+| `open_ebook` | Reads one book for editing. An FB2 is converted to EPUB in memory. Returns an `ebook_id` and the metadata. |
+| `get_ebook` | Shows the current metadata, cover, warnings and what has changed. |
+| `find_ebook_details` | Looks the book up in Open Library and, for Russian books, LitRes. Returns details found in each catalog and the fields that would fill a gap or fix an invalid ISBN. Changes nothing. |
+| `update_ebook` | Sets the title, authors, series and number, language, publisher, date, ISBN, genres, description and cover (from a local image, or restores the original). Every value is checked before anything changes. |
+| `save_ebook` | Writes a new, verified EPUB to an absolute path. |
+| `close_ebook` | Forgets an open ebook. |
+
 Suggestions have a `confidence` value:
 - `duration_match`: the chapter durations agree with the edition.
 - `order_only`: the titles were matched by position only. Check these against the audio.
@@ -61,9 +75,10 @@ Suggestions have a `confidence` value:
 ## Safety
 
 - Source files are only read. The server never moves, renames or deletes them.
-- `build_m4b` writes a new file and refuses to overwrite an existing one.
+- `build_m4b` and `save_ebook` write a new file and refuse to overwrite an existing one, including the source book.
 - The server sends data only for metadata and cover searches:
   - `find_metadata` sends the title, author and runtime to Audible, the ASIN to api.audnex.us, and the title to MusicBrainz.
   - `find_covers` sends the query to Open Library.
-- Audio never leaves the computer.
+  - `find_ebook_details` sends the title, author and ISBN to Open Library, and for Russian books to LitRes.
+- Audio and book files never leave the computer.
 - Agents can move or delete files with their own tools. Tell yours to ask before doing that.

@@ -210,7 +210,7 @@ fn media_of(bytes: &[u8]) -> Option<&'static str> {
 }
 // A picture in the format of the cover it replaces, so the file keeps its name
 // and media type. A book without a cover gets the picture as it is.
-fn cover_for(bytes: &[u8], current: Option<&str>) -> Result<(Vec<u8>, String), String> {
+pub(crate) fn cover_for(bytes: &[u8], current: Option<&str>) -> Result<(Vec<u8>, String), String> {
     let Some(have) = media_of(bytes) else {
         return Err(tr!("Выберите JPEG или PNG.", "Choose a JPEG or PNG.").into());
     };
@@ -264,7 +264,7 @@ fn cover_for(bytes: &[u8], current: Option<&str>) -> Result<(Vec<u8>, String), S
 // The new EPUB, checked by reading it back, written to `out`. A temporary
 // file next to it is renamed at the end, so a failed save never leaves half a
 // book under the chosen name.
-fn write(
+pub(crate) fn write(
     data: &[u8],
     book: &epub::Book,
     meta: &epub::Meta,
@@ -286,6 +286,48 @@ fn write(
             let _ = std::fs::remove_file(&tmp);
             e.to_string()
         })
+}
+pub(crate) type ReadBook = (Vec<u8>, epub::Book, Option<&'static str>);
+/// An EPUB, or an FB2 converted to one, ready to edit: the EPUB bytes, the
+/// book, and the format it was converted from. Errors come in Russian and
+/// English.
+pub(crate) fn read_book(data: Vec<u8>) -> Result<ReadBook, (String, String)> {
+    let mut from = None;
+    let data = if crate::fb2::is_fb2(&data) {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        match crate::fb2::convert(&data, &crate::fb2::iso_time(secs), crate::language::ru()) {
+            Ok(e) => {
+                from = Some("FB2");
+                e
+            }
+            Err(e) => {
+                let detail = |ru| match &e {
+                    epub::Error::Broken(s) => s.clone(),
+                    e => e.message(ru),
+                };
+                return Err((
+                    format!("Не удалось сконвертировать FB2: {}", detail(true)),
+                    format!("Could not convert the FB2: {}", detail(false)),
+                ));
+            }
+        }
+    } else {
+        data
+    };
+    match epub::open(&data) {
+        Ok(book) => Ok((data, book, from)),
+        Err(e) => Err((e.message(true), e.message(false))),
+    }
+}
+/// The bytes of the book's cover picture, or nothing.
+pub(crate) fn cover_of(data: &[u8], book: &epub::Book) -> Vec<u8> {
+    book.cover
+        .as_ref()
+        .and_then(|c| book.entries.iter().find(|e| e.name == c.path))
+        .and_then(|e| epub::read(data, e).ok())
+        .unwrap_or_default()
 }
 fn megabytes(n: usize) -> String {
     if n < 1 << 20 {
@@ -481,39 +523,9 @@ impl Editor {
                 );
             }
         };
-        let mut from = None;
-        let data = if crate::fb2::is_fb2(&data) {
-            let secs = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            match crate::fb2::convert(&data, &crate::fb2::iso_time(secs), crate::language::ru()) {
-                Ok(e) => {
-                    from = Some("FB2");
-                    e
-                }
-                Err(e) => {
-                    let detail = |ru| match &e {
-                        epub::Error::Broken(s) => s.clone(),
-                        e => e.message(ru),
-                    };
-                    return self.say(
-                        format!("Не удалось сконвертировать FB2: {}", detail(true)),
-                        format!("Could not convert the FB2: {}", detail(false)),
-                        Tone::Warn,
-                    );
-                }
-            }
-        } else {
-            data
-        };
-        match epub::open(&data) {
-            Ok(book) => {
-                let cover = book
-                    .cover
-                    .as_ref()
-                    .and_then(|c| book.entries.iter().find(|e| e.name == c.path))
-                    .and_then(|e| epub::read(&data, e).ok())
-                    .unwrap_or_default();
+        match read_book(data) {
+            Ok((data, book, from)) => {
+                let cover = cover_of(&data, &book);
                 *self = Self {
                     form: Form::from(&book.meta),
                     loaded: Some(Loaded {
@@ -540,7 +552,7 @@ impl Editor {
                     )
                 }
             }
-            Err(e) => self.say(e.message(true), e.message(false), Tone::Warn),
+            Err((ru, en)) => self.say(ru, en, Tone::Warn),
         }
     }
     pub fn choose(&mut self) {
