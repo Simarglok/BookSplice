@@ -43,6 +43,8 @@ function parse(bytes) {
     cover: "",
     version: "",
     chapters: 0,
+    from: "",
+    size: 0,
   };
   for (const rec of dec.decode(bytes).split("\x1e")) {
     if (!rec) continue;
@@ -53,7 +55,7 @@ function parse(bytes) {
     else if (k === "toc") {
       const s = v.indexOf(" ");
       b.toc.push({ depth: +v.slice(0, s), title: v.slice(s + 1) });
-    } else if (k === "chapters") b.chapters = +v;
+    } else if (k === "chapters" || k === "size") b[k] = +v;
     else if (k in b) b[k] = v;
   }
   return b;
@@ -77,7 +79,7 @@ function fail(code) {
   return e;
 }
 export function open(bytes, ru = false) {
-  const code = wasm.open(put(bytes), bytes.length, ru);
+  const code = wasm.open(put(bytes), bytes.length, ru, Date.now() / 1000);
   if (code) throw fail(code);
   return parse(result());
 }

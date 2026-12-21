@@ -5,6 +5,7 @@ mod desktop;
 mod ebook;
 mod epub;
 mod exchange;
+mod fb2;
 mod install;
 mod language;
 mod listen;
@@ -811,9 +812,12 @@ pub fn reveal(p: &std::path::Path) {
     #[cfg(not(any(target_os = "macos", windows)))]
     let _ = p;
 }
+// Books for the Ebooks tab: EPUB, and FB2 or a zipped FB2 to convert.
 fn is_epub(path: &std::path::Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+    let name = path
+        .file_name()
+        .map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
+    name.ends_with(".epub") || name.ends_with(".fb2") || name.ends_with(".fb2.zip")
 }
 fn is_picture(path: &std::path::Path) -> bool {
     matches!(

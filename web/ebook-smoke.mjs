@@ -147,6 +147,24 @@ try {
   await p.click("#ebookUndo");
   await p.setInputFiles("#ebookFile", { name: "x.epub", mimeType: "application/epub+zip", buffer: Buffer.from("not a zip") });
   await p.waitForFunction(() => /не является ZIP/.test(document.querySelector("#ebookNotice").textContent));
+  // An FB2 is converted and saved as a new EPUB.
+  const fb2 = `<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><author><first-name>Анна</first-name><last-name>Петрова</last-name></author><book-title>Тёмный лес</book-title><lang>ru</lang><sequence name="Хроники" number="2"/></title-info></description><body><section><title><p>Глава 1</p></title><p>Текст<a l:href="#n1" type="note">1</a>.</p></section></body><body name="notes"><section id="n1"><p>Сноска.</p></section></body></FictionBook>`;
+  await p.setInputFiles("#ebookFile", { name: "forest.fb2", mimeType: "application/octet-stream", buffer: Buffer.from(fb2) });
+  await p.waitForFunction(() => document.querySelector("#eTitle").value === "Тёмный лес");
+  assert.match(await p.innerText("#ebookNotice"), /сконвертирована из FB2/);
+  assert.match(await p.innerText("#ebookFacts"), /FB2, сконвертирован в EPUB/);
+  assert.match(await p.innerText("#ebookChanges"), /^формат EPUB$/);
+  assert.match(await p.innerText("#ebookFacts"), /\d+ КБ/);
+  assert.ok(!(await p.isDisabled("#ebookSave")));
+  assert.ok(!(await p.isVisible("#ebookUndo")));
+  assert.match(await p.innerText("#ebookToc summary"), /Оглавление · 2/);
+  const [fbDownload] = await Promise.all([p.waitForEvent("download"), p.click("#ebookSave")]);
+  // WebKit reports the name decomposed (ё as е + accent).
+  assert.equal(fbDownload.suggestedFilename().normalize("NFC"), "Анна Петрова - Тёмный лес.epub");
+  const fbBook = open(new Uint8Array(fs.readFileSync(await fbDownload.path())));
+  assert.equal(fbBook.series, "Хроники");
+  assert.deepEqual(fbBook.authors, ["Анна Петрова"]);
+  if (shots) await p.screenshot({ path: shots + "/ebook-fb2" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
   // The audiobook tab is untouched.
   await p.click("#tabAudio");
   assert.equal(await p.isVisible("#drop"), true);

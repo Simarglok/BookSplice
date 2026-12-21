@@ -158,6 +158,7 @@ fn field_name(k: &str) -> &'static str {
         "isbn" => "ISBN",
         "subjects" => tr!("жанры", "genres"),
         "description" => tr!("аннотация", "description"),
+        "format" => tr!("формат EPUB", "EPUB format"),
         _ => tr!("обложка", "cover"),
     }
 }
@@ -287,6 +288,10 @@ fn write(
         })
 }
 fn megabytes(n: usize) -> String {
+    if n < 1 << 20 {
+        let k = (n as f64 / 1024.).round().max(1.);
+        return format!("{k} {}", tr!("КБ", "KB"));
+    }
     let v = format!("{:.1}", n as f64 / 1048576.);
     let v = v.trim_end_matches(".0");
     if crate::language::ru() {
@@ -336,6 +341,8 @@ struct Find {
 }
 struct Loaded {
     path: PathBuf,
+    // The format the book was converted from, like "FB2".
+    from: Option<&'static str>,
     data: Vec<u8>,
     book: epub::Book,
     cover: Vec<u8>,
@@ -426,6 +433,9 @@ impl Editor {
             return vec![];
         };
         let mut v = changes(&l.book.meta, &self.form);
+        if l.from.is_some() {
+            v.insert(0, "format")
+        }
         if self.replaced.is_some() {
             v.push("cover")
         }
@@ -471,6 +481,31 @@ impl Editor {
                 );
             }
         };
+        let mut from = None;
+        let data = if crate::fb2::is_fb2(&data) {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            match crate::fb2::convert(&data, &crate::fb2::iso_time(secs), crate::language::ru()) {
+                Ok(e) => {
+                    from = Some("FB2");
+                    e
+                }
+                Err(e) => {
+                    let detail = |ru| match &e {
+                        epub::Error::Broken(s) => s.clone(),
+                        e => e.message(ru),
+                    };
+                    return self.say(
+                        format!("Не удалось сконвертировать FB2: {}", detail(true)),
+                        format!("Could not convert the FB2: {}", detail(false)),
+                        Tone::Warn,
+                    );
+                }
+            }
+        } else {
+            data
+        };
         match epub::open(&data) {
             Ok(book) => {
                 let cover = book
@@ -483,6 +518,7 @@ impl Editor {
                     form: Form::from(&book.meta),
                     loaded: Some(Loaded {
                         path,
+                        from,
                         data,
                         book,
                         cover,
@@ -490,7 +526,13 @@ impl Editor {
                     ..Default::default()
                 };
                 let m = &self.loaded.as_ref().unwrap().book.meta;
-                if m.title.is_empty() && m.authors.is_empty() {
+                if from.is_some() {
+                    self.say(
+                        "Книга сконвертирована из FB2. Проверьте данные и сохраните EPUB.",
+                        "The book was converted from FB2. Check the details and save the EPUB.",
+                        Tone::Ok,
+                    )
+                } else if m.title.is_empty() && m.authors.is_empty() {
                     self.say(
                         "У книги нет названия и автора. Заполните их перед сохранением.",
                         "The book has no title or author yet. Fill them in before saving.",
@@ -503,7 +545,7 @@ impl Editor {
     }
     pub fn choose(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter("EPUB", &["epub"])
+            .add_filter(tr!("Книги", "Books"), &["epub", "fb2", "zip"])
             .pick_file()
         {
             self.request_open(p)
@@ -1119,7 +1161,7 @@ impl Editor {
             .num_columns(2)
             .spacing([16., 7.])
             .show(ui, |ui| {
-                for (k, v) in [
+                let mut facts = vec![
                     (tr!("Размер", "Size"), megabytes(l.data.len())),
                     ("EPUB", l.book.version.clone()),
                     (
@@ -1127,7 +1169,21 @@ impl Editor {
                         l.book.chapters.to_string(),
                     ),
                     (tr!("Обложка", "Cover"), cover),
-                ] {
+                ];
+                if let Some(f) = l.from {
+                    facts.insert(
+                        0,
+                        (
+                            tr!("Исходный файл", "Source file"),
+                            trf!(
+                                "{}, сконвертирован в EPUB, ещё не сохранён",
+                                "{}, converted to EPUB, not saved yet",
+                                f
+                            ),
+                        ),
+                    );
+                }
+                for (k, v) in facts {
                     ui.label(RichText::new(k).color(MUTED));
                     ui.label(v);
                     ui.end_row();
@@ -1221,7 +1277,7 @@ impl Editor {
         p.text(
             pos2(c.x, y),
             Align2::CENTER_CENTER,
-            tr!("Перетащите EPUB сюда", "Drop an EPUB here"),
+            tr!("Перетащите EPUB или FB2 сюда", "Drop an EPUB or FB2 here"),
             serif((r.width() / 16.).clamp(20., 28.)),
             INK,
         );
@@ -1229,8 +1285,8 @@ impl Editor {
             pos2(c.x, y + 29.),
             Align2::CENTER_CENTER,
             tr!(
-                "Правьте название, авторов, серию и обложку. Исходный файл не меняется.",
-                "Edit title, authors, series and cover. The original file stays unchanged."
+                "Правьте данные и обложку, FB2 превращается в EPUB. Исходный файл не меняется.",
+                "Edit details and cover; FB2 becomes EPUB. The original file stays unchanged."
             ),
             FontId::proportional(14.),
             MUTED,
@@ -1242,7 +1298,7 @@ impl Editor {
         );
         if b.add_sized(
             [160., 42.],
-            action(tr!("Выбрать EPUB", "Choose EPUB"), true),
+            action(tr!("Выбрать книгу", "Choose book"), true),
         )
         .on_hover_cursor(CursorIcon::PointingHand)
         .clicked()
@@ -1317,7 +1373,7 @@ impl Editor {
                 {
                     self.save(&ctx)
                 }
-                if !list.is_empty()
+                if list.iter().any(|k| *k != "format")
                     && !self.busy()
                     && btn(ui, tr!("Отменить правки", "Undo changes"), false).clicked()
                 {
@@ -1409,6 +1465,44 @@ mod tests {
                 ("publisher", "Tor Fantasy".into(), false),
             ]
         );
+    }
+    #[test]
+    fn opens_fb2_as_a_new_epub() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("book.fb2");
+        let bytes = crate::fb2::tests::cp1251_encode(crate::fb2::tests::SAMPLE);
+        std::fs::write(&src, &bytes).unwrap();
+        let mut e = Editor::default();
+        e.request_open(src.clone());
+        assert_eq!(e.form.title, "Тёмный лес");
+        assert_eq!(e.list(), ["format"]);
+        let l = e.loaded.as_ref().unwrap();
+        assert_eq!(
+            file_name(&e.form.meta(), &l.path),
+            "Анна Петрова - Тёмный лес.epub"
+        );
+        let out = dir.path().join("new.epub");
+        write(&l.data, &l.book, &e.form.meta(), None, &out, true).unwrap();
+        assert_eq!(
+            epub::open(&std::fs::read(&out).unwrap())
+                .unwrap()
+                .meta
+                .series,
+            "Лесные хроники"
+        );
+        assert_eq!(std::fs::read(&src).unwrap(), bytes);
+        // A broken FB2 is reported, not opened.
+        // An unsaved conversion asks before another book replaces it.
+        std::fs::write(&src, b"<FictionBook><description/></FictionBook>").unwrap();
+        e.request_open(src.clone());
+        assert!(matches!(e.ask, Some(Ask::Open(_))));
+        e.open(src);
+        assert!(e
+            .note
+            .as_ref()
+            .unwrap()
+            .en
+            .starts_with("Could not convert the FB2"));
     }
     #[test]
     fn writes_a_checked_copy() {

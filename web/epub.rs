@@ -3,6 +3,9 @@
 #[path = "../src/epub.rs"]
 #[allow(dead_code)]
 mod epub;
+#[path = "../src/fb2.rs"]
+#[allow(dead_code)]
+mod fb2;
 use std::sync::Mutex;
 
 struct State {
@@ -62,14 +65,44 @@ fn meta_records(m: &epub::Meta) -> Vec<(&'static str, String)> {
 // Takes ownership of the bytes at ptr. Returns 0 or an error code; the
 // result holds the book description or the error text.
 #[no_mangle]
-pub extern "C" fn open(ptr: *mut u8, len: usize, ru: bool) -> u32 {
+pub extern "C" fn open(ptr: *mut u8, len: usize, ru: bool, now: f64) -> u32 {
     // SAFETY: ptr and len come from alloc and were filled by the caller.
     let data = unsafe { Vec::from_raw_parts(ptr, len, len) };
     let mut st = STATE.lock().unwrap();
     st.book = None;
+    // An FB2 is converted first; the page saves the result as a new EPUB.
+    let mut from = None;
+    let data = if fb2::is_fb2(&data) {
+        match fb2::convert(&data, &fb2::iso_time(now.max(0.) as u64), ru) {
+            Ok(e) => {
+                from = Some("FB2");
+                e
+            }
+            Err(e) => {
+                let detail = match &e {
+                    epub::Error::Broken(s) => s.clone(),
+                    e => e.message(ru),
+                };
+                st.out = if ru {
+                    format!("Не удалось сконвертировать FB2: {detail}")
+                } else {
+                    format!("Could not convert the FB2: {detail}")
+                }
+                .into_bytes();
+                st.data = vec![];
+                return 5;
+            }
+        }
+    } else {
+        data
+    };
     match epub::open(&data) {
         Ok(b) => {
             let mut r = meta_records(&b.meta);
+            if let Some(f) = from {
+                r.push(("from", f.into()));
+            }
+            r.push(("size", data.len().to_string()));
             r.push(("version", b.version.clone()));
             r.push(("chapters", b.chapters.to_string()));
             if let Some(c) = &b.cover {

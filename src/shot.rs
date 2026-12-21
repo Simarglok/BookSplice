@@ -246,6 +246,17 @@ fn shots() {
                 size,
                 &dir.join(format!("desk-ebook-filled-{name}.png")),
             );
+            if let Some(f) = std::env::var_os("BOOKSPLICE_SHOT_FB2") {
+                app.books = Default::default();
+                app.books.request_open(PathBuf::from(f));
+                shoot(
+                    &mut app,
+                    &ctx,
+                    &mut textures,
+                    size,
+                    &dir.join(format!("desk-ebook-fb2-{name}.png")),
+                );
+            }
         }
     }
 }

@@ -31,3 +31,25 @@ test("opens, edits and saves an EPUB through WebAssembly", async () => {
   assert.deepEqual([...cover()], [255, 216, 255, 2]);
   assert.throws(() => open(new TextEncoder().encode("plain text file"), true), /не является ZIP/);
 });
+
+test("converts an FB2 to an EPUB through WebAssembly", async () => {
+  await load(readFileSync(new URL("../docs/epub.wasm", import.meta.url)));
+  const fb2 = new TextEncoder().encode(`<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><genre>sf_fantasy</genre><author><first-name>Анна</first-name><last-name>Петрова</last-name></author>
+<book-title>Тёмный лес</book-title><lang>ru</lang><sequence name="Хроники" number="2"/></title-info></description>
+<body><section><title><p>Глава 1</p></title><p>Текст.</p></section></body></FictionBook>`);
+  const b = open(fb2, true);
+  assert.equal(b.from, "FB2");
+  assert.equal(b.title, "Тёмный лес");
+  assert.deepEqual(b.authors, ["Анна Петрова"]);
+  assert.deepEqual(b.subjects, ["Фэнтези"]);
+  assert.equal(b.series_index, "2");
+  assert.deepEqual(b.toc, [{ depth: 0, title: "Глава 1" }]);
+  assert.ok(b.size > 1000);
+  const out = save({ ...b, title: "Новое" });
+  const again = open(out);
+  assert.equal(again.title, "Новое");
+  assert.equal(again.from, "");
+  assert.throws(() => open(new TextEncoder().encode("<FictionBook></FictionBook>"), true), /сконвертировать FB2/);
+});

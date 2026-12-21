@@ -143,6 +143,169 @@ const DEXT: [u8; 30] = [
     13,
 ];
 
+// Raw DEFLATE with fixed Huffman codes and LZ77 matches (RFC 1951). Good
+// enough for text: about a third of the stored size.
+pub fn deflate(data: &[u8]) -> Vec<u8> {
+    struct W {
+        out: Vec<u8>,
+        acc: u32,
+        n: u32,
+    }
+    impl W {
+        fn bits(&mut self, v: u32, n: u32) {
+            self.acc |= v << self.n;
+            self.n += n;
+            while self.n >= 8 {
+                self.out.push(self.acc as u8);
+                self.acc >>= 8;
+                self.n -= 8;
+            }
+        }
+        // Huffman codes go most significant bit first.
+        fn code(&mut self, v: u32, n: u32) {
+            let mut r = 0;
+            for i in 0..n {
+                r |= ((v >> i) & 1) << (n - 1 - i);
+            }
+            self.bits(r, n)
+        }
+        fn lit(&mut self, v: u32) {
+            match v {
+                0..=143 => self.code(0x30 + v, 8),
+                144..=255 => self.code(0x190 + v - 144, 9),
+                256..=279 => self.code(v - 256, 7),
+                _ => self.code(0xc0 + v - 280, 8),
+            }
+        }
+    }
+    let mut w = W {
+        out: Vec::with_capacity(data.len() / 2 + 16),
+        acc: 0,
+        n: 0,
+    };
+    w.bits(1, 1); // final block
+    w.bits(1, 2); // fixed codes
+    const WINDOW: usize = 32768;
+    const HASH: usize = 1 << 15;
+    let mut head = vec![usize::MAX; HASH];
+    let mut prev = vec![usize::MAX; WINDOW];
+    let hash = |i: usize| {
+        ((data[i] as usize) << 10 ^ (data[i + 1] as usize) << 5 ^ data[i + 2] as usize) & (HASH - 1)
+    };
+    let insert = |i: usize, head: &mut Vec<usize>, prev: &mut Vec<usize>| {
+        if i + 2 < data.len() {
+            let h = hash(i);
+            prev[i % WINDOW] = head[h];
+            head[h] = i;
+        }
+    };
+    let mut i = 0;
+    while i < data.len() {
+        let (mut best, mut dist) = (0, 0);
+        if i + 2 < data.len() {
+            let mut c = head[hash(i)];
+            let mut tries = 48;
+            let max = (data.len() - i).min(258);
+            while c != usize::MAX && i - c <= WINDOW && tries > 0 {
+                let mut l = 0;
+                while l < max && data[c + l] == data[i + l] {
+                    l += 1;
+                }
+                if l > best {
+                    best = l;
+                    dist = i - c;
+                    if l == max {
+                        break;
+                    }
+                }
+                let next = prev[c % WINDOW];
+                if next == usize::MAX || next >= c {
+                    break;
+                }
+                c = next;
+                tries -= 1;
+            }
+        }
+        if best >= 3 {
+            let li = LBASE.iter().rposition(|&b| b as usize <= best).unwrap();
+            w.lit(257 + li as u32);
+            w.bits((best - LBASE[li] as usize) as u32, LEXT[li] as u32);
+            let di = DBASE.iter().rposition(|&b| b as usize <= dist).unwrap();
+            w.code(di as u32, 5);
+            w.bits((dist - DBASE[di] as usize) as u32, DEXT[di] as u32);
+            for k in i..i + best {
+                insert(k, &mut head, &mut prev);
+            }
+            i += best;
+        } else {
+            w.lit(data[i] as u32);
+            insert(i, &mut head, &mut prev);
+            i += 1;
+        }
+    }
+    w.lit(256);
+    if w.n > 0 {
+        w.out.push(w.acc as u8);
+    }
+    w.out
+}
+
+/// A new EPUB archive: "mimetype" first and stored, the rest compressed.
+pub fn zip_new(files: &[(&str, &[u8])]) -> Result<Vec<u8>, Error> {
+    let mut o = vec![];
+    let mut dir = vec![];
+    write_entry(
+        &mut o,
+        &mut dir,
+        "mimetype",
+        0,
+        crc32(b"application/epub+zip"),
+        b"application/epub+zip",
+        20,
+        0,
+        0x21,
+    );
+    for (name, bytes) in files {
+        // Pictures are compressed already.
+        let lower = name.to_ascii_lowercase();
+        if [".jpg", ".jpeg", ".png", ".gif", ".webp"]
+            .iter()
+            .any(|x| lower.ends_with(x))
+        {
+            write_entry(
+                &mut o,
+                &mut dir,
+                name,
+                0,
+                crc32(bytes),
+                bytes,
+                bytes.len(),
+                0,
+                0x21,
+            );
+            continue;
+        }
+        let packed = deflate(bytes);
+        let (method, raw) = if packed.len() < bytes.len() {
+            (8, &packed[..])
+        } else {
+            (0, *bytes)
+        };
+        write_entry(
+            &mut o,
+            &mut dir,
+            name,
+            method,
+            crc32(bytes),
+            raw,
+            bytes.len(),
+            0,
+            0x21,
+        );
+    }
+    finish(o, &dir)
+}
+
 // Raw DEFLATE (RFC 1951). `limit` caps the output against zip bombs.
 pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, ()> {
     let mut out = Vec::with_capacity(data.len() * 3);
@@ -1492,8 +1655,12 @@ pub fn save(d: &[u8], book: &Book, change: &Change) -> Result<Vec<u8>, Error> {
             );
         }
     }
+    finish(o, &dir_out)
+}
+// The central directory and its end record.
+fn finish(mut o: Vec<u8>, dir_out: &[Out]) -> Result<Vec<u8>, Error> {
     let cd = o.len();
-    for e in &dir_out {
+    for e in dir_out {
         put32(&mut o, 0x02014b50);
         put16(&mut o, 0x031e); // made by: Unix, 3.0
         put16(&mut o, if e.method == 8 { 20 } else { 10 });
@@ -1591,7 +1758,33 @@ pub fn verify(d: &[u8], want: &Meta, known: &[String]) -> Result<Book, Error> {
 pub(crate) mod tests {
     use super::*;
 
-    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    #[test]
+    fn deflate_round_trip() {
+        let text = "Глава первая. Он шёл по улице, и улица шла за ним. ".repeat(400);
+        let mut noise = vec![];
+        let mut x = 12345u32;
+        for _ in 0..70000 {
+            x = x.wrapping_mul(1103515245).wrapping_add(12345);
+            noise.push((x >> 16) as u8);
+        }
+        for data in [
+            text.as_bytes(),
+            &noise[..],
+            b"",
+            b"a",
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ] {
+            let d = deflate(data);
+            assert_eq!(inflate(&d, 1 << 24).unwrap(), data);
+        }
+        assert!(deflate(text.as_bytes()).len() < text.len() / 10);
+        let z = zip_new(&[("a.txt", text.as_bytes())]).unwrap();
+        let e = entries(&z).unwrap();
+        assert_eq!(e[0].name, "mimetype");
+        assert_eq!(read(&z, &e[1]).unwrap(), text.as_bytes());
+    }
+
+    pub(crate) fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut o = vec![];
         let mut dir = vec![];
         for (n, b) in files {
