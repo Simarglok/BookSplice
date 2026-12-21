@@ -8,6 +8,8 @@ mod exchange;
 mod fb2;
 mod html;
 mod install;
+mod jxr;
+mod kfx;
 mod language;
 mod listen;
 mod mcp;

@@ -30,7 +30,7 @@ beta="-beta." in version
 (contents/"Info.plist").write_bytes(plistlib.dumps(dict(
     CFBundleIdentifier="local.booksplice.beta" if beta else "local.booksplice.app",CFBundleName="BookSplice",
     CFBundleExecutable="BookSplice",CFBundlePackageType="APPL",
-    CFBundleIconFile="BookSplice",CFBundleVersion="52",CFBundleShortVersionString=version.split("-")[0], CFBundleDisplayName="BookSplice Beta" if beta else "BookSplice", CFBundleLocalizations=["en","ru"],
+    CFBundleIconFile="BookSplice",CFBundleVersion="53",CFBundleShortVersionString=version.split("-")[0], CFBundleDisplayName="BookSplice Beta" if beta else "BookSplice", CFBundleLocalizations=["en","ru"],
     NSHighResolutionCapable=True,NSSpeechRecognitionUsageDescription="BookSplice recognises the first seconds of each chapter on this Mac to check chapter titles.",NSPrincipalClass="NSApplication")))
 seen={}
 def bundle(src,out):
@@ -58,6 +58,8 @@ for exe in ["ffmpeg","ffprobe"]:
     for lic in [*src.parent.parent.glob("COPYING*"),src.parent.parent/"LICENSE.md"]:
         if lic.is_file(): shutil.copy(lic,res)
     run(bin/exe,"-version")
+(res/"Licenses").mkdir(exist_ok=True)
+for n in (Path(__file__).resolve().parent.parent/"notices").glob("*.txt"): shutil.copy(n,res/"Licenses")
 if os.getenv("BOOKSPLICE_NOTICES"):
     shutil.copytree(os.environ["BOOKSPLICE_NOTICES"], res/"Licenses", dirs_exist_ok=True)
 sign(bin/"BookSpliceVerify")

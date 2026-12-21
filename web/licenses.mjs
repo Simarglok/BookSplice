@@ -4,8 +4,8 @@ const docs = [
   "BookSplice 0.4.0 web dependencies",
   "Build instructions and editable sources: https://github.com/Simarglok/BookSplice/tree/main/web",
   "Audio decoding uses mpg123 (LGPL 2.1). See https://www.mpg123.de/ and the decoder build sources at https://github.com/eshaz/wasm-audio-decoders/tree/main/src/mpg123-decoder.",
-  "Replace the decoder by installing a local build of mpg123-decoder and rebuilding the web worker.",
-];
+  "Replace the decoder by installing a local build of mpg123-decoder and rebuilding the web worker.",];
+docs.push(fs.readFileSync("../notices/jxrlib.txt", "utf8").trim());
 const seen = new Set();
 function add(name) {
   if (seen.has(name)) return;

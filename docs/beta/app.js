@@ -27,7 +27,7 @@ const dict = {
   description: ["Description", "Аннотация"],
   ebookBook: ["Book", "Книга"],
   ebookOther: ["Another book", "Другая книга"],
-  ebookDrop: ["Drop an EPUB, FB2, MOBI or AZW3 here", "Перетащите EPUB, FB2, MOBI или AZW3 сюда"],
+  ebookDrop: ["Drop an EPUB, FB2, MOBI, AZW3 or KFX here", "Перетащите EPUB, FB2, MOBI, AZW3 или KFX сюда"],
   ebookHint: [
     "Edit title, authors, series and cover. The original file stays unchanged.",
     "Правьте название, авторов, серию и обложку. Исходный файл не меняется.",

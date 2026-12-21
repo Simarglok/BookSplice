@@ -1302,8 +1302,8 @@ impl Editor {
             pos2(c.x, y),
             Align2::CENTER_CENTER,
             tr!(
-                "Перетащите EPUB, FB2, MOBI или AZW3 сюда",
-                "Drop an EPUB, FB2, MOBI or AZW3 here"
+                "Перетащите EPUB, FB2, MOBI, AZW3 или KFX сюда",
+                "Drop an EPUB, FB2, MOBI, AZW3 or KFX here"
             ),
             serif((r.width() / 16.).clamp(20., 28.)),
             INK,
@@ -1312,8 +1312,8 @@ impl Editor {
             pos2(c.x, y + 29.),
             Align2::CENTER_CENTER,
             tr!(
-                "Правьте данные и обложку; FB2, MOBI и AZW3 превращаются в EPUB. Исходный файл не меняется.",
-                "Edit details and cover; FB2, MOBI and AZW3 become EPUB. The original file stays unchanged."
+                "Правьте данные и обложку; FB2, MOBI, AZW3 и KFX превращаются в EPUB. Исходный файл не меняется.",
+                "Edit details and cover; FB2, MOBI, AZW3 and KFX become EPUB. The original file stays unchanged."
             ),
             FontId::proportional(14.),
             MUTED,

@@ -748,7 +748,11 @@ fn describe_ebook(p: &Path) -> Value {
                 .map(|m| (m, None, None))
                 .map_err(|e| e.message(false))
         } else if format != "epub" {
-            crate::mobi::describe(&d, false)
+            if crate::kfx::is_kfx(&d) {
+                crate::kfx::describe(&d, false)
+            } else {
+                crate::mobi::describe(&d, false)
+            }
                 .map(|m| (m, None, None))
                 .map_err(|e| match e {
                     epub::Error::Broken(s) => s,
@@ -1091,7 +1095,7 @@ trust with update_book (order_only chapter suggestions need care); optionally fi
 build_m4b to a new .m4b path, then poll build_status until done. Source files are never changed or deleted and \
 existing files are never overwritten. Ask the user before deleting or moving anything yourself.
 
-Ebooks (EPUB, and FB2, MOBI and AZW3 without DRM converted to EPUB): scan_ebooks lists books with their metadata and problems; open_ebook reads one; find_ebook_details searches Open Library and, for Russian books, LitRes by ISBN or title and author; update_ebook sets title, authors, series, number, language, publisher, date, ISBN, genres, description and cover; save_ebook writes a new, verified .epub (never over the source or another file).";
+Ebooks (EPUB, and FB2, MOBI, AZW3 and KFX without DRM converted to EPUB): scan_ebooks lists books with their metadata and problems; open_ebook reads one; find_ebook_details searches Open Library and, for Russian books, LitRes by ISBN or title and author; update_ebook sets title, authors, series, number, language, publisher, date, ISBN, genres, description and cover; save_ebook writes a new, verified .epub (never over the source or another file).";
 
 fn tools() -> Value {
     let id = json!({"type": "string", "description": "Book id returned by open_book"});
@@ -1163,10 +1167,10 @@ fn tools() -> Value {
             "max_depth": {"type": "integer", "minimum": 0, "maximum": 12, "description": "Folder levels to descend, default 6"}},
           "required": ["root"]}},
         {"name": "open_ebook", "title": "Open an ebook",
-         "description": "Read an EPUB, or convert an FB2, zipped FB2, MOBI or AZW3 without DRM to EPUB 3 in memory (KFX is not supported). Returns ebook_id, metadata, cover size, table of contents and warnings. The file is not changed.",
+         "description": "Read an EPUB, or convert an FB2, zipped FB2, MOBI, AZW3 or KFX without DRM to EPUB 3 in memory. Returns ebook_id, metadata, cover size, table of contents and warnings. The file is not changed.",
          "annotations": {"readOnlyHint": true},
          "inputSchema": {"type": "object", "properties": {
-            "path": {"type": "string", "description": "Absolute path of an .epub, .fb2, .fb2.zip, .mobi, .azw3 or .azw file"}},
+            "path": {"type": "string", "description": "Absolute path of an .epub, .fb2, .fb2.zip, .mobi, .azw3, .azw or .kfx file"}},
           "required": ["path"]}},
         {"name": "get_ebook", "title": "Show an ebook", "description": "Current metadata to be saved, what changed, cover, contents and warnings of an open ebook.",
          "annotations": {"readOnlyHint": true}, "inputSchema": ebook_only},

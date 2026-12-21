@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { zip } from "./zip.test-helper.mjs";
 import { mobi } from "./mobi.test-helper.mjs";
+import { kfx } from "./kfx.test-helper.mjs";
 import { load, open, cover } from "./epub.js";
 
 const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">x</dc:identifier><dc:title>Old title</dc:title><dc:creator>Anna Smith</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c" href="c.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine><itemref idref="n"/></spine></package>`;
@@ -176,6 +177,14 @@ try {
   const [kDownload] = await Promise.all([p.waitForEvent("download"), p.click("#ebookSave")]);
   assert.equal(kDownload.suggestedFilename().normalize("NFC"), "Ольга Иванова - Ночной сад.epub");
   assert.deepEqual(open(new Uint8Array(fs.readFileSync(await kDownload.path()))).authors, ["Ольга Иванова"]);
+  // KFX, the newest Kindle format, too.
+  const kbook = kfx({ title: "Белый город", author: "Смирнова, Вера", language: "ru", chapters: [{ title: "Начало", text: ["Первый абзац."] }, { title: "Конец", text: ["Последний абзац."] }] });
+  await p.setInputFiles("#ebookFile", { name: "city.kfx", mimeType: "application/octet-stream", buffer: Buffer.from(kbook) });
+  await p.waitForFunction(() => document.querySelector("#eTitle").value === "Белый город");
+  assert.match(await p.innerText("#ebookNotice"), /сконвертирована из KFX/);
+  assert.match(await p.innerText("#ebookToc summary"), /Оглавление · 2/);
+  const [xDownload] = await Promise.all([p.waitForEvent("download"), p.click("#ebookSave")]);
+  assert.equal(xDownload.suggestedFilename().normalize("NFC"), "Вера Смирнова - Белый город.epub");
   const locked = mobi({ title: "x", author: "y", html: "<p>x</p>", encryption: 2 });
   await p.setInputFiles("#ebookFile", { name: "locked.azw", mimeType: "application/octet-stream", buffer: Buffer.from(locked) });
   await p.waitForFunction(() => /DRM/.test(document.querySelector("#ebookNotice").textContent));

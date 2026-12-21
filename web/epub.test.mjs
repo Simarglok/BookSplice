@@ -5,6 +5,7 @@ import { load, open, save, cover } from "./epub.js";
 
 import { zip } from "./zip.test-helper.mjs";
 import { mobi } from "./mobi.test-helper.mjs";
+import { kfx } from "./kfx.test-helper.mjs";
 const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">x</dc:identifier><dc:title>Old</dc:title><dc:creator>Анна Петрова</dc:creator><dc:language>ru</dc:language></metadata><manifest><item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c" href="c.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine><itemref idref="n"/></spine></package>`;
 const book = zip([
   ["mimetype", "application/epub+zip"],
@@ -68,4 +69,17 @@ test("converts a Kindle book to an EPUB through WebAssembly", async () => {
   assert.equal(again.title, "Новое");
   assert.throws(() => open(mobi({ title: "x", author: "y", html, encryption: 2 }), true), /DRM/);
   assert.throws(() => open(new TextEncoder().encode("CONT\x02\x00 kfx"), true), /KFX/);
+});
+
+test("converts a KFX book to an EPUB through WebAssembly", async () => {
+  await load(readFileSync(new URL("../docs/epub.wasm", import.meta.url)));
+  const chapters = [{ title: "Глава 1", text: ["Текст книги.", "Ещё абзац."] }, { title: "Глава 2", text: ["Конец."] }];
+  const b = open(kfx({ title: "Тёмный лес", author: "Петрова, Анна", language: "ru-RU", chapters }), true);
+  assert.equal(b.from, "KFX");
+  assert.equal(b.title, "Тёмный лес");
+  assert.deepEqual(b.authors, ["Анна Петрова"]);
+  assert.equal(b.language, "ru");
+  assert.deepEqual(b.toc, [{ depth: 0, title: "Глава 1" }, { depth: 0, title: "Глава 2" }]);
+  assert.equal(open(save({ ...b, title: "Новое" })).title, "Новое");
+  assert.throws(() => open(new Uint8Array([0xea, ...new TextEncoder().encode("DRMION"), 0xee, 0, 0]), true), /DRM/);
 });

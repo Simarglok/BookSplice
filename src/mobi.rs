@@ -24,10 +24,6 @@ fn broken(ru: bool, en: &str, ruf: &str) -> Error {
 pub fn is_mobi(d: &[u8]) -> bool {
     d.get(60..68) == Some(b"BOOKMOBI")
 }
-/// The newer Kindle format, which BookSplice does not read.
-pub fn is_kfx(d: &[u8]) -> bool {
-    d.starts_with(b"CONT") || d.starts_with(b"\xeaDRMION\xee")
-}
 /// Topaz, an old Kindle format for scanned books.
 pub fn is_topaz(d: &[u8]) -> bool {
     d.starts_with(b"TPZ")
@@ -488,13 +484,6 @@ fn meta(h: &Header) -> Meta {
 }
 
 fn open<'a>(d: &'a [u8], ru: bool) -> Result<(Palm<'a>, usize, Header<'a>, Header<'a>), Error> {
-    if is_kfx(d) {
-        return Err(broken(
-            ru,
-            "KFX books are not supported. Calibre with the KFX Input plugin can convert them to EPUB",
-            "книги KFX не поддерживаются. Calibre с дополнением KFX Input умеет конвертировать их в EPUB",
-        ));
-    }
     if is_topaz(d) {
         return Err(broken(
             ru,
@@ -535,7 +524,7 @@ pub fn describe(d: &[u8], ru: bool) -> Result<Meta, Error> {
 
 // ---------------------------------------------------------------- resources
 
-fn sniff(b: &[u8]) -> Option<(&'static str, &'static str)> {
+pub(crate) fn sniff(b: &[u8]) -> Option<(&'static str, &'static str)> {
     match b {
         [0xff, 0xd8, ..] => Some(("image/jpeg", "jpg")),
         [0x89, b'P', b'N', b'G', ..] => Some(("image/png", "png")),
@@ -723,7 +712,7 @@ fn inline_svg(src: &str, flows: &[Vec<u8>], utf8: bool) -> String {
 
 const KF6_CSS: &str = "body{margin:0 2%}p{margin:0;text-indent:1.5em}img{max-width:100%}\n";
 
-fn page(
+pub(crate) fn page(
     lang: &str,
     title: &str,
     links: &[String],
@@ -782,7 +771,7 @@ struct Doc {
     from: usize, // document number for links
 }
 
-fn headings_toc(pages: &[(String, String)]) -> Vec<Toc> {
+pub(crate) fn headings_toc(pages: &[(String, String)]) -> Vec<Toc> {
     let mut toc = vec![];
     for (file, body) in pages {
         for h in ["<h1", "<h2", "<h3"] {
@@ -1533,10 +1522,6 @@ pub(crate) mod tests {
         );
         // DRM is refused.
         assert_eq!(convert(&kf6_sample(2), "", true).unwrap_err(), Error::Drm);
-        assert!(convert(b"CONT\x02\x00", "", false)
-            .unwrap_err()
-            .message(false)
-            .contains("KFX"));
     }
 
     // BOOKSPLICE_MOBI_LIST: a file with one Kindle book path per line;

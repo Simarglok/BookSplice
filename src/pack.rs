@@ -187,12 +187,14 @@ pub fn build(p: Pack, wrap: &dyn Fn(&str) -> String) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// The format of a book that is converted before editing: "FB2" or
+/// The format of a book that is converted before editing: "FB2", "KFX" or
 /// "Kindle", or None for an EPUB.
 pub fn source_kind(d: &[u8]) -> Option<&'static str> {
     if crate::fb2::is_fb2(d) {
         Some("FB2")
-    } else if crate::mobi::is_mobi(d) || crate::mobi::is_kfx(d) || crate::mobi::is_topaz(d) {
+    } else if crate::kfx::is_kfx(d) {
+        Some("KFX")
+    } else if crate::mobi::is_mobi(d) || crate::mobi::is_topaz(d) {
         Some("Kindle")
     } else {
         None
@@ -208,6 +210,8 @@ pub fn to_epub(
     let kind = source_kind(d)?;
     let out = if kind == "FB2" {
         crate::fb2::convert(d, modified, ru).map(|e| (e, "FB2"))
+    } else if kind == "KFX" {
+        crate::kfx::convert(d, modified, ru).map(|e| (e, "KFX"))
     } else {
         crate::mobi::convert(d, modified, ru)
     };

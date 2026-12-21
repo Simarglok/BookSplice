@@ -13,6 +13,12 @@ mod html;
 #[path = "../src/mobi.rs"]
 #[allow(dead_code)]
 mod mobi;
+#[path = "../src/kfx.rs"]
+#[allow(dead_code)]
+mod kfx;
+#[path = "../src/jxr.rs"]
+#[allow(dead_code)]
+mod jxr;
 use std::sync::Mutex;
 
 struct State {
