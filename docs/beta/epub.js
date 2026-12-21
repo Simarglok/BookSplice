@@ -40,6 +40,7 @@ function parse(bytes) {
     subjects: [],
     toc: [],
     damaged: [],
+    issues: [], // { kind, ru, en } from the quick check
     cover: "",
     version: "",
     chapters: 0,
@@ -55,6 +56,9 @@ function parse(bytes) {
     else if (k === "toc") {
       const s = v.indexOf(" ");
       b.toc.push({ depth: +v.slice(0, s), title: v.slice(s + 1) });
+    } else if (k === "issue") {
+      const [kind, ru, en] = v.split("\x1d");
+      b.issues.push({ kind, ru, en });
     } else if (k === "chapters" || k === "size") b[k] = +v;
     else if (k in b) b[k] = v;
   }
