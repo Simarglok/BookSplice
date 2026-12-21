@@ -27,7 +27,7 @@ const dict = {
   description: ["Description", "Аннотация"],
   ebookBook: ["Book", "Книга"],
   ebookOther: ["Another book", "Другая книга"],
-  ebookDrop: ["Drop an EPUB or FB2 here", "Перетащите EPUB или FB2 сюда"],
+  ebookDrop: ["Drop an EPUB, FB2, MOBI or AZW3 here", "Перетащите EPUB, FB2, MOBI или AZW3 сюда"],
   ebookHint: [
     "Edit title, authors, series and cover. The original file stays unchanged.",
     "Правьте название, авторов, серию и обложку. Исходный файл не меняется.",
@@ -634,7 +634,7 @@ window.ondrop = async (e) => {
   e.preventDefault();
   document.body.classList.remove("drag");
   // An EPUB opens in the Ebooks tab, audio in the Audiobooks tab.
-  const epub = [...e.dataTransfer.files].find((f) => /\.(epub|fb2|fb2\.zip)$/i.test(f.name));
+  const epub = [...e.dataTransfer.files].find((f) => /\.(epub|fb2|fb2\.zip|mobi|azw3?|prc|kfx)$/i.test(f.name));
   if (epub) {
     tab("ebook");
     return books.take(epub);
