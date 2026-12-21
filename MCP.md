@@ -59,8 +59,8 @@ Or: *“Scan ~/Books for ebooks without a cover or author. For each one, find th
 
 | Tool | What it does |
 | --- | --- |
-| `scan_ebooks` | Finds EPUB, FB2, FB2.ZIP and Kindle files (MOBI, AZW3, AZW, KFX) in a folder tree and reads their metadata. Lists problems per book: no title, no author, invalid ISBN, no cover, not EPUB. Books with DRM are reported as errors. |
-| `open_ebook` | Reads one book for editing. An FB2, MOBI, AZW3 or KFX without DRM is converted to EPUB in memory. Returns an `ebook_id` and the metadata. |
+| `scan_ebooks` | Finds EPUB, KEPUB, FB2, FB2.ZIP, FB3, CBZ and Kindle files (MOBI, AZW3, AZW, KFX) in a folder tree and reads their metadata. TXT, RTF, DOCX and ODT files are not scanned, because most of them are not books; open them one by one. Lists problems per book: no title, no author, invalid ISBN, no cover, not EPUB. Books with DRM are reported as errors. |
+| `open_ebook` | Reads one book for editing. Other formats are converted to EPUB in memory: FB2, FB3, MOBI, AZW3 and KFX without DRM, DOCX, ODT, RTF, TXT and CBZ. Returns an `ebook_id` and the metadata. |
 | `get_ebook` | Shows the current metadata, cover, warnings and what has changed. |
 | `find_ebook_details` | Looks the book up in Open Library and, for Russian books, LitRes. Returns details found in each catalog and the fields that would fill a gap or fix an invalid ISBN. Changes nothing. |
 | `update_ebook` | Sets the title, authors, series and number, language, publisher, date, ISBN, genres, description and cover (from a local image, or restores the original). Every value is checked before anything changes. |

@@ -7,6 +7,7 @@ mod epub;
 #[allow(dead_code)]
 mod fb2;
 #[path = "../src/pack.rs"]
+#[allow(dead_code)]
 mod pack;
 #[path = "../src/html.rs"]
 mod html;
@@ -19,6 +20,21 @@ mod kfx;
 #[path = "../src/jxr.rs"]
 #[allow(dead_code)]
 mod jxr;
+#[path = "../src/office.rs"]
+#[allow(dead_code)]
+mod office;
+#[path = "../src/rtf.rs"]
+#[allow(dead_code)]
+mod rtf;
+#[path = "../src/txt.rs"]
+#[allow(dead_code)]
+mod txt;
+#[path = "../src/fb3.rs"]
+#[allow(dead_code)]
+mod fb3;
+#[path = "../src/comic.rs"]
+#[allow(dead_code)]
+mod comic;
 use std::sync::Mutex;
 
 struct State {
@@ -78,15 +94,29 @@ fn meta_records(m: &epub::Meta) -> Vec<(&'static str, String)> {
 // Takes ownership of the bytes at ptr. Returns 0 or an error code; the
 // result holds the book description or the error text.
 #[no_mangle]
-pub extern "C" fn open(ptr: *mut u8, len: usize, ru: bool, now: f64) -> u32 {
+pub extern "C" fn open(
+    ptr: *mut u8,
+    len: usize,
+    ru: bool,
+    now: f64,
+    name_ptr: *mut u8,
+    name_len: usize,
+) -> u32 {
     // SAFETY: ptr and len come from alloc and were filled by the caller.
     let data = unsafe { Vec::from_raw_parts(ptr, len, len) };
+    let name = if name_len > 0 {
+        // SAFETY: name_ptr and name_len come from alloc as well.
+        String::from_utf8(unsafe { Vec::from_raw_parts(name_ptr, name_len, name_len) })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     let mut st = STATE.lock().unwrap();
     st.book = None;
     // FB2 and Kindle books are converted first; the page saves the result
     // as a new EPUB.
     let mut from = None;
-    let data = match pack::to_epub(&data, &fb2::iso_time(now.max(0.) as u64), ru) {
+    let data = match pack::to_epub(&data, &name, &fb2::iso_time(now.max(0.) as u64), ru) {
         Some(Ok((e, f))) => {
             from = Some(f);
             e

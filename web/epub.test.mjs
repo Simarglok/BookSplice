@@ -71,6 +71,43 @@ test("converts a Kindle book to an EPUB through WebAssembly", async () => {
   assert.throws(() => open(new TextEncoder().encode("CONT\x02\x00 kfx"), true), /KFX/);
 });
 
+test("converts text documents and comics to EPUB through WebAssembly", async () => {
+  await load(readFileSync(new URL("../docs/epub.wasm", import.meta.url)));
+  // A Windows-1251 text file: the name tells it is text.
+  const cp1251 = (s) => new Uint8Array([...s].map((c) => (c >= "А" && c <= "я" ? c.charCodeAt(0) - 0x410 + 0xc0 : c.charCodeAt(0))));
+  const txt = cp1251("Глава 1\n\nПервый абзац книги.\n\nГлава 2\n\nВторой абзац книги.\n");
+  const t = open(txt, true, "Анна Петрова - Тёмный лес.txt");
+  assert.equal(t.from, "TXT");
+  assert.equal(t.title, "Тёмный лес");
+  assert.deepEqual(t.authors, ["Анна Петрова"]);
+  assert.equal(t.language, "ru");
+  assert.equal(t.toc.length, 2);
+  // RTF with Cyrillic in \\uN escapes.
+  const rtf = new TextEncoder().encode("{\\rtf1\\ansi{\\info{\\title Book}{\\author Jane Doe}}\\pard Hello \\u1052?\\u1080?\\u1088?.\\par}");
+  const r = open(rtf, true, "x.rtf");
+  assert.equal(r.from, "RTF");
+  assert.equal(r.title, "Book");
+  assert.deepEqual(r.authors, ["Jane Doe"]);
+  // DOCX.
+  const docx = zip([
+    ["[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`],
+    ["docProps/core.xml", `<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Отчёт</dc:title><dc:creator>Иванов, Иван</dc:creator><dc:language>ru</dc:language></cp:coreProperties>`],
+    ["word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Начало</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Жирный</w:t></w:r><w:r><w:t xml:space="preserve"> текст.</w:t></w:r></w:p></w:body></w:document>`],
+  ]);
+  const w = open(docx, true, "report.docx");
+  assert.equal(w.from, "DOCX");
+  assert.equal(w.title, "Отчёт");
+  assert.deepEqual(w.authors, ["Иван Иванов"]);
+  // A comic: pictures in name order.
+  const png = (n) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...Array(16).fill(n)]);
+  const c = open(zip([["p10.png", png(3)], ["p2.png", png(2)], ["p1.png", png(1)]]), true, "Night_City 01.cbz");
+  assert.equal(c.from, "CBZ");
+  assert.equal(c.title, "Night City 01");
+  assert.equal(c.cover, "image/png");
+  assert.deepEqual([...cover()].slice(8, 10), [1, 1]);
+  assert.equal(open(save({ ...c, title: "New" })).title, "New");
+});
+
 test("converts a KFX book to an EPUB through WebAssembly", async () => {
   await load(readFileSync(new URL("../docs/epub.wasm", import.meta.url)));
   const chapters = [{ title: "Глава 1", text: ["Текст книги.", "Ещё абзац."] }, { title: "Глава 2", text: ["Конец."] }];

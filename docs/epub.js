@@ -78,8 +78,10 @@ function fail(code) {
   e.code = code;
   return e;
 }
-export function open(bytes, ru = false) {
-  const code = wasm.open(put(bytes), bytes.length, ru, Date.now() / 1000);
+// name: the file name, which tells a plain text file.
+export function open(bytes, ru = false, name = "") {
+  const n = enc.encode(name);
+  const code = wasm.open(put(bytes), bytes.length, ru, Date.now() / 1000, n.length ? put(n) : 0, n.length);
   if (code) throw fail(code);
   return parse(result());
 }

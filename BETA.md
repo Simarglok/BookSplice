@@ -1,19 +1,24 @@
-## BookSplice 0.5.0 Beta 7
+## BookSplice 0.5.0 Beta 8
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **KFX books to EPUB** in the Ebooks tab (desktop and web) and in the MCP server. KFX is the format newer Kindles and the Kindle apps download, and the one Calibre's KFX Output plugin writes. Open or drop a `.kfx` file without DRM. BookSplice converts it to EPUB 3 on your device and fills the form from the book's metadata. Then you save a new EPUB. The KFX file is not changed.
-- The book keeps its chapters, styles, embedded fonts, pictures, cover, links, lists, tables and table of contents.
-- Pictures stored as JPEG XR, which browsers and ereaders cannot show, are converted to JPEG. BookSplice has its own decoder for this, so it also works in the web app.
-- Taken from the book: title, authors ("Last, First" becomes "First Last"), publisher, date, language, description and cover.
-- KFX books with DRM are refused with a clear message.
-- Tested on 241 real KFX books: 100 from a Calibre library and 141 from a Kindle backup.
-  - All converted: under 3 seconds each on the desktop. In the web app, up to 6 seconds for a large illustrated book.
-  - The text matches the EPUBs these books were made from: exactly in 72 of 100, and within 0.5% in the rest (spaces and tables of contents).
-  - Every page was checked as strict XML, and every picture link points to an existing file. All 5,768 pictures and all 241 covers were kept, including 579 JPEG XR pictures in 24 books.
-  - The JPEG XR decoder gives exactly the same pixels as a reference decoder on 89 pictures from these books.
+- **More formats to EPUB** in the Ebooks tab (desktop and web) and in the MCP server: Word (DOCX), OpenDocument (ODT), RTF, plain text (TXT), FB3 from LitRes, CBZ comics and Kobo KEPUB. Open or drop the file. BookSplice converts it to EPUB 3 on your device and fills the form from the book. Then you save a new EPUB. The original file is not changed.
+- **DOCX and ODT:** headings become chapters and the table of contents (from heading styles, the document's own contents field, or a printed contents list). Bold, italic, links, lists, tables, pictures, footnotes and endnotes are kept. Details come from the document properties: title, authors, language, description, keywords.
+- **RTF:** formatting, headings, links, footnotes, pictures and tables; details from the document info. Russian RTF in any of the usual encodings.
+- **TXT:** the encoding is detected (UTF-8, UTF-16, Windows-1251, KOI8-R, DOS 866). Hard-wrapped lines are joined into paragraphs, chapters are found ("Глава 1", "Chapter One", "Часть первая", Roman numerals and others), "* * *" becomes a scene break, and simple Markdown works. Title and author come from the first lines or the file name ("Author - Title.txt").
+- **FB3:** converted like FB2, with notes, poems, tables, series, genres, ISBN and cover.
+- **CBZ:** one page per picture in name order, the first picture is the cover, details from ComicInfo.xml when present.
+- **KEPUB** files are EPUBs and open as they are.
+- TXT, RTF, DOCX and ODT are not included in the MCP library scan, since most such files in a folder are not books; open_ebook opens them one by one.
+- Tested on 7 real books (5 Russian, 2 English) saved by Calibre as DOCX, RTF and TXT, by macOS TextEdit as ODT and RTF, and in other encodings and line wrappings: 100 files in all.
+  - All converted in under a second each, also in the web app (a 10 MB RTF in about half a second).
+  - The text matches the original EPUB: DOCX 100%, ODT, RTF and TXT 99.8–100%. What is missing was already missing in the exported files.
+  - The DOCX table of contents matches the original book on all 7.
+  - Every page was checked as strict XML.
+- FB3 was checked with test files built from LitRes' published FB3 schema; no real FB3 book was available.
 
 Also in the 0.5.0 betas:
+- KFX to EPUB (Beta 7);
 - AZW3 and MOBI to EPUB (Beta 6);
 - MCP ebook tools (Beta 5);
 - FB2 to EPUB (Beta 4);
@@ -28,23 +33,32 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Книги KFX → EPUB** во вкладке «Электронные книги» (приложение и PWA) и в MCP-сервере. KFX — формат, который скачивают новые Kindle и приложения Kindle; его же создаёт дополнение KFX Output для Calibre. Откройте или перетащите файл `.kfx` без DRM. BookSplice сконвертирует его в EPUB 3 прямо на устройстве и заполнит форму из данных книги. Затем вы сохраните новый EPUB. Файл KFX не меняется.
+**Больше форматов → EPUB** во вкладке «Электронные книги» (приложение и PWA) и в MCP-сервере: Word (DOCX), OpenDocument (ODT), RTF, обычный текст (TXT), FB3 от ЛитРес, комиксы CBZ и KEPUB от Kobo. Откройте или перетащите файл. BookSplice сконвертирует его в EPUB 3 прямо на устройстве и заполнит форму из данных книги. Затем вы сохраните новый EPUB. Исходный файл не меняется.
 
-Книга сохраняет главы, стили, встроенные шрифты, картинки, обложку, ссылки, списки, таблицы и оглавление.
+**DOCX и ODT:** заголовки становятся главами и оглавлением (по стилям заголовков, по полю оглавления документа или по напечатанному содержанию). Сохраняются жирный и курсив, ссылки, списки, таблицы, картинки и сноски. Данные книги берутся из свойств документа: название, авторы, язык, аннотация, ключевые слова.
 
-Картинки в формате JPEG XR, который не показывают браузеры и читалки, превращаются в JPEG. У BookSplice для этого свой декодер, поэтому это работает и в PWA.
+**RTF:** оформление, заголовки, ссылки, сноски, картинки и таблицы; данные из сведений о документе. Русские RTF в любой из обычных кодировок.
 
-Из книги берутся название, авторы («Фамилия, Имя» становится «Имя Фамилия»), издательство, дата, язык, аннотация и обложка.
+**TXT:** кодировка определяется сама (UTF-8, UTF-16, Windows-1251, KOI8-R, DOS 866). Строки, разбитые переносами, склеиваются в абзацы, главы находятся сами («Глава 1», «Chapter One», «Часть первая», римские цифры и другие), «* * *» становится разрывом сцены, простой Markdown тоже работает. Название и автор берутся из первых строк или из имени файла («Автор - Название.txt»).
 
-Книги KFX с DRM не открываются, и BookSplice понятно объясняет почему.
+**FB3:** конвертируется как FB2, со сносками, стихами, таблицами, серией, жанрами, ISBN и обложкой.
 
-Проверено на 241 настоящей книге KFX: 100 из библиотеки Calibre и 141 из бэкапа Kindle.
-- Все сконвертировались: в приложении меньше 3 секунд на книгу, в PWA до 6 секунд для большой иллюстрированной книги.
-- Текст совпадает с EPUB, из которых были сделаны эти книги: полностью в 72 из 100, в остальных расхождение не больше 0,5% (пробелы и оглавления).
-- Каждая страница проверена как строгий XML. Все картинки ведут на существующие файлы. Сохранены все 5768 картинок и все 241 обложка, включая 579 картинок JPEG XR в 24 книгах.
-- Декодер JPEG XR даёт пиксель в пиксель тот же результат, что и эталонный декодер, на 89 картинках из этих книг.
+**CBZ:** по странице на картинку в порядке имён, первая картинка — обложка; данные из ComicInfo.xml, если он есть.
+
+**KEPUB** — это EPUB, такие файлы открываются как есть.
+
+TXT, RTF, DOCX и ODT не входят в сканирование библиотеки через MCP: большинство таких файлов в папке — не книги. open_ebook открывает их по одному.
+
+Проверено на 7 настоящих книгах (5 русских, 2 английских), сохранённых Calibre в DOCX, RTF и TXT, программой TextEdit в ODT и RTF, а также в других кодировках и с переносами строк: всего 100 файлов.
+- Каждый сконвертировался меньше чем за секунду, в том числе в PWA (RTF на 10 МБ — примерно за полсекунды).
+- Текст совпадает с исходным EPUB: DOCX на 100%, ODT, RTF и TXT на 99,8–100%. Недостающее отсутствовало уже в экспортированных файлах.
+- Оглавление DOCX совпадает с исходной книгой во всех 7.
+- Каждая страница проверена как строгий XML.
+
+FB3 проверен на тестовых файлах, собранных по опубликованной схеме FB3 от ЛитРес; настоящей книги FB3 не нашлось.
 
 Из прошлых бет 0.5.0:
+- KFX → EPUB (Beta 7);
 - AZW3 и MOBI → EPUB (Beta 6);
 - инструменты MCP для электронных книг (Beta 5);
 - FB2 → EPUB (Beta 4);

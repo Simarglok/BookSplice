@@ -1,11 +1,13 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod catalog;
+mod comic;
 mod covers;
 mod desktop;
 mod ebook;
 mod epub;
 mod exchange;
 mod fb2;
+mod fb3;
 mod html;
 mod install;
 mod jxr;
@@ -15,12 +17,14 @@ mod listen;
 mod mcp;
 mod media;
 mod mobi;
+mod office;
 mod pack;
 #[cfg(any(not(target_os = "macos"), test))]
 mod picker;
 #[cfg(target_os = "macos")]
 mod picker_mac;
 mod prompt;
+mod rtf;
 #[cfg(test)]
 mod shot;
 mod sources;
@@ -51,6 +55,7 @@ use std::{
     thread,
 };
 mod theme;
+mod txt;
 use theme::*;
 enum Event {
     Progress(String, f32),
@@ -817,14 +822,15 @@ pub fn reveal(p: &std::path::Path) {
     #[cfg(not(any(target_os = "macos", windows)))]
     let _ = p;
 }
-// Books for the Ebooks tab: EPUB, and FB2 (or a zipped FB2) and Kindle
-// books to convert. KFX and DRM books are let in to be refused clearly.
+// Books for the Ebooks tab: EPUB, and other formats to convert. DRM books
+// are let in to be refused clearly.
 fn is_epub(path: &std::path::Path) -> bool {
     let name = path
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
     [
-        ".epub", ".fb2", ".fb2.zip", ".mobi", ".azw3", ".azw", ".prc", ".kfx",
+        ".epub", ".kepub", ".fb2", ".fb2.zip", ".fb3", ".mobi", ".azw3", ".azw", ".prc", ".kfx",
+        ".docx", ".odt", ".rtf", ".txt", ".cbz",
     ]
     .iter()
     .any(|e| name.ends_with(e))

@@ -187,15 +187,60 @@ pub fn build(p: Pack, wrap: &dyn Fn(&str) -> String) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// The format of a book that is converted before editing: "FB2", "KFX" or
-/// "Kindle", or None for an EPUB.
-pub fn source_kind(d: &[u8]) -> Option<&'static str> {
+/// The format of a book that is converted before editing, from its bytes
+/// and file name: "FB2", "KFX", "Kindle", "DOCX", "ODT", "FB3", "CBZ",
+/// "RTF" or "TXT"; None for an EPUB (KEPUB included).
+pub fn source_kind(d: &[u8], name: &str) -> Option<&'static str> {
+    let lower = name.to_lowercase();
+    if d.starts_with(b"PK") {
+        let names: Vec<String> = epub::entries(d)
+            .map(|e| e.into_iter().map(|x| x.name).collect())
+            .unwrap_or_default();
+        let has = |n: &str| names.iter().any(|x| x == n);
+        let mime = epub::entries(d)
+            .ok()
+            .and_then(|e| {
+                let m = e.into_iter().find(|x| x.name == "mimetype")?;
+                epub::read(d, &m).ok()
+            })
+            .unwrap_or_default();
+        if mime.starts_with(b"application/vnd.oasis.opendocument.text") {
+            return Some("ODT");
+        }
+        if has("word/document.xml") {
+            return Some("DOCX");
+        }
+        if names.iter().any(|x| x.starts_with("fb3/") && x.ends_with(".xml"))
+            && !has("META-INF/container.xml")
+        {
+            return Some("FB3");
+        }
+        if crate::fb2::is_fb2(d) {
+            return Some("FB2");
+        }
+        let picture = |x: &String| {
+            let x = x.to_lowercase();
+            [".jpg", ".jpeg", ".png", ".gif", ".webp"].iter().any(|e| x.ends_with(e))
+        };
+        if !has("META-INF/container.xml")
+            && (lower.ends_with(".cbz")
+                || (names.iter().any(picture)
+                    && names.iter().all(|x| x.ends_with('/') || picture(x) || !x.contains('.'))))
+        {
+            return Some("CBZ");
+        }
+        return None;
+    }
     if crate::fb2::is_fb2(d) {
         Some("FB2")
     } else if crate::kfx::is_kfx(d) {
         Some("KFX")
     } else if crate::mobi::is_mobi(d) || crate::mobi::is_topaz(d) {
         Some("Kindle")
+    } else if d.starts_with(b"{\\rtf") {
+        Some("RTF")
+    } else if lower.ends_with(".txt") {
+        Some("TXT")
     } else {
         None
     }
@@ -204,16 +249,20 @@ pub fn source_kind(d: &[u8]) -> Option<&'static str> {
 /// for an EPUB. The error text is in one language, with the format named.
 pub fn to_epub(
     d: &[u8],
+    name: &str,
     modified: &str,
     ru: bool,
 ) -> Option<Result<(Vec<u8>, &'static str), String>> {
-    let kind = source_kind(d)?;
-    let out = if kind == "FB2" {
-        crate::fb2::convert(d, modified, ru).map(|e| (e, "FB2"))
-    } else if kind == "KFX" {
-        crate::kfx::convert(d, modified, ru).map(|e| (e, "KFX"))
-    } else {
-        crate::mobi::convert(d, modified, ru)
+    let kind = source_kind(d, name)?;
+    let out = match kind {
+        "FB2" => crate::fb2::convert(d, modified, ru).map(|e| (e, kind)),
+        "KFX" => crate::kfx::convert(d, modified, ru).map(|e| (e, kind)),
+        "DOCX" | "ODT" => crate::office::convert(d, modified, ru).map(|e| (e, kind)),
+        "FB3" => crate::fb3::convert(d, modified, ru).map(|e| (e, kind)),
+        "CBZ" => crate::comic::convert(d, name, modified, ru).map(|e| (e, kind)),
+        "RTF" => crate::rtf::convert(d, modified, ru).map(|e| (e, kind)),
+        "TXT" => crate::txt::convert(d, name, modified, ru).map(|e| (e, kind)),
+        _ => crate::mobi::convert(d, modified, ru),
     };
     Some(out.map_err(|e| {
         let detail = match &e {
@@ -221,10 +270,23 @@ pub fn to_epub(
             e => e.message(ru),
         };
         match (ru, kind) {
-            (true, "FB2") => format!("Не удалось сконвертировать FB2: {detail}"),
-            (true, _) => format!("Не удалось сконвертировать книгу Kindle: {detail}"),
-            (false, "FB2") => format!("Could not convert the FB2: {detail}"),
-            (false, _) => format!("Could not convert the Kindle book: {detail}"),
+            (true, "Kindle" | "KFX") => format!("Не удалось сконвертировать книгу Kindle: {detail}"),
+            (true, k) => format!("Не удалось сконвертировать {k}: {detail}"),
+            (false, "Kindle" | "KFX") => format!("Could not convert the Kindle book: {detail}"),
+            (false, k) => format!("Could not convert the {k}: {detail}"),
         }
     }))
+}
+/// The metadata of a book in another format, without converting it.
+pub fn describe(d: &[u8], name: &str, ru: bool) -> Option<Result<Meta, Error>> {
+    Some(match source_kind(d, name)? {
+        "FB2" => crate::fb2::describe(d, ru),
+        "KFX" => crate::kfx::describe(d, ru),
+        "DOCX" | "ODT" => crate::office::describe(d, ru),
+        "FB3" => crate::fb3::describe(d, ru),
+        "CBZ" => crate::comic::describe(d, name, ru),
+        "RTF" => crate::rtf::describe(d, ru),
+        "TXT" => crate::txt::describe(d, name, ru),
+        _ => crate::mobi::describe(d, ru),
+    })
 }

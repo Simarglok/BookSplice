@@ -291,13 +291,13 @@ pub(crate) type ReadBook = (Vec<u8>, epub::Book, Option<&'static str>);
 /// An EPUB, or an FB2 converted to one, ready to edit: the EPUB bytes, the
 /// book, and the format it was converted from. Errors come in Russian and
 /// English.
-pub(crate) fn read_book(data: Vec<u8>) -> Result<ReadBook, (String, String)> {
+pub(crate) fn read_book(data: Vec<u8>, name: &str) -> Result<ReadBook, (String, String)> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let mut from = None;
     let ru = crate::language::ru();
-    let data = match crate::pack::to_epub(&data, &crate::fb2::iso_time(secs), ru) {
+    let data = match crate::pack::to_epub(&data, name, &crate::fb2::iso_time(secs), ru) {
         Some(Ok((e, f))) => {
             from = Some(f);
             e
@@ -305,7 +305,7 @@ pub(crate) fn read_book(data: Vec<u8>) -> Result<ReadBook, (String, String)> {
         Some(Err(_)) => {
             // The message in both languages.
             let msg = |ru| {
-                crate::pack::to_epub(&data, "", ru)
+                crate::pack::to_epub(&data, name, "", ru)
                     .and_then(|r| r.err())
                     .unwrap_or_default()
             };
@@ -527,7 +527,10 @@ impl Editor {
                 );
             }
         };
-        match read_book(data) {
+        let name = path
+            .file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        match read_book(data, &name) {
             Ok((data, book, from)) => {
                 let cover = cover_of(&data, &book);
                 *self = Self {
@@ -567,7 +570,10 @@ impl Editor {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter(
                 tr!("Книги", "Books"),
-                &["epub", "fb2", "zip", "mobi", "azw3", "azw", "prc", "kfx"],
+                &[
+                    "epub", "kepub", "fb2", "fb3", "zip", "mobi", "azw3", "azw", "prc", "kfx", "docx",
+                    "odt", "rtf", "txt", "cbz",
+                ],
             )
             .pick_file()
         {
@@ -1302,8 +1308,8 @@ impl Editor {
             pos2(c.x, y),
             Align2::CENTER_CENTER,
             tr!(
-                "Перетащите EPUB, FB2, MOBI, AZW3 или KFX сюда",
-                "Drop an EPUB, FB2, MOBI, AZW3 or KFX here"
+                "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT и другие",
+                "Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT and more"
             ),
             serif((r.width() / 16.).clamp(20., 28.)),
             INK,
@@ -1312,8 +1318,8 @@ impl Editor {
             pos2(c.x, y + 29.),
             Align2::CENTER_CENTER,
             tr!(
-                "Правьте данные и обложку; FB2, MOBI, AZW3 и KFX превращаются в EPUB. Исходный файл не меняется.",
-                "Edit details and cover; FB2, MOBI, AZW3 and KFX become EPUB. The original file stays unchanged."
+                "Правьте данные и обложку; другие форматы превращаются в EPUB. Исходный файл не меняется.",
+                "Edit details and cover; other formats become EPUB. The original file stays unchanged."
             ),
             FontId::proportional(14.),
             MUTED,

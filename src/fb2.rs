@@ -31,7 +31,7 @@ const CP1251: [u16; 64] = [
     0x490, 0xa6, 0xa7, 0x401, 0xa9, 0x404, 0xab, 0xac, 0xad, 0xae, 0x407, 0xb0, 0xb1, 0x406, 0x456,
     0x491, 0xb5, 0xb6, 0xb7, 0x451, 0x2116, 0x454, 0xbb, 0x458, 0x405, 0x455, 0x457,
 ];
-fn cp1251(d: &[u8]) -> String {
+pub(crate) fn cp1251(d: &[u8]) -> String {
     d.iter()
         .map(|&b| match b {
             0..=0x7f => b as char,
@@ -40,7 +40,7 @@ fn cp1251(d: &[u8]) -> String {
         })
         .collect()
 }
-fn utf16(d: &[u8], le: bool) -> String {
+pub(crate) fn utf16(d: &[u8], le: bool) -> String {
     let units: Vec<u16> = d
         .chunks_exact(2)
         .map(|c| {

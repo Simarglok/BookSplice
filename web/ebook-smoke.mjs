@@ -185,6 +185,13 @@ try {
   assert.match(await p.innerText("#ebookToc summary"), /Оглавление · 2/);
   const [xDownload] = await Promise.all([p.waitForEvent("download"), p.click("#ebookSave")]);
   assert.equal(xDownload.suggestedFilename().normalize("NFC"), "Вера Смирнова - Белый город.epub");
+  // A plain text file is recognised by its name.
+  const txt = Buffer.from("Глава 1\n\nНачало истории.\n\nГлава 2\n\nКонец истории.\n");
+  await p.setInputFiles("#ebookFile", { name: "Ольга Иванова - Тихий дом.txt", mimeType: "text/plain", buffer: txt });
+  await p.waitForFunction(() => document.querySelector("#eTitle").value === "Тихий дом");
+  assert.match(await p.innerText("#ebookNotice"), /сконвертирована из TXT/);
+  const [tDownload] = await Promise.all([p.waitForEvent("download"), p.click("#ebookSave")]);
+  assert.equal(tDownload.suggestedFilename().normalize("NFC"), "Ольга Иванова - Тихий дом.epub");
   const locked = mobi({ title: "x", author: "y", html: "<p>x</p>", encryption: 2 });
   await p.setInputFiles("#ebookFile", { name: "locked.azw", mimeType: "application/octet-stream", buffer: Buffer.from(locked) });
   await p.waitForFunction(() => /DRM/.test(document.querySelector("#ebookNotice").textContent));
