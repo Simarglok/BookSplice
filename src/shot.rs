@@ -230,6 +230,22 @@ fn shots() {
                 size,
                 &dir.join(format!("desk-ebook-edit-{name}.png")),
             );
+            app.books.demo_find();
+            shoot(
+                &mut app,
+                &ctx,
+                &mut textures,
+                size,
+                &dir.join(format!("desk-ebook-find-{name}.png")),
+            );
+            app.books.demo_apply();
+            shoot(
+                &mut app,
+                &ctx,
+                &mut textures,
+                size,
+                &dir.join(format!("desk-ebook-filled-{name}.png")),
+            );
         }
     }
 }

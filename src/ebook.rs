@@ -1,8 +1,8 @@
 // The Ebooks tab: open an EPUB, edit its metadata and cover, and save a new
 // EPUB next to it. The original file is never changed. The same core as the
 // web app (src/epub.rs) does the reading and writing.
-use crate::epub;
 use crate::theme::*;
+use crate::{catalog, epub};
 use crate::{tr, trf};
 use eframe::egui::*;
 use std::{
@@ -62,6 +62,66 @@ impl Form {
             description: self.description.trim().to_string(),
         }
     }
+}
+const KEYS: [&str; 10] = [
+    "title",
+    "authors",
+    "series",
+    "series_index",
+    "language",
+    "publisher",
+    "date",
+    "isbn",
+    "subjects",
+    "description",
+];
+impl Form {
+    fn slot(&mut self, k: &str) -> &mut String {
+        match k {
+            "title" => &mut self.title,
+            "authors" => &mut self.authors,
+            "series" => &mut self.series,
+            "series_index" => &mut self.series_index,
+            "language" => &mut self.language,
+            "publisher" => &mut self.publisher,
+            "date" => &mut self.date,
+            "isbn" => &mut self.isbn,
+            "subjects" => &mut self.subjects,
+            _ => &mut self.description,
+        }
+    }
+}
+// What a catalog result would change: the field, its new text, and whether it
+// is ticked at first. Empty fields and a broken ISBN are filled by default;
+// what the user already has is replaced only when they tick it.
+fn offer(form: &Form, found: &epub::Meta) -> Vec<(&'static str, String, bool)> {
+    let mut new = Form::from(found);
+    let mut out = vec![];
+    for k in KEYS {
+        let value = new.slot(k).clone();
+        if value.trim().is_empty() {
+            continue;
+        }
+        let mut probe = form.clone();
+        *probe.slot(k) = value.clone();
+        if changes(&form.meta(), &probe).is_empty() {
+            continue;
+        }
+        let mut current = form.clone();
+        let current = current.slot(k).trim().to_string();
+        // The same ISBN written with or without hyphens.
+        if k == "isbn"
+            && epub::isbn(&current).is_some()
+            && epub::isbn(&current) == epub::isbn(&value)
+        {
+            continue;
+        }
+        let tick = current.is_empty() || (k == "isbn" && epub::isbn(&current).is_none());
+        out.push((k, value, tick));
+    }
+    // What will be filled in comes first, so it is in view.
+    out.sort_by_key(|t| !t.2);
+    out
 }
 // Which fields differ, in form order. The original is compared after the
 // same clean-up, so a book with odd spacing does not count as changed.
@@ -265,6 +325,15 @@ enum Ask {
     Open(PathBuf),
     Reset,
 }
+// A catalog search and the result being looked at.
+#[derive(Default)]
+struct Find {
+    rx: Option<mpsc::Receiver<Option<Vec<catalog::Found>>>>,
+    results: Vec<catalog::Found>,
+    failed: bool,
+    pick: Option<usize>,
+    take: Vec<(&'static str, String, bool)>,
+}
 struct Loaded {
     path: PathBuf,
     data: Vec<u8>,
@@ -284,6 +353,7 @@ pub struct Editor {
     saving: Option<mpsc::Receiver<Result<PathBuf, String>>>,
     saved: Option<PathBuf>,
     more: bool,
+    find: Option<Find>,
 }
 impl Editor {
     /// Edits for the screenshot test.
@@ -294,6 +364,59 @@ impl Editor {
         self.form.series_index = "3".into();
         self.form.isbn = "978-0-7653-2636-0".into();
         self.more = true;
+    }
+    /// Catalog results for the screenshot test.
+    #[cfg(test)]
+    pub fn demo_find(&mut self) {
+        let found = |source, title: &str, series: &str, isbn: &str, publisher: &str| {
+            catalog::Found {
+            source,
+            link: "https://openlibrary.org/books/OL1M".into(),
+            meta: epub::Meta {
+                title: title.into(),
+                authors: vec!["Brandon Sanderson".into()],
+                series: series.into(),
+                series_index: if series.is_empty() { "" } else { "2" }.into(),
+                language: "en".into(),
+                publisher: publisher.into(),
+                date: "2014-03-04".into(),
+                isbn: isbn.into(),
+                subjects: vec!["Fantasy".into(), "Epic fantasy".into()],
+                description: "The eagerly awaited sequel to The Way of Kings.\n\nSix years ago, the Assassin in White...".into(),
+            },
+        }
+        };
+        self.find = Some(Find {
+            results: vec![
+                found(
+                    "Open Library",
+                    "Words of Radiance",
+                    "The Stormlight Archive",
+                    "9780765326362",
+                    "Tor Fantasy",
+                ),
+                found(
+                    "Open Library",
+                    "Words of Radiance Part One",
+                    "",
+                    "9781938570308",
+                    "Dragonsteel Entertainment, LLC",
+                ),
+                found(
+                    "ЛитРес",
+                    "Слова сияния",
+                    "Архив Буресвета",
+                    "978-5-389-13562-8",
+                    "",
+                ),
+            ],
+            ..Default::default()
+        });
+        self.pick(0);
+    }
+    #[cfg(test)]
+    pub fn demo_apply(&mut self) {
+        self.apply()
     }
     pub fn busy(&self) -> bool {
         self.saving.is_some()
@@ -466,6 +589,30 @@ impl Editor {
         });
     }
     fn poll(&mut self, ctx: &Context) {
+        if let Some(f) = &mut self.find {
+            if let Some(rx) = &f.rx {
+                match rx.try_recv() {
+                    Ok(r) => {
+                        f.rx = None;
+                        f.failed = r.is_none();
+                        f.results = r.unwrap_or_default();
+                        f.pick = None;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(_) => {
+                        f.rx = None;
+                        f.failed = true;
+                    }
+                }
+            }
+        }
+        // A single result is opened right away.
+        if let Some(f) = &mut self.find {
+            if f.rx.is_none() && f.pick.is_none() && f.results.len() == 1 {
+                f.pick = Some(0);
+                f.take = offer(&self.form, &f.results[0].meta);
+            }
+        }
         if let Some(rx) = &self.saving {
             let result = match rx.try_recv() {
                 Ok(r) => r,
@@ -507,6 +654,239 @@ impl Editor {
             } else {
                 self.size = None;
             }
+        }
+    }
+    /// Looks the book up in catalogs by its ISBN, or title and author.
+    fn search(&mut self, ctx: &Context) {
+        let m = self.form.meta();
+        let q = catalog::Query {
+            title: m.title,
+            author: m.authors.first().cloned().unwrap_or_default(),
+            isbn: m.isbn,
+            language: m.language,
+        };
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(catalog::search(&q));
+            ctx.request_repaint();
+        });
+        self.find = Some(Find {
+            rx: Some(rx),
+            ..Default::default()
+        });
+    }
+    fn pick(&mut self, i: usize) {
+        if let Some(f) = &mut self.find {
+            f.pick = Some(i);
+            f.take = offer(&self.form, &f.results[i].meta);
+        }
+    }
+    fn apply(&mut self) {
+        let Some(f) = self.find.take() else { return };
+        let (Some(i), take) = (f.pick, f.take) else {
+            return;
+        };
+        let mut names = vec![];
+        for (k, value, tick) in take {
+            if tick {
+                *self.form.slot(k) = value;
+                names.push(field_name(k));
+                if !matches!(k, "title" | "authors" | "series" | "series_index") {
+                    self.more = true
+                }
+            }
+        }
+        let source = if f.results[i].source == "ЛитРес" && !crate::language::ru() {
+            "LitRes"
+        } else {
+            f.results[i].source
+        };
+        self.say(
+            format!(
+                "Подставлено из {source}: {}. Проверьте и сохраните новый EPUB.",
+                names.join(", ")
+            ),
+            format!(
+                "Filled in from {source}: {}. Check them and save a new EPUB.",
+                names.join(", ")
+            ),
+            Tone::Ok,
+        );
+        self.saved = None;
+    }
+    /// The catalog panel in the right card.
+    fn catalog(&mut self, ui: &mut Ui) {
+        let ru = crate::language::ru();
+        let mut close = false;
+        let mut again = false;
+        let mut chosen = None;
+        let mut apply = false;
+        let Some(f) = &mut self.find else { return };
+        ui.add_space(10.);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr!("Данные из каталогов", "Details from catalogs")).font(bold(16.)),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                close = ui.small_button(tr!("Закрыть", "Close")).clicked();
+            });
+        });
+        ui.add_space(6.);
+        if f.rx.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new(tr!("Ищем в каталогах…", "Searching catalogs…")).color(MUTED),
+                );
+            });
+        } else if f.failed || f.results.is_empty() {
+            ui.label(RichText::new(if f.failed {
+                tr!(
+                    "Каталоги не ответили. Проверьте интернет и попробуйте ещё раз.",
+                    "The catalogs did not answer. Check the internet connection and try again."
+                )
+            } else {
+                tr!(
+                    "Ничего не нашлось. Уточните название и автора или впишите ISBN и попробуйте снова.",
+                    "Nothing found. Correct the title and author or enter the ISBN, then try again."
+                )
+            }).color(MUTED));
+            ui.add_space(8.);
+            again = btn(ui, tr!("Искать снова", "Search again"), false).clicked();
+        } else {
+            let w = ui.available_width();
+            let list_h = if f.pick.is_some() {
+                (ui.available_height() * 0.38).max(70.)
+            } else {
+                ui.available_height()
+            };
+            ScrollArea::vertical()
+                .id_salt("ebook-found")
+                .max_height(list_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    for (i, r) in f.results.iter().enumerate() {
+                        let m = &r.meta;
+                        let source = if r.source == "ЛитРес" && !ru {
+                            "LitRes"
+                        } else {
+                            r.source
+                        };
+                        let mut line = vec![source.to_string()];
+                        let index = if m.series_index.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" #{}", m.series_index)
+                        };
+                        for x in [
+                            m.authors.join(", "),
+                            if m.series.is_empty() {
+                                String::new()
+                            } else {
+                                format!("{}{index}", m.series)
+                            },
+                            m.date.chars().take(4).collect(),
+                            m.publisher.clone(),
+                            m.isbn.clone(),
+                        ] {
+                            if !x.is_empty() {
+                                line.push(x)
+                            }
+                        }
+                        let mut job = text::LayoutJob::default();
+                        job.append(&m.title, 0., TextFormat::simple(bold(14.), INK));
+                        job.append(
+                            &format!("\n{}", line.join(" · ")),
+                            0.,
+                            TextFormat::simple(FontId::proportional(12.5), MUTED),
+                        );
+                        job.wrap.max_width = w - 24.;
+                        job.wrap.max_rows = 2;
+                        job.wrap.break_anywhere = true;
+                        let sel = f.pick == Some(i);
+                        if ui
+                            .add(
+                                Button::new(job)
+                                    .min_size(vec2(w - 4., 0.))
+                                    .fill(if sel { PALE } else { WHITE })
+                                    .stroke(Stroke::new(1., if sel { TEAL } else { LINE }))
+                                    .corner_radius(10),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            chosen = Some(i)
+                        }
+                    }
+                });
+            if let Some(i) = f.pick {
+                ui.add_space(10.);
+                if f.take.is_empty() {
+                    ui.label(
+                        RichText::new(tr!(
+                            "Здесь всё уже совпадает с книгой.",
+                            "Everything here already matches the book."
+                        ))
+                        .color(MUTED),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(tr!("Что подставить", "What to fill in")).font(bold(14.)),
+                    );
+                    ui.add_space(2.);
+                    let mut form = self.form.clone();
+                    ScrollArea::vertical()
+                        .id_salt("ebook-take")
+                        .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysVisible)
+                        .max_height((ui.available_height() - 56.).max(60.))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            Grid::new("ebook-take-grid")
+                                .num_columns(2)
+                                .spacing([10., 6.])
+                                .show(ui, |ui| {
+                                    for (k, value, tick) in f.take.iter_mut() {
+                                        ui.checkbox(tick, field_name(k));
+                                        let current = form.slot(k).trim().to_string();
+                                        let short: String = value.replace('\n', " ");
+                                        let r = ui.add(Label::new(short).truncate());
+                                        if current.is_empty() {
+                                            r.on_hover_text(value.as_str());
+                                        } else {
+                                            r.on_hover_text(format!(
+                                                "{}\n\n{}: {current}",
+                                                value,
+                                                tr!("Сейчас", "Now")
+                                            ));
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                }
+                ui.add_space(8.);
+                ui.horizontal(|ui| {
+                    apply = ui
+                        .add_enabled(
+                            f.take.iter().any(|t| t.2),
+                            action(tr!("Подставить выбранное", "Fill in selected"), true),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked();
+                    ui.hyperlink_to(tr!("Страница книги", "Book page"), &f.results[i].link);
+                });
+            }
+        }
+        if close {
+            self.find = None
+        } else if again {
+            self.search(ui.ctx())
+        } else if let Some(i) = chosen {
+            self.pick(i)
+        } else if apply {
+            self.apply()
         }
     }
     /// Asks before discarding edits.
@@ -685,6 +1065,7 @@ impl Editor {
             l.path.display().to_string(),
         );
         let mut other = false;
+        let mut find = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr!("Книга", "Book")).font(bold(19.)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -695,12 +1076,31 @@ impl Editor {
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .clicked();
+                if self.find.is_none() {
+                    find = ui
+                        .add_enabled(
+                            !self.busy(),
+                            action(tr!("Найти данные", "Find details"), false),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(tr!(
+                            "Поиск по ISBN или названию и автору в Open Library и ЛитРес",
+                            "Search Open Library and LitRes by ISBN or title and author"
+                        ))
+                        .clicked();
+                }
                 ui.add(Label::new(RichText::new(&name).color(MUTED)).truncate())
                     .on_hover_text(path);
             });
         });
         if other {
             return self.choose();
+        }
+        if find {
+            self.search(ui.ctx());
+        }
+        if self.find.is_some() {
+            return self.catalog(ui);
         }
         let l = self.loaded.as_ref().unwrap();
         ui.add_space(10.);
@@ -979,6 +1379,36 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(file_name(&bad, Path::new("old.epub")), "a b c.epub");
+    }
+    #[test]
+    fn catalog_offer() {
+        let form = Form {
+            title: "Words of radiance".into(),
+            authors: "Brandon Sanderson".into(),
+            isbn: "978-0-7653-2636-0".into(),
+            publisher: "Tor".into(),
+            ..Default::default()
+        };
+        let found = epub::Meta {
+            title: "Words of Radiance".into(),
+            authors: vec!["Brandon  Sanderson".into()],
+            series: "The Stormlight Archive".into(),
+            publisher: "Tor Fantasy".into(),
+            isbn: "9780765326362".into(),
+            subjects: vec!["Fantasy".into(), "Magic".into()],
+            ..Default::default()
+        };
+        let o: Vec<_> = offer(&form, &found).into_iter().collect();
+        assert_eq!(
+            o,
+            [
+                ("series", "The Stormlight Archive".to_string(), true),
+                ("isbn", "9780765326362".into(), true),
+                ("subjects", "Fantasy, Magic".into(), true),
+                ("title", "Words of Radiance".into(), false),
+                ("publisher", "Tor Fantasy".into(), false),
+            ]
+        );
     }
     #[test]
     fn writes_a_checked_copy() {

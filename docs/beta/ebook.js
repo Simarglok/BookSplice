@@ -2,6 +2,7 @@
 // EPUB. The original file is never changed. Reading and writing happen in
 // epub.wasm (src/epub.rs) on this device.
 import { load, open, cover as coverBytes, save, FIELDS } from "./epub.js";
+import { search, isbnOk } from "./catalog.js";
 
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
@@ -37,25 +38,33 @@ const toForm = {
   authors: (v) => v.join(" & "),
   subjects: (v) => v.join(", "),
 };
+const tidy = (x) => x.replace(/\s+/g, " ").trim();
 const fromForm = {
-  authors: (s) => s.split(/\s*&\s*/).map((x) => x.trim()).filter(Boolean),
-  subjects: (s) => s.split(/\s*[,;]\s*/).map((x) => x.trim()).filter(Boolean),
+  authors: (s) => s.split("&").map(tidy).filter(Boolean),
+  subjects: (s) => s.split(/[,;]/).map(tidy).filter(Boolean),
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const clean = (k, v) =>
   fromForm[k] ? fromForm[k](v) : String(v).replace(/\s+/g, " ").trim();
 
-export function isbnValid(s) {
-  const d = String(s).replace(/^urn:isbn:/i, "").replace(/[^0-9Xx]/g, "").toUpperCase();
-  if (/^97[89]\d{10}$/.test(d))
-    return [...d].reduce((a, c, i) => a + +c * (i % 2 ? 3 : 1), 0) % 10 === 0;
-  if (/^\d{9}[\dX]$/.test(d))
-    return (
-      [...d].reduce((a, c, i) => a + (10 - i) * (c === "X" ? 10 : +c), 0) %
-        11 ===
-      0
-    );
-  return false;
+export const isbnValid = isbnOk;
+const digits = (s) => String(s).replace(/[^0-9Xx]/g, "").toUpperCase();
+const label = (k) => (k === "isbn" ? "ISBN" : say(...LABELS[k]).toLowerCase());
+/** What a catalog result would change: the field, its new text, and whether
+ * it is ticked at first. Empty fields and a broken ISBN are filled by
+ * default; what the user already has is replaced only when they tick it. */
+export function offer(form, found) {
+  const out = [];
+  for (const k of FIELDS) {
+    const value = toForm[k] ? toForm[k](found[k] || []) : found[k] || "";
+    if (!String(value).trim()) continue;
+    const current = String(form[k] ?? "").trim();
+    if (same(clean(k, value), clean(k, current))) continue;
+    if (k === "isbn" && isbnValid(current) && digits(current) === digits(value)) continue;
+    out.push({ k, value, tick: !current || (k === "isbn" && !isbnValid(current)) });
+  }
+  // What will be filled in comes first, so it is in view.
+  return [...out.filter((t) => t.tick), ...out.filter((t) => !t.tick)];
 }
 const sniff = (b) =>
   b[0] === 0x89 && b[1] === 0x50 ? "image/png" : b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : "";
@@ -92,6 +101,7 @@ export function ebooks({ gallery }) {
     replaced = null, // { bytes, media } chosen by the user
     loading = false,
     saving = false,
+    find = null, // { busy, failed, results, pick, take }
     ready = load().catch(() => null);
   const note = (text, state = "") => {
     const n = $("ebookNotice");
@@ -136,13 +146,118 @@ export function ebooks({ gallery }) {
     };
     img.src = URL.createObjectURL(new Blob([bytes], { type: sniff(bytes) || "image/jpeg" }));
   }
+  // The raw text of each field, as offer() compares it.
+  const raw = () => Object.fromEntries(Object.entries(INPUTS).map(([k, id]) => [k, $(id).value]));
+  function renderFind() {
+    const on = !!book && !!find;
+    $("ebookCatalog").hidden = !on;
+    $("ebookInfo").hidden = !book || on;
+    $("ebookFind").hidden = !book || on;
+    if (!on) return;
+    const { busy, failed, results, pick } = find;
+    $("ebookFindState").textContent = busy
+      ? say("Searching Open Library…", "Ищем в Open Library…")
+      : failed
+        ? say("Open Library did not answer. Check the internet connection and try again.", "Open Library не ответил. Проверьте интернет и попробуйте ещё раз.")
+        : results.length
+          ? ""
+          : say("Nothing found. Correct the title and author or enter the ISBN, then try again.", "Ничего не нашлось. Уточните название и автора или впишите ISBN и попробуйте снова.");
+    $("ebookFindAgain").hidden = busy || (!failed && results.length > 0);
+    $("ebookFound").replaceChildren(
+      ...results.map((r, i) => {
+        const m = r.meta;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("aria-pressed", pick === i);
+        const t = document.createElement("b"),
+          d = document.createElement("span");
+        t.textContent = m.title;
+        d.textContent = [r.source, m.authors.join(", "), m.date.slice(0, 4), m.publisher, m.isbn]
+          .filter(Boolean)
+          .join(" · ");
+        b.append(t, d);
+        b.onclick = () => choose(i);
+        return b;
+      }),
+    );
+    $("ebookTake").hidden = pick == null;
+    if (pick == null) return;
+    $("ebookLink").href = results[pick].link;
+    const form = raw();
+    const list = $("ebookTakeList");
+    if (!find.take.length) {
+      const p = document.createElement("p");
+      p.textContent = say("Everything here already matches the book.", "Здесь всё уже совпадает с книгой.");
+      list.replaceChildren(p);
+    } else
+      list.replaceChildren(
+        ...find.take.map((t) => {
+          const l = document.createElement("label"),
+            c = document.createElement("input"),
+            n = document.createElement("span"),
+            v = document.createElement("span");
+          c.type = "checkbox";
+          c.checked = t.tick;
+          c.onchange = () => {
+            t.tick = c.checked;
+            $("ebookApply").disabled = !find.take.some((x) => x.tick);
+          };
+          n.textContent = label(t.k);
+          v.textContent = t.value.replace(/\n+/g, " ");
+          const now = String(form[t.k] ?? "").trim();
+          l.title = now ? t.value + "\n\n" + say("Now", "Сейчас") + ": " + now : t.value;
+          l.append(c, n, v);
+          return l;
+        }),
+      );
+    $("ebookApply").disabled = !find.take.some((x) => x.tick);
+  }
+  function choose(i) {
+    find.pick = i;
+    find.take = offer(raw(), find.results[i].meta);
+    renderFind();
+  }
+  async function lookup() {
+    if (!book) return;
+    const m = form();
+    const mine = (find = { busy: true, failed: false, results: [], pick: null, take: [] });
+    renderFind();
+    try {
+      mine.results = await search({ title: m.title, author: m.authors[0] || "", isbn: m.isbn, language: m.language });
+    } catch {
+      mine.failed = true;
+    }
+    mine.busy = false;
+    if (find !== mine) return;
+    if (mine.results.length === 1) return choose(0);
+    renderFind();
+  }
+  function apply() {
+    const f = find;
+    if (!f || f.pick == null) return;
+    const names = [];
+    for (const t of f.take)
+      if (t.tick) {
+        $(INPUTS[t.k]).value = t.value;
+        names.push(label(t.k));
+        if (!["title", "authors", "series", "series_index"].includes(t.k)) $("eMore").open = true;
+      }
+    find = null;
+    note(
+      say("Filled in from Open Library: ", "Подставлено из Open Library: ") +
+        names.join(", ") +
+        say(". Check them and save a new EPUB.", ". Проверьте и сохраните новый EPUB."),
+      "ok",
+    );
+    render();
+  }
   function render() {
     const has = !!book;
     $("ebookDrop").hidden = has || loading;
     $("ebookInfo").hidden = !has;
     $("ebookOpen").hidden = !has;
     $("ebookName").textContent = has ? name : "";
-    for (const id of [...Object.values(INPUTS), "ebookFindCover"])
+    for (const id of [...Object.values(INPUTS), "ebookFindCover", "ebookFind"])
       $(id).disabled = !has || saving;
     $("ebookCover").disabled = !has || saving;
     const list = changed();
@@ -156,8 +271,9 @@ export function ebooks({ gallery }) {
           ? say("Changed: ", "Изменено: ")
           : say("No changes", "Изменений нет");
     $("ebookChanges").textContent = list
-      .map((k) => (k === "cover" ? say("cover", "обложка") : k === "isbn" ? "ISBN" : say(...LABELS[k]).toLowerCase()))
+      .map((k) => (k === "cover" ? say("cover", "обложка") : label(k)))
       .join(", ");
+    renderFind();
     if (!has) return;
     // Facts about the file.
     const facts = [
@@ -239,6 +355,7 @@ export function ebooks({ gallery }) {
       name = file.name;
       size = file.size;
       replaced = null;
+      find = null;
       current = b.cover ? coverBytes() : null;
       fill(b);
       $("eMore").open = false;
@@ -324,6 +441,7 @@ export function ebooks({ gallery }) {
     if (changed().length && !confirm(say("Discard the changes to this book?", "Отменить правки этой книги?")))
       return false;
     book = null;
+    find = null;
     current = replaced = null;
     name = "";
     fill({});
@@ -362,6 +480,12 @@ export function ebooks({ gallery }) {
     render();
   };
   $("ebookSave").onclick = store;
+  $("ebookFind").onclick = $("ebookFindAgain").onclick = lookup;
+  $("ebookFindClose").onclick = () => {
+    find = null;
+    render();
+  };
+  $("ebookApply").onclick = apply;
   render();
   return {
     take,

@@ -58,6 +58,7 @@ const assets = [
   "epub.wasm",
   "epub.js",
   "ebook.js",
+  "catalog.js",
   "worker.js",
   "notices.txt",
 ];

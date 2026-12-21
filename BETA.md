@@ -1,33 +1,30 @@
-## BookSplice 0.5.0 Beta 2
+## BookSplice 0.5.0 Beta 3
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- New **Ebooks** tab in the desktop app and the web app: open an EPUB and edit its title, authors, series and number, language, publisher, date, ISBN, genres, description and cover. Drop an `.epub` on the window, or choose one.
-- Saving writes a **new** EPUB (suggested name "Author - Title.epub"); the original file is never changed. Only the changed metadata is rewritten, the rest of the book is copied byte for byte, and the new file is read back and checked before it counts as saved.
-- Series are written for both Calibre and EPUB 3 readers. Authors are separated with `&`. The cover keeps its proportions and its format; **Find cover** searches Open Library as for audiobooks.
-- The tab also shows the EPUB version, the table of contents, and warnings: an ISBN with a wrong checksum, a small cover, files that were already damaged in the source.
-- Books with DRM are refused; BookSplice does not remove protection.
-- Desktop: in a narrow window the update button says just **Update**, so the tabs fit.
-- Tested on 1,916 EPUB files from a real library: all opened, saved and passed the read-back check; EPUBCheck found no new problems in the saved copies.
+- New **Find details** button in the Ebooks tab. It searches by the book's ISBN, or by title and author, and lists the editions it finds. Pick one to see what it would fill in.
+- Empty fields and a wrong ISBN are ticked; what you already typed is replaced only if you tick it. **Fill in selected** puts the values in the form, and nothing is saved until you save a new EPUB. **Undo changes** brings back the book's own values.
+- Desktop: Open Library for every language, and LitRes for Russian books, with series and number, genres and description. LitRes does not allow web pages to ask it, so the web app searches Open Library only.
+- The description comes as plain paragraphs, without catalog notes and links.
+
+Also in the 0.5.0 betas: the **Ebooks** tab (Beta 2) edits an EPUB's title, authors, series, language, publisher, date, ISBN, genres, description and cover and saves a checked **new** file; the original is never changed. Books with DRM are refused.
 
 ### Testing notes
 
-The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract the entire Windows x64 archive before running BookSplice.exe. The Windows build is cross-compiled and has not been run on Windows, including the updater. If you have BookSplice Beta 1, use its **Update** button.
+The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract the entire Windows x64 archive before running BookSplice.exe. The Windows build is cross-compiled and has not been run on Windows, including the updater. If you have an earlier 0.5.0 beta, use its **Update** button.
 
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-Новая вкладка **«Электронные книги»** в приложении и в PWA: откройте EPUB и поправьте название, авторов, серию и номер, язык, издательство, дату, ISBN, жанры, аннотацию и обложку. Файл `.epub` можно перетащить в окно или выбрать.
+Во вкладке «Электронные книги» появилась кнопка **«Найти данные»**. Она ищет книгу по ISBN или по названию и автору и показывает найденные издания. Выберите издание, и BookSplice покажет, что можно подставить.
 
-При сохранении создаётся **новый** EPUB (имя по умолчанию «Автор - Название.epub»), исходный файл не меняется. Переписываются только изменённые метаданные, остальное копируется байт в байт, а новый файл читается заново и проверяется.
+Пустые поля и неверный ISBN отмечены сразу. То, что уже вписано, заменяется, только если поставить галочку. **«Подставить выбранное»** заполняет форму, а файл меняется, только когда вы сохраните новый EPUB. **«Отменить правки»** возвращает данные самой книги.
 
-Серия записывается и для Calibre, и для читалок EPUB 3. Авторов разделяйте знаком `&`. Обложка сохраняет пропорции и формат; **«Найти обложку»** ищет в Open Library, как для аудиокниг.
+В приложении для компьютера поиск идёт в Open Library, а для русских книг ещё и в ЛитРес: с серией и номером, жанрами и аннотацией. ЛитРес не отвечает веб-страницам, поэтому PWA ищет только в Open Library.
 
-Вкладка показывает версию EPUB, оглавление и предупреждения: неверная контрольная цифра ISBN, маленькая обложка, файлы, повреждённые ещё в исходнике.
+Аннотация приходит обычными абзацами, без служебных пометок каталога и ссылок.
 
-Книги с DRM не открываются: BookSplice не снимает защиту.
+Из Beta 2: вкладка **«Электронные книги»** правит название, авторов, серию, язык, издательство, дату, ISBN, жанры, аннотацию и обложку EPUB и сохраняет проверенный **новый** файл; исходный не меняется. Книги с DRM не открываются.
 
-Проверено на 1916 EPUB из настоящей библиотеки: все открылись, сохранились и прошли повторную проверку; EPUBCheck не нашёл новых ошибок в сохранённых копиях.
-
-Если стоит BookSplice Beta 1, обновитесь кнопкой **«Обновить»**.
+Если стоит более ранняя бета 0.5.0, обновитесь кнопкой **«Обновить»**.

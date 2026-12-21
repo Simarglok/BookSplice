@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="e5aff50459f3387d" lang="en">
+<html data-build="1562ff41dc351137" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -305,6 +305,7 @@
               <h2 data-t="ebookBook"></h2>
               <span id="ebookName" class="file"></span>
               <div class="spacer"></div>
+              <button id="ebookFind" hidden data-t="catalogFind"></button>
               <button id="ebookOpen" hidden>
                 <svg><use href="#plus" /></svg><span data-t="ebookOther"></span>
               </button>
@@ -340,6 +341,24 @@
                 <summary></summary>
                 <ol></ol>
               </details>
+            </div>
+            <div id="ebookCatalog" hidden>
+              <div class="row">
+                <h3 data-t="catalogTitle"></h3>
+                <div class="spacer"></div>
+                <button id="ebookFindClose" data-t="catalogClose"></button>
+              </div>
+              <p id="ebookFindState" role="status"></p>
+              <button id="ebookFindAgain" hidden data-t="catalogAgain"></button>
+              <div id="ebookFound"></div>
+              <div id="ebookTake" hidden>
+                <h4 data-t="catalogTake"></h4>
+                <div id="ebookTakeList"></div>
+                <div class="row">
+                  <button class="primary" id="ebookApply" data-t="catalogApply"></button>
+                  <a id="ebookLink" target="_blank" rel="noopener" data-t="catalogPage"></a>
+                </div>
+              </div>
             </div>
           </section>
         </div>

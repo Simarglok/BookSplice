@@ -90,7 +90,7 @@ fn json(url: &str) -> Option<Value> {
 fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").chars().take(140).collect()
 }
-fn code(s: &str) -> String {
+pub(crate) fn code(s: &str) -> String {
     let s = s
         .split(['-', '_'])
         .next()

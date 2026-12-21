@@ -36,7 +36,7 @@ const iphone = process.argv.includes("iphone");
 const b = await (iphone ? webkit : chromium).launch(iphone ? {} : { channel: "chrome" });
 const shots = process.env.BOOKSPLICE_SHOTS;
 try {
-  const ctx = await b.newContext({ ...(iphone ? devices["iPhone 13"] : { viewport: { width: 1100, height: 860 } }), acceptDownloads: true, locale: "ru-RU" });
+  const ctx = await b.newContext({ ...(iphone ? devices["iPhone 13"] : { viewport: { width: 1100, height: 860 } }), acceptDownloads: true, locale: "ru-RU", serviceWorkers: "block" });
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   p.on("pageerror", (e) => console.log("pageerror", e));
@@ -89,6 +89,62 @@ try {
   // Undo restores the file's values; a damaged or non-EPUB file is refused.
   await p.click("#ebookUndo");
   assert.equal(await p.inputValue("#eTitle"), "Old title");
+  // Find details: Open Library answers are stubbed; empty fields are ticked.
+  const asked = [];
+  await p.route("https://openlibrary.org/**", (r) => {
+    const u = r.request().url();
+    asked.push(u);
+    const ed = (title, isbn, publisher) => ({
+      key: "/works/OL1W",
+      title,
+      author_name: ["Anna Smith"],
+      subject: ["Fantasy", "nyt:x"],
+      editions: { docs: [{ key: "/books/OL1M", title, language: ["eng"], publisher: [publisher], publish_date: ["March 4, 2014"], isbn: [isbn] }] },
+    });
+    const body = u.includes("/works/")
+      ? { description: { value: "A long story.\r\n\r\n----------\r\nSee also" } }
+      : { docs: [ed("Old Title", "9780765326362", "Tor"), ed("Old title, part two", "9781938570308", "Other")] };
+    r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+  });
+  await p.click("#ebookFind");
+  await p.waitForSelector("#ebookFound button", { timeout: 5000 }).catch(async (e) => {
+    console.log("state:", await p.innerText("#ebookFindState"), asked);
+    throw e;
+  });
+  assert.equal(await p.locator("#ebookFound button").count(), 2);
+  assert.ok(!(await p.isVisible("#ebookInfo")));
+  assert.match(asked[0], /title=Old\+title&author=Anna\+Smith&lang=eng/);
+  await p.locator("#ebookFound button").first().click();
+  const take = await p.$$eval("#ebookTakeList label", (ls) => ls.map((l) => [l.children[1].textContent, l.children[0].checked]));
+  assert.deepEqual(take, [
+    ["издательство", true],
+    ["дата издания", true],
+    ["ISBN", true],
+    ["аннотация", true],
+    ["жанры", true],
+    ["название", false],
+  ]);
+  if (shots) await p.screenshot({ path: shots + "/ebook-find" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  await p.click("#ebookApply");
+  assert.equal(await p.inputValue("#eTitle"), "Old title");
+  assert.equal(await p.inputValue("#ePublisher"), "Tor");
+  assert.equal(await p.inputValue("#eDate"), "2014-03-04");
+  assert.equal(await p.inputValue("#eDescription"), "A long story.");
+  assert.match(await p.innerText("#ebookNotice"), /Подставлено из Open Library: издательство, дата издания, ISBN, аннотация, жанры/);
+  assert.ok(await p.isVisible("#ebookInfo"));
+  assert.match(await p.innerText("#ebookChanges"), /издательство, дата издания, ISBN, аннотация, жанры/);
+  if (shots) await p.screenshot({ path: shots + "/ebook-filled" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  // Nothing found offers another search.
+  await p.unroute("https://openlibrary.org/**");
+  await p.route("https://openlibrary.org/**", (r) =>
+    r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"docs":[]}' }),
+  );
+  await p.click("#ebookFind");
+  await p.waitForFunction(() => /Ничего не нашлось/.test(document.querySelector("#ebookFindState").textContent));
+  assert.ok(await p.isVisible("#ebookFindAgain"));
+  await p.click("#ebookFindClose");
+  assert.ok(await p.isVisible("#ebookInfo"));
+  await p.click("#ebookUndo");
   await p.setInputFiles("#ebookFile", { name: "x.epub", mimeType: "application/epub+zip", buffer: Buffer.from("not a zip") });
   await p.waitForFunction(() => /не является ZIP/.test(document.querySelector("#ebookNotice").textContent));
   // The audiobook tab is untouched.

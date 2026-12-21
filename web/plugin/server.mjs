@@ -46,7 +46,7 @@ export function local(plugin, port = 0) {
       if (req.method !== "GET") throw Error();
       const file = req.url === "/" ? "index.html" : req.url.slice(1);
       if (
-        !/^(index\.html|(?:app|covers|updates|exchange|metadata|sources|picker|worker|client|epub|ebook)\.js|app\.css|(?:credits|epub)\.wasm|manifest\.webmanifest|icon(?:-192)?\.png)$/.test(
+        !/^(index\.html|(?:app|covers|updates|exchange|metadata|sources|picker|worker|client|epub|ebook|catalog)\.js|app\.css|(?:credits|epub)\.wasm|manifest\.webmanifest|icon(?:-192)?\.png)$/.test(
           file,
         )
       )

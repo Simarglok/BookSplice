@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod catalog;
 mod covers;
 mod desktop;
 mod ebook;

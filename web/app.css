@@ -1296,6 +1296,106 @@ textarea {
   padding: 5px 0;
   border-top: 1px solid #eef1ee;
 }
+#ebookCatalog {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+#ebookCatalog h3,
+#ebookCatalog h4 {
+  margin: 0;
+  font-family: inherit;
+  font-weight: 650;
+  font-size: 16px;
+}
+#ebookCatalog h4 {
+  font-size: 14px;
+  margin-top: 6px;
+}
+#ebookCatalog .row button {
+  min-height: 34px;
+}
+#ebookFindState {
+  margin: 0;
+  color: var(--muted);
+}
+#ebookFindState:empty {
+  display: none;
+}
+#ebookFindAgain {
+  justify-self: start;
+}
+#ebookFound {
+  display: grid;
+  gap: 6px;
+  max-height: 34vh;
+  overflow: auto;
+}
+#ebookFound button {
+  display: grid;
+  justify-items: start;
+  justify-content: stretch;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  gap: 2px;
+  text-align: left;
+  margin: 0;
+  padding: 9px 12px;
+  min-height: 0;
+  border: 1px solid #dce3de;
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 400;
+}
+#ebookFound button[aria-pressed="true"] {
+  background: #eaf0eb;
+  border-color: #006b60;
+}
+#ebookFound b {
+  font-size: 14.5px;
+}
+#ebookFound span {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#ebookTake {
+  display: grid;
+  gap: 8px;
+}
+#ebookTakeList {
+  display: grid;
+  gap: 4px;
+  max-height: 32vh;
+  overflow: auto;
+}
+#ebookTakeList label {
+  display: grid;
+  grid-template-columns: auto 9em 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+#ebookTakeList input {
+  appearance: auto;
+  -webkit-appearance: checkbox;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+#ebookTakeList label span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+#ebookTake .row {
+  gap: 14px;
+}
 #ebookNotice {
   margin-top: 14px;
   padding: 11px 14px;

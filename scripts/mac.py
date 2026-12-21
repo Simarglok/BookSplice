@@ -30,7 +30,7 @@ beta="-beta." in version
 (contents/"Info.plist").write_bytes(plistlib.dumps(dict(
     CFBundleIdentifier="local.booksplice.beta" if beta else "local.booksplice.app",CFBundleName="BookSplice",
     CFBundleExecutable="BookSplice",CFBundlePackageType="APPL",
-    CFBundleIconFile="BookSplice",CFBundleVersion="48",CFBundleShortVersionString=version.split("-")[0], CFBundleDisplayName="BookSplice Beta" if beta else "BookSplice", CFBundleLocalizations=["en","ru"],
+    CFBundleIconFile="BookSplice",CFBundleVersion="49",CFBundleShortVersionString=version.split("-")[0], CFBundleDisplayName="BookSplice Beta" if beta else "BookSplice", CFBundleLocalizations=["en","ru"],
     NSHighResolutionCapable=True,NSSpeechRecognitionUsageDescription="BookSplice recognises the first seconds of each chapter on this Mac to check chapter titles.",NSPrincipalClass="NSApplication")))
 seen={}
 def bundle(src,out):
