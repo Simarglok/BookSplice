@@ -368,7 +368,7 @@ export function ebooks({ gallery }) {
       await ready;
       const bytes = new Uint8Array(await file.arrayBuffer());
       const ru = document.documentElement.lang === "ru";
-      const b = open(bytes, ru);
+      const b = open(bytes, ru, file.name);
       book = b;
       saved = null;
       name = file.name;
