@@ -174,6 +174,9 @@ fn shots() {
         return;
     };
     let epub = std::env::var_os("BOOKSPLICE_SHOT_EPUB").map(PathBuf::from);
+    if std::env::var_os("BOOKSPLICE_SHOT_RU").is_some() {
+        language::force(language::Language::Russian);
+    }
     // The narrow window also shows an available update, the widest header.
     for (name, size, update) in [
         ("wide", vec2(1060., 840.), false),
@@ -213,6 +216,17 @@ fn shots() {
             size,
             &dir.join(format!("desk-ebook-empty-{name}.png")),
         );
+        for (stage, finished) in [("ask", false), ("done", true)] {
+            app.books.demo_batch(finished);
+            shoot(
+                &mut app,
+                &ctx,
+                &mut textures,
+                size,
+                &dir.join(format!("desk-batch-{stage}-{name}.png")),
+            );
+        }
+        app.books = Default::default();
         if let Some(p) = &epub {
             app.books.request_open(p.clone());
             shoot(
@@ -237,6 +251,14 @@ fn shots() {
                 &mut textures,
                 size,
                 &dir.join(format!("desk-ebook-find-{name}.png")),
+            );
+            app.books.demo_cover();
+            shoot(
+                &mut app,
+                &ctx,
+                &mut textures,
+                size,
+                &dir.join(format!("desk-ebook-find-cover-{name}.png")),
             );
             app.books.demo_apply();
             shoot(

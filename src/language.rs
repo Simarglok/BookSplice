@@ -67,6 +67,11 @@ pub fn ru() -> bool {
         Language::System => *SYSTEM_RU.get_or_init(system_ru),
     }
 }
+/// Sets the language for this run only, without saving it (screenshots).
+#[cfg(test)]
+pub fn force(value: Language) {
+    MODE.store(value as u8, Ordering::Relaxed);
+}
 fn decode(s: &str) -> Language {
     match s.trim() {
         "ru" => Language::Russian,

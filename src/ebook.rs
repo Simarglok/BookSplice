@@ -1,13 +1,17 @@
 // The Ebooks tab: open an EPUB, edit its metadata and cover, and save a new
 // EPUB next to it. The original file is never changed. The same core as the
 // web app (src/epub.rs) does the reading and writing.
+use crate::batch::{self, Outcome};
 use crate::theme::*;
 use crate::{catalog, epub};
 use crate::{tr, trf};
 use eframe::egui::*;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+        mpsc, Arc, Mutex,
+    },
     thread,
 };
 
@@ -377,6 +381,27 @@ struct Find {
     failed: bool,
     pick: Option<usize>,
     take: Vec<(&'static str, String, bool)>,
+    // Catalog covers by result, loaded when a result is looked at.
+    covers: std::collections::HashMap<usize, Offer>,
+}
+// A catalog cover: loading, not usable (no texture), or ready to take.
+#[derive(Default)]
+struct Offer {
+    rx: Option<mpsc::Receiver<Option<Vec<u8>>>>,
+    bytes: Vec<u8>,
+    size: [usize; 2],
+    texture: Option<TextureHandle>,
+    tick: bool,
+}
+// Whether a catalog cover should replace the book's one by default: the book
+// has none, or a small one and the catalog's is larger.
+fn better_cover(current: Option<[usize; 2]>, has_cover: bool, new: [usize; 2]) -> bool {
+    let side = |s: [usize; 2]| s[0].max(s[1]);
+    match current {
+        _ if !has_cover => true,
+        Some(c) => side(c) < 600 && side(new) > side(c),
+        None => false,
+    }
 }
 struct Loaded {
     path: PathBuf,
@@ -385,6 +410,30 @@ struct Loaded {
     data: Vec<u8>,
     book: epub::Book,
     cover: Vec<u8>,
+    // What the quick check found in the book.
+    issues: Vec<crate::check::Issue>,
+}
+
+// Many books to EPUB: found, then running, then finished with a report.
+struct Batch {
+    found: Vec<(PathBuf, PathBuf)>,
+    cut: bool,
+    // None: next to each book.
+    dest: Option<PathBuf>,
+    jobs: Vec<batch::Job>,
+    results: Arc<Mutex<Vec<Option<Outcome>>>>,
+    stop: Arc<AtomicBool>,
+    left: Arc<AtomicUsize>,
+    started: bool,
+    copied: bool,
+}
+impl Batch {
+    fn running(&self) -> bool {
+        self.started && self.left.load(Relaxed) > 0
+    }
+    fn results(&self) -> Vec<Option<Outcome>> {
+        self.results.lock().unwrap().clone()
+    }
 }
 
 #[derive(Default)]
@@ -402,6 +451,7 @@ pub struct Editor {
     saved_meta: Option<epub::Meta>,
     more: bool,
     find: Option<Find>,
+    batch: Option<Batch>,
 }
 impl Editor {
     /// Edits for the screenshot test.
@@ -419,6 +469,7 @@ impl Editor {
         let found = |source, title: &str, series: &str, isbn: &str, publisher: &str| {
             catalog::Found {
             source,
+            cover: String::new(),
             link: "https://openlibrary.org/books/OL1M".into(),
             meta: epub::Meta {
                 title: title.into(),
@@ -462,12 +513,383 @@ impl Editor {
         });
         self.pick(0);
     }
+    /// A catalog cover being offered, for the screenshot test.
+    #[cfg(test)]
+    pub fn demo_cover(&mut self) {
+        let im = image::RgbImage::from_fn(1005, 1500, |x, y| {
+            image::Rgb([20 + (x / 8) as u8, 60, 90 + (y / 12) as u8])
+        });
+        let mut png = vec![];
+        image::DynamicImage::ImageRgb8(im)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        tx.send(Some(png)).unwrap();
+        if let Some(f) = &mut self.find {
+            f.covers.insert(
+                f.pick.unwrap_or(0),
+                Offer {
+                    rx: Some(rx),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    /// A batch asking where to save, or finished, for the screenshot test.
+    #[cfg(test)]
+    pub fn demo_batch(&mut self, finished: bool) {
+        let root = PathBuf::from("/Users/me/Books");
+        let names = [
+            "Анна Петрова - Тёмный лес.fb2",
+            "Sanderson - Tress of the Emerald Sea.kfx",
+            "Oxford Dictionary of English.azw",
+            "Notes from the road.docx",
+            "Night City 01.cbz",
+            "Words of Radiance.azw3",
+        ];
+        let found: Vec<_> = names
+            .iter()
+            .map(|n| (root.clone(), root.join("Kindle").join(n)))
+            .collect();
+        self.batch = Some(Batch {
+            found: found.clone(),
+            cut: false,
+            dest: None,
+            jobs: batch::plan(&found, None),
+            results: Arc::default(),
+            stop: Arc::default(),
+            left: Arc::default(),
+            started: finished,
+            copied: false,
+        });
+        if finished {
+            let cover = crate::check::Issue {
+                kind: "cover",
+                ru: "Нет обложки: найдите её в «Найти данные» или кнопкой «Найти обложку».".into(),
+                en: "No cover: get one from Find details or the Find cover button.".into(),
+            };
+            let b = self.batch.as_mut().unwrap();
+            *b.results.lock().unwrap() = vec![
+                Some(Outcome::Done("FB2", vec![])),
+                Some(Outcome::Done("KFX", vec![])),
+                Some(Outcome::Failed(
+                    "Не удалось сконвертировать книгу Kindle: книга защищена DRM.".into(),
+                    "Could not convert the Kindle book: the book is protected by DRM.".into(),
+                )),
+                Some(Outcome::Done("DOCX", vec![cover])),
+                Some(Outcome::Done("CBZ", vec![])),
+                Some(Outcome::Exists),
+            ];
+        }
+    }
     #[cfg(test)]
     pub fn demo_apply(&mut self) {
         self.apply()
     }
     pub fn busy(&self) -> bool {
-        self.saving.is_some()
+        self.saving.is_some() || self.batch.as_ref().is_some_and(|b| b.running())
+    }
+    /// Stops a running batch after the books being converted now.
+    pub fn stop(&self) {
+        if let Some(b) = &self.batch {
+            b.stop.store(true, Relaxed)
+        }
+    }
+    /// Converts the books in these folders and files to EPUB, after asking
+    /// where to put them.
+    pub fn request_batch(&mut self, paths: Vec<PathBuf>) {
+        if self.busy() {
+            return;
+        }
+        let (found, cut) = batch::collect(&paths);
+        if found.is_empty() {
+            return self.say(
+                "Здесь нет книг для конвертации: FB2, Kindle, DOCX, RTF, TXT и других. EPUB конвертировать не нужно.",
+                "There are no books to convert here: FB2, Kindle, DOCX, RTF, TXT and others. EPUB needs no converting.",
+                Tone::Warn,
+            );
+        }
+        self.find = None;
+        self.batch = Some(Batch {
+            found,
+            cut,
+            dest: None,
+            jobs: vec![],
+            results: Arc::default(),
+            stop: Arc::default(),
+            left: Arc::default(),
+            started: false,
+            copied: false,
+        });
+    }
+    pub fn choose_folder(&mut self) {
+        if let Some(p) = rfd::FileDialog::new()
+            .set_title(tr!("Папка с книгами", "Folder of books"))
+            .pick_folder()
+        {
+            self.request_batch(vec![p])
+        }
+    }
+    fn start_batch(&mut self, ctx: &Context) {
+        let Some(b) = &mut self.batch else { return };
+        b.jobs = batch::plan(&b.found, b.dest.as_deref());
+        b.results = Arc::new(batch::slots(b.jobs.len()));
+        b.left.store(b.jobs.len(), Relaxed);
+        b.started = true;
+        let (jobs, results, stop, left) = (
+            b.jobs.clone(),
+            b.results.clone(),
+            b.stop.clone(),
+            b.left.clone(),
+        );
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            batch::run(&jobs, &stop, &|i, o| {
+                results.lock().unwrap()[i] = Some(o);
+                left.fetch_sub(1, Relaxed);
+                ctx.request_repaint();
+            });
+            // Books never started after a stop.
+            left.store(0, Relaxed);
+            ctx.request_repaint();
+        });
+    }
+    /// The batch panel in the right card.
+    fn batch_panel(&mut self, ui: &mut Ui) {
+        let ru = crate::language::ru();
+        let Some(b) = &mut self.batch else { return };
+        let (mut start, mut close, mut pick) = (false, false, false);
+        ui.label(RichText::new(tr!("Книги в EPUB", "Books to EPUB")).font(bold(19.)));
+        ui.add_space(10.);
+        if !b.started {
+            let mut kinds: Vec<(String, usize)> = vec![];
+            for (_, f) in &b.found {
+                let k = batch::format_of(f).unwrap_or("").to_uppercase();
+                match kinds.iter_mut().find(|x| x.0 == k) {
+                    Some(x) => x.1 += 1,
+                    None => kinds.push((k, 1)),
+                }
+            }
+            let list = kinds
+                .iter()
+                .map(|(k, n)| format!("{k} {n}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui.label(trf!(
+                "Найдено книг: {} ({})",
+                "Books found: {} ({})",
+                b.found.len(),
+                list
+            ));
+            if b.cut {
+                ui.label(
+                    RichText::new(trf!(
+                        "Взяты первые {} книг или 12 уровней папок.",
+                        "Only the first {} books or 12 folder levels are taken.",
+                        batch::MAX_BOOKS
+                    ))
+                    .color(MUTED),
+                );
+            }
+            ui.add_space(12.);
+            ui.label(
+                RichText::new(tr!("Куда сохранить EPUB", "Where to save the EPUBs"))
+                    .font(bold(15.)),
+            );
+            ui.add_space(4.);
+            if ui
+                .radio(
+                    b.dest.is_none(),
+                    tr!("Рядом с каждой книгой", "Next to each book"),
+                )
+                .clicked()
+            {
+                b.dest = None
+            }
+            ui.horizontal(|ui| {
+                let label = match &b.dest {
+                    Some(d) => trf!("В папку {}", "To the folder {}", d.display()),
+                    None => tr!("В отдельную папку…", "To another folder…").into(),
+                };
+                if ui.radio(b.dest.is_some(), label).clicked() {
+                    pick = true
+                }
+            });
+            ui.add_space(8.);
+            ui.label(
+                RichText::new(tr!(
+                    "Исходные файлы не меняются. Если EPUB с таким именем уже есть, книга пропускается. Каждая новая книга проверяется.",
+                    "The source files are not changed. A book whose EPUB name is taken is skipped. Every new book is checked."
+                ))
+                .color(MUTED),
+            );
+            ui.add_space(14.);
+            ui.horizontal(|ui| {
+                start = btn(ui, tr!("Конвертировать", "Convert"), true).clicked();
+                close = btn(ui, tr!("Отмена", "Cancel"), false).clicked();
+            });
+        } else {
+            let results = b.results();
+            let total = b.jobs.len();
+            let (done, skipped, failed) = batch::counts(&results);
+            let finished = done + skipped + failed;
+            let running = b.running();
+            if running {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(trf!(
+                        "Конвертируем… {} из {}",
+                        "Converting… {} of {}",
+                        finished,
+                        total
+                    ));
+                });
+                ui.add(ProgressBar::new(finished as f32 / total.max(1) as f32).desired_height(8.));
+            } else {
+                let stopped = finished < total;
+                ui.label(
+                    RichText::new(if stopped {
+                        trf!(
+                            "Остановлено: обработано {} из {}",
+                            "Stopped: {} of {} done",
+                            finished,
+                            total
+                        )
+                    } else {
+                        tr!("Готово", "Done").into()
+                    })
+                    .font(bold(15.)),
+                );
+            }
+            ui.label(trf!(
+                "Сконвертировано {}, пропущено {} (EPUB уже есть), не удалось {}",
+                "Converted {}, skipped {} (EPUB already there), failed {}",
+                done,
+                skipped,
+                failed
+            ));
+            ui.add_space(8.);
+            let warn = Color32::from_rgb(163, 55, 39);
+            let note = Color32::from_rgb(146, 64, 0);
+            ScrollArea::vertical()
+                .id_salt("ebook-batch")
+                .max_height((ui.available_height() - 56.).max(60.))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    let name = |p: &Path| {
+                        p.file_name()
+                            .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+                    };
+                    // Failures first, then books with notes, then the rest.
+                    let mut order: Vec<usize> = (0..b.jobs.len()).collect();
+                    order.sort_by_key(|&i| match &results[i] {
+                        Some(Outcome::Failed(..)) => 0,
+                        Some(Outcome::Done(_, v)) if !v.is_empty() => 1,
+                        Some(Outcome::Done(..)) => 2,
+                        Some(Outcome::Exists) => 3,
+                        None => 4,
+                    });
+                    for i in order {
+                        let j = &b.jobs[i];
+                        let (text, color, more) = match &results[i] {
+                            Some(Outcome::Failed(r, e)) => (
+                                format!("{} — {}", name(&j.source), if ru { r } else { e }),
+                                warn,
+                                vec![],
+                            ),
+                            Some(Outcome::Done(from, v)) => (
+                                format!("{} → {} ({from})", name(&j.source), name(&j.out)),
+                                INK,
+                                v.iter().map(|x| x.text(ru).to_string()).collect(),
+                            ),
+                            Some(Outcome::Exists) => (
+                                format!(
+                                    "{} {}",
+                                    name(&j.source),
+                                    tr!("— EPUB уже есть", "— EPUB already there")
+                                ),
+                                MUTED,
+                                vec![],
+                            ),
+                            None => continue,
+                        };
+                        ui.add(Label::new(RichText::new(text).color(color)).truncate())
+                            .on_hover_text(j.source.display().to_string());
+                        for m in more {
+                            ui.horizontal(|ui| {
+                                ui.add_space(18.);
+                                ui.add(Label::new(RichText::new(m).color(note).size(12.5)).wrap());
+                            });
+                        }
+                    }
+                });
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                if running {
+                    if btn(ui, tr!("Остановить", "Stop"), false).clicked() {
+                        b.stop.store(true, Relaxed)
+                    }
+                    return;
+                }
+                close = btn(ui, tr!("Закрыть", "Close"), true).clicked();
+                let report = || batch::report(&b.jobs, &results, ru);
+                if btn(
+                    ui,
+                    if b.copied {
+                        tr!("Скопировано", "Copied")
+                    } else {
+                        tr!("Скопировать отчёт", "Copy report")
+                    },
+                    false,
+                )
+                .clicked()
+                {
+                    ui.ctx().copy_text(report());
+                    b.copied = true;
+                }
+                if btn(ui, tr!("Сохранить отчёт…", "Save report…"), false).clicked()
+                {
+                    let mut d = rfd::FileDialog::new()
+                        .set_file_name(tr!("Отчёт BookSplice.txt", "BookSplice report.txt"))
+                        .add_filter("TXT", &["txt"]);
+                    if let Some(dir) = b
+                        .dest
+                        .clone()
+                        .or_else(|| b.found.first().map(|f| f.0.clone()))
+                    {
+                        d = d.set_directory(dir)
+                    }
+                    if let Some(p) = d.save_file() {
+                        let _ = std::fs::write(p, report());
+                    }
+                }
+                let first = b
+                    .jobs
+                    .iter()
+                    .zip(&results)
+                    .find(|(_, r)| matches!(r, Some(Outcome::Done(..))))
+                    .map(|(j, _)| j.out.clone());
+                if let Some(p) = first {
+                    if btn(ui, tr!("Показать EPUB", "Show EPUBs"), false).clicked() {
+                        crate::reveal(&p)
+                    }
+                }
+            });
+        }
+        if pick {
+            if let Some(d) = rfd::FileDialog::new()
+                .set_title(tr!("Куда сохранить EPUB", "Where to save the EPUBs"))
+                .pick_folder()
+            {
+                b.dest = Some(d)
+            }
+        }
+        if close {
+            self.batch = None
+        } else if start {
+            self.start_batch(ui.ctx())
+        }
     }
     fn list(&self) -> Vec<&'static str> {
         let Some(l) = &self.loaded else {
@@ -533,6 +955,7 @@ impl Editor {
         match read_book(data, &name) {
             Ok((data, book, from)) => {
                 let cover = cover_of(&data, &book);
+                let issues = crate::check::check(&data, &book);
                 *self = Self {
                     form: Form::from(&book.meta),
                     loaded: Some(Loaded {
@@ -541,15 +964,14 @@ impl Editor {
                         data,
                         book,
                         cover,
+                        issues,
                     }),
                     ..Default::default()
                 };
                 let m = &self.loaded.as_ref().unwrap().book.meta;
                 if let Some(f) = from {
                     self.say(
-                        format!(
-                            "Книга сконвертирована из {f}. Проверьте данные и сохраните EPUB."
-                        ),
+                        format!("Книга сконвертирована из {f}. Проверьте данные и сохраните EPUB."),
                         format!(
                             "The book was converted from {f}. Check the details and save the EPUB."
                         ),
@@ -571,8 +993,8 @@ impl Editor {
             .add_filter(
                 tr!("Книги", "Books"),
                 &[
-                    "epub", "kepub", "fb2", "fb3", "zip", "mobi", "azw3", "azw", "prc", "kfx", "docx",
-                    "odt", "rtf", "txt", "cbz",
+                    "epub", "kepub", "fb2", "fb3", "zip", "mobi", "azw3", "azw", "prc", "kfx",
+                    "docx", "odt", "rtf", "txt", "cbz",
                 ],
             )
             .pick_file()
@@ -580,17 +1002,21 @@ impl Editor {
             self.request_open(p)
         }
     }
-    /// A new cover from the search window or a file.
-    pub fn set_cover(&mut self, bytes: &[u8]) {
-        let Some(l) = &self.loaded else { return };
+    /// A new cover from the search window, a catalog or a file.
+    pub fn set_cover(&mut self, bytes: &[u8]) -> bool {
+        let Some(l) = &self.loaded else { return false };
         match cover_for(bytes, l.book.cover.as_ref().map(|c| c.media.as_str())) {
             Ok(c) => {
                 self.replaced = Some(c);
                 self.texture = None;
                 self.note = None;
                 self.saved = None;
+                true
             }
-            Err(e) => self.say(e.clone(), e, Tone::Warn),
+            Err(e) => {
+                self.say(e.clone(), e, Tone::Warn);
+                false
+            }
         }
     }
     fn cover_file(&mut self) {
@@ -599,7 +1025,9 @@ impl Editor {
             .pick_file()
         {
             match std::fs::read(&p) {
-                Ok(b) => self.set_cover(&b),
+                Ok(b) => {
+                    self.set_cover(&b);
+                }
                 Err(e) => {
                     let e = e.to_string();
                     self.say(e.clone(), e, Tone::Warn)
@@ -684,6 +1112,58 @@ impl Editor {
                 f.take = offer(&self.form, &f.results[0].meta);
             }
         }
+        // The cover of the result being looked at.
+        let has_cover = !self.cover_bytes().is_empty();
+        let current = if has_cover { self.size } else { None };
+        if let Some(f) = &mut self.find {
+            if let Some(i) = f.pick {
+                let address = f.results[i].cover.clone();
+                if !address.is_empty() && !f.covers.contains_key(&i) {
+                    let (tx, rx) = mpsc::channel();
+                    let ctx = ctx.clone();
+                    thread::spawn(move || {
+                        let _ = tx.send(catalog::cover(&address));
+                        ctx.request_repaint();
+                    });
+                    f.covers.insert(
+                        i,
+                        Offer {
+                            rx: Some(rx),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            for (i, o) in f.covers.iter_mut() {
+                let Some(rx) = &o.rx else { continue };
+                let got = match rx.try_recv() {
+                    Ok(r) => r,
+                    Err(mpsc::TryRecvError::Empty) => continue,
+                    Err(_) => None,
+                };
+                o.rx = None;
+                let Some(im) = got.as_deref().and_then(|b| image::load_from_memory(b).ok()) else {
+                    continue;
+                };
+                let size = [im.width() as usize, im.height() as usize];
+                // Open Library's placeholder and tiny thumbnails are no use.
+                if size[0].max(size[1]) < 300 || current == Some(size) {
+                    continue;
+                }
+                let thumb = im.thumbnail(160, 160).to_rgba8();
+                o.texture = Some(ctx.load_texture(
+                    format!("ebook-found-cover-{i}"),
+                    ColorImage::from_rgba_unmultiplied(
+                        [thumb.width() as usize, thumb.height() as usize],
+                        thumb.as_raw(),
+                    ),
+                    TextureOptions::LINEAR,
+                ));
+                o.size = size;
+                o.tick = better_cover(current, has_cover, size);
+                o.bytes = got.unwrap_or_default();
+            }
+        }
         if let Some(rx) = &self.saving {
             let result = match rx.try_recv() {
                 Ok(r) => r,
@@ -755,11 +1235,24 @@ impl Editor {
         }
     }
     fn apply(&mut self) {
-        let Some(f) = self.find.take() else { return };
+        let Some(mut f) = self.find.take() else {
+            return;
+        };
+        let picture = f
+            .pick
+            .and_then(|i| f.covers.remove(&i))
+            .filter(|o| o.tick && o.texture.is_some())
+            .map(|o| o.bytes);
         let (Some(i), take) = (f.pick, f.take) else {
             return;
         };
         let mut names = vec![];
+        let took_cover = picture.is_some();
+        if let Some(b) = picture {
+            if !self.set_cover(&b) {
+                return;
+            }
+        }
         for (k, value, tick) in take {
             if tick {
                 *self.form.slot(k) = value;
@@ -768,6 +1261,9 @@ impl Editor {
                     self.more = true
                 }
             }
+        }
+        if took_cover {
+            names.push(field_name("cover"));
         }
         let source = if f.results[i].source == "ЛитРес" && !crate::language::ru() {
             "LitRes"
@@ -794,6 +1290,11 @@ impl Editor {
         let mut again = false;
         let mut chosen = None;
         let mut apply = false;
+        let now = if self.cover_bytes().is_empty() {
+            None
+        } else {
+            self.size
+        };
         let Some(f) = &mut self.find else { return };
         ui.add_space(10.);
         ui.horizontal(|ui| {
@@ -895,7 +1396,10 @@ impl Editor {
                 });
             if let Some(i) = f.pick {
                 ui.add_space(10.);
-                if f.take.is_empty() {
+                let offer = f.covers.get_mut(&i);
+                let loading = offer.as_ref().is_some_and(|o| o.rx.is_some());
+                let ready = offer.as_ref().is_some_and(|o| o.texture.is_some());
+                if f.take.is_empty() && !loading && !ready {
                     ui.label(
                         RichText::new(tr!(
                             "Здесь всё уже совпадает с книгой.",
@@ -908,6 +1412,34 @@ impl Editor {
                         RichText::new(tr!("Что подставить", "What to fill in")).font(bold(14.)),
                     );
                     ui.add_space(2.);
+                    if let Some(o) = offer {
+                        ui.horizontal(|ui| {
+                            if let Some(t) = &o.texture {
+                                ui.checkbox(&mut o.tick, field_name("cover"));
+                                let [w, h] = t.size();
+                                let high = 56.;
+                                ui.add(
+                                    Image::new((t.id(), vec2(w as f32 * high / h as f32, high)))
+                                        .corner_radius(4),
+                                );
+                                let [nw, nh] = o.size;
+                                let was = match now {
+                                    Some([cw, ch]) => trf!("сейчас {} × {}", "now {} × {}", cw, ch),
+                                    None => tr!("в книге нет обложки", "the book has none").into(),
+                                };
+                                ui.label(
+                                    RichText::new(format!("{nw} × {nh} · {was}")).color(MUTED),
+                                );
+                            } else {
+                                ui.spinner();
+                                ui.label(
+                                    RichText::new(tr!("Загружаем обложку…", "Loading the cover…"))
+                                        .color(MUTED),
+                                );
+                            }
+                        });
+                        ui.add_space(4.);
+                    }
                     let mut form = self.form.clone();
                     ScrollArea::vertical()
                         .id_salt("ebook-take")
@@ -942,7 +1474,10 @@ impl Editor {
                 ui.horizontal(|ui| {
                     apply = ui
                         .add_enabled(
-                            f.take.iter().any(|t| t.2),
+                            f.take.iter().any(|t| t.2)
+                                || f.covers
+                                    .get(&i)
+                                    .is_some_and(|o| o.tick && o.texture.is_some()),
                             action(tr!("Подставить выбранное", "Fill in selected"), true),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -1127,6 +1662,9 @@ impl Editor {
     }
     /// Right card: the file, facts, warnings and contents, or a place to drop one.
     pub fn book(&mut self, ui: &mut Ui, art: &TextureHandle) {
+        if self.batch.is_some() {
+            return self.batch_panel(ui);
+        }
         let Some(l) = &self.loaded else {
             return self.empty(ui, art);
         };
@@ -1138,6 +1676,7 @@ impl Editor {
         );
         let mut other = false;
         let mut find = false;
+        let mut folder = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr!("Книга", "Book")).font(bold(19.)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1147,6 +1686,17 @@ impl Editor {
                         action(tr!("+ Другая книга", "+ Another book"), false),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked();
+                folder = ui
+                    .add_enabled(
+                        !self.busy(),
+                        action(tr!("Папку в EPUB…", "Folder to EPUB…"), false),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(tr!(
+                        "Сконвертировать все книги из папки",
+                        "Convert every book in a folder"
+                    ))
                     .clicked();
                 if self.find.is_none() {
                     find = ui
@@ -1161,12 +1711,18 @@ impl Editor {
                         ))
                         .clicked();
                 }
-                ui.add(Label::new(RichText::new(&name).color(MUTED)).truncate())
-                    .on_hover_text(path);
+                // The file name only where it fits next to the title.
+                if ui.available_width() > 150. {
+                    ui.add(Label::new(RichText::new(&name).color(MUTED)).truncate())
+                        .on_hover_text(path);
+                }
             });
         });
         if other {
             return self.choose();
+        }
+        if folder {
+            return self.choose_folder();
         }
         if find {
             self.search(ui.ctx());
@@ -1246,15 +1802,21 @@ impl Editor {
                 .into(),
             );
         }
+        let ru = crate::language::ru();
+        for i in &l.issues {
+            if i.kind == "cover" && self.replaced.is_some() {
+                continue;
+            }
+            warnings.push(i.text(ru).to_string());
+        }
         if !warnings.is_empty() {
             ui.add_space(10.);
         }
         for w in warnings {
-            ui.label(RichText::new(w).color(Color32::from_rgb(146, 64, 0)));
+            ui.add(Label::new(RichText::new(w).color(Color32::from_rgb(146, 64, 0))).wrap());
         }
         ui.add_space(10.);
         if l.book.toc.is_empty() {
-            ui.label(RichText::new(tr!("Оглавления нет", "No table of contents")).color(MUTED));
             return;
         }
         ui.label(
@@ -1304,29 +1866,42 @@ impl Editor {
                 vec2(215., (r.height() - 175.).clamp(64., 126.)),
             ),
         );
+        // The line shrinks until it fits the card.
+        let fit = |text: &str, font: &dyn Fn(f32) -> FontId, mut size: f32| {
+            while size > 12.
+                && p.layout_no_wrap(text.into(), font(size), INK).size().x > r.width() - 48.
+            {
+                size -= 1.
+            }
+            font(size)
+        };
+        let title = tr!(
+            "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT и другие",
+            "Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT and more"
+        );
         p.text(
             pos2(c.x, y),
             Align2::CENTER_CENTER,
-            tr!(
-                "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT и другие",
-                "Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT and more"
-            ),
-            serif((r.width() / 16.).clamp(20., 28.)),
+            title,
+            fit(title, &serif, (r.width() / 16.).clamp(20., 28.)),
             INK,
         );
-        p.text(
-            pos2(c.x, y + 29.),
-            Align2::CENTER_CENTER,
+        // The hint wraps to a second line in a narrow window.
+        let mut job = text::LayoutJob::simple(
             tr!(
                 "Правьте данные и обложку; другие форматы превращаются в EPUB. Исходный файл не меняется.",
                 "Edit details and cover; other formats become EPUB. The original file stays unchanged."
-            ),
+            )
+            .into(),
             FontId::proportional(14.),
             MUTED,
+            r.width() - 48.,
         );
+        job.halign = Align::Center;
+        p.galley(pos2(c.x, y + 20.), p.layout_job(job), MUTED);
         let mut b = child(
             ui,
-            Rect::from_center_size(pos2(c.x, y + 76.), vec2(160., 42.)),
+            Rect::from_center_size(pos2(c.x - 105., y + 76.), vec2(160., 42.)),
             "ebook-choose",
         );
         if b.add_sized(
@@ -1337,6 +1912,24 @@ impl Editor {
         .clicked()
         {
             self.choose()
+        }
+        let mut f = child(
+            ui,
+            Rect::from_center_size(pos2(c.x + 95., y + 76.), vec2(200., 42.)),
+            "ebook-folder",
+        );
+        if f.add_sized(
+            [200., 42.],
+            action(tr!("Папку в EPUB…", "Folder to EPUB…"), false),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tr!(
+            "Сконвертировать все книги из папки: FB2, Kindle, DOCX, RTF, TXT и другие",
+            "Convert every book in a folder: FB2, Kindle, DOCX, RTF, TXT and more"
+        ))
+        .clicked()
+        {
+            self.choose_folder()
         }
     }
     /// Height the bottom card needs.
@@ -1565,6 +2158,44 @@ mod tests {
         // A target that cannot be written leaves nothing behind.
         let bad = dir.path().join("missing/new.epub");
         assert!(write(&data, &book, &form.meta(), None, &bad, false).is_err());
+    }
+    #[test]
+    fn catalog_cover() {
+        assert!(better_cover(None, false, [300, 450]));
+        assert!(better_cover(Some([200, 300]), true, [1000, 1500]));
+        assert!(!better_cover(Some([800, 1200]), true, [1000, 1500]));
+        assert!(!better_cover(Some([200, 300]), true, [100, 150]));
+        // A ticked catalog cover is taken with the fields.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("book.epub");
+        std::fs::write(&src, epub::tests::book3()).unwrap();
+        let mut e = Editor::default();
+        e.request_open(src);
+        let mut png = vec![];
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(400, 600))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        e.demo_find();
+        let ctx = Context::default();
+        let f = e.find.as_mut().unwrap();
+        f.covers.insert(
+            0,
+            Offer {
+                texture: Some(ctx.load_texture("t", ColorImage::example(), TextureOptions::LINEAR)),
+                bytes: png,
+                size: [400, 600],
+                tick: true,
+                ..Default::default()
+            },
+        );
+        e.apply();
+        assert!(e.replaced.is_some());
+        assert!(e.list().contains(&"cover"));
+        assert!(
+            e.note.as_ref().unwrap().en.contains("cover"),
+            "{}",
+            e.note.as_ref().unwrap().en
+        );
     }
     #[test]
     fn cover_keeps_the_book_format() {

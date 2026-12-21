@@ -331,6 +331,7 @@
                 <button id="ebookChoose" class="primary">
                   <svg><use href="#plus" /></svg><span data-t="ebookChoose"></span>
                 </button>
+                <button id="ebookFolder" data-t="ebookFolder"></button>
               </div>
               <small>EPUB</small>
             </div>
@@ -341,6 +342,17 @@
                 <summary></summary>
                 <ol></ol>
               </details>
+            </div>
+            <div id="ebookBatch" hidden>
+              <h3 data-t="batchTitle"></h3>
+              <p id="ebookBatchState" role="status"></p>
+              <progress id="ebookBatchBar" max="1" value="0"></progress>
+              <ul id="ebookBatchList"></ul>
+              <div class="row">
+                <button class="primary" id="ebookBatchSave" data-t="batchSave"></button>
+                <button id="ebookBatchStop" data-t="batchStop"></button>
+                <button id="ebookBatchClose" data-t="catalogClose"></button>
+              </div>
             </div>
             <div id="ebookCatalog" hidden>
               <div class="row">
@@ -404,6 +416,13 @@
         type="file"
         id="ebookFile"
         accept=".epub,.kepub,.fb2,.fb3,.zip,.mobi,.azw3,.azw,.prc,.kfx,.docx,.odt,.rtf,.txt,.cbz,application/epub+zip"
+        multiple
+        hidden
+      /><input
+        type="file"
+        id="ebookFolderFiles"
+        multiple
+        webkitdirectory
         hidden
       /><input
         type="file"

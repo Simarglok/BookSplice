@@ -1387,6 +1387,43 @@ textarea {
   margin: 0;
   padding: 0;
 }
+#ebookBatch {
+  display: grid;
+  gap: 8px;
+}
+#ebookBatch progress {
+  width: 100%;
+}
+#ebookBatchList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 46vh;
+  overflow: auto;
+  font-size: 14px;
+}
+#ebookBatchList li {
+  display: block;
+  padding: 3px 0;
+}
+#ebookBatchList li.fail {
+  color: #a33727;
+}
+#ebookBatchList small {
+  display: block;
+  color: #924000;
+  padding-left: 16px;
+}
+#ebookTakeList label.cover span:last-child {
+  white-space: normal;
+}
+#ebookTakeList label img {
+  height: 56px;
+  width: auto;
+  border-radius: 4px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
 #ebookTakeList label span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;

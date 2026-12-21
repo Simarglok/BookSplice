@@ -32,6 +32,9 @@ mod txt;
 #[path = "../src/fb3.rs"]
 #[allow(dead_code)]
 mod fb3;
+#[path = "../src/check.rs"]
+#[allow(dead_code)]
+mod check;
 #[path = "../src/comic.rs"]
 #[allow(dead_code)]
 mod comic;
@@ -142,6 +145,12 @@ pub extern "C" fn open(
             }
             r.extend(b.toc.iter().map(|t| ("toc", format!("{} {}", t.depth, t.title))));
             r.extend(b.damaged.iter().map(|d| ("damaged", d.clone())));
+            // The quick check, in both languages: kind, Russian, English.
+            r.extend(
+                check::check(&data, &b)
+                    .into_iter()
+                    .map(|i| ("issue", format!("{}\x1d{}\x1d{}", i.kind, i.ru, i.en))),
+            );
             st.out = records(&r);
             st.book = Some(b);
             st.data = data;

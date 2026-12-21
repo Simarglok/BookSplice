@@ -96,17 +96,23 @@ try {
   await p.route("https://openlibrary.org/**", (r) => {
     const u = r.request().url();
     asked.push(u);
-    const ed = (title, isbn, publisher) => ({
+    const ed = (title, isbn, publisher, cover) => ({
       key: "/works/OL1W",
       title,
       author_name: ["Anna Smith"],
       subject: ["Fantasy", "nyt:x"],
-      editions: { docs: [{ key: "/books/OL1M", title, language: ["eng"], publisher: [publisher], publish_date: ["March 4, 2014"], isbn: [isbn] }] },
+      editions: { docs: [{ key: "/books/OL1M", title, language: ["eng"], publisher: [publisher], publish_date: ["March 4, 2014"], isbn: [isbn], cover_i: cover }] },
     });
     const body = u.includes("/works/")
       ? { description: { value: "A long story.\r\n\r\n----------\r\nSee also" } }
-      : { docs: [ed("Old Title", "9780765326362", "Tor"), ed("Old title, part two", "9781938570308", "Other")] };
+      : { docs: [ed("Old Title", "9780765326362", "Tor", 42), ed("Old title, part two", "9781938570308", "Other")] };
     r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+  });
+  // The edition's cover comes from Open Library's cover host.
+  const coverAsked = [];
+  await p.route("https://covers.openlibrary.org/**", (r) => {
+    coverAsked.push(r.request().url());
+    r.fulfill({ contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: fs.readFileSync("../icon.png") });
   });
   await p.click("#ebookFind");
   await p.waitForSelector("#ebookFound button", { timeout: 5000 }).catch(async (e) => {
@@ -117,8 +123,12 @@ try {
   assert.ok(!(await p.isVisible("#ebookInfo")));
   assert.match(asked[0], /title=Old\+title&author=Anna\+Smith&lang=eng/);
   await p.locator("#ebookFound button").first().click();
+  await p.waitForSelector("#ebookTakeList label img");
+  assert.deepEqual(coverAsked, ["https://covers.openlibrary.org/b/id/42-L.jpg?default=false"]);
+  assert.match(await p.innerText("#ebookTakeList label:first-child"), /512 × 512/);
   const take = await p.$$eval("#ebookTakeList label", (ls) => ls.map((l) => [l.children[1].textContent, l.children[0].checked]));
   assert.deepEqual(take, [
+    ["обложка", true],
     ["издательство", true],
     ["дата издания", true],
     ["ISBN", true],
@@ -128,13 +138,14 @@ try {
   ]);
   if (shots) await p.screenshot({ path: shots + "/ebook-find" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
   await p.click("#ebookApply");
+  await p.waitForFunction(() => /Подставлено/.test(document.querySelector("#ebookNotice").textContent));
   assert.equal(await p.inputValue("#eTitle"), "Old title");
   assert.equal(await p.inputValue("#ePublisher"), "Tor");
   assert.equal(await p.inputValue("#eDate"), "2014-03-04");
   assert.equal(await p.inputValue("#eDescription"), "A long story.");
-  assert.match(await p.innerText("#ebookNotice"), /Подставлено из Open Library: издательство, дата издания, ISBN, аннотация, жанры/);
+  assert.match(await p.innerText("#ebookNotice"), /Подставлено из Open Library: обложка, издательство, дата издания, ISBN, аннотация, жанры/);
   assert.ok(await p.isVisible("#ebookInfo"));
-  assert.match(await p.innerText("#ebookChanges"), /издательство, дата издания, ISBN, аннотация, жанры/);
+  assert.match(await p.innerText("#ebookChanges"), /издательство, дата издания, ISBN, аннотация, жанры, обложка/);
   if (shots) await p.screenshot({ path: shots + "/ebook-filled" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
   // Nothing found offers another search.
   await p.unroute("https://openlibrary.org/**");
@@ -195,6 +206,25 @@ try {
   const locked = mobi({ title: "x", author: "y", html: "<p>x</p>", encryption: 2 });
   await p.setInputFiles("#ebookFile", { name: "locked.azw", mimeType: "application/octet-stream", buffer: Buffer.from(locked) });
   await p.waitForFunction(() => /DRM/.test(document.querySelector("#ebookNotice").textContent));
+  // Several books at once: converted, checked and saved as one ZIP.
+  await p.setInputFiles("#ebookFile", [
+    { name: "forest.fb2", mimeType: "application/octet-stream", buffer: Buffer.from(fb2) },
+    { name: "Ольга Иванова - Тихий дом.txt", mimeType: "text/plain", buffer: txt },
+    { name: "locked.azw", mimeType: "application/octet-stream", buffer: Buffer.from(locked) },
+  ]);
+  await p.waitForFunction(() => /Сконвертировано 2, не удалось 1/.test(document.querySelector("#ebookBatchState").textContent));
+  const rows = await p.$$eval("#ebookBatchList li", (ls) => ls.map((l) => l.className + " " + l.textContent));
+  assert.match(rows[0], /^fail locked\.azw — .*DRM/);
+  assert.ok(rows.some((r) => /forest\.fb2 → forest\.epub \(FB2\)Нет обложки/.test(r)), rows.join("\n"));
+  assert.ok(await p.isHidden("#ebookDrop"));
+  if (shots) await p.screenshot({ path: shots + "/ebook-batch" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  const [zDownload] = await Promise.all([p.waitForEvent("download"), p.click("#ebookBatchSave")]);
+  assert.equal(zDownload.suggestedFilename(), "BookSplice EPUB.zip");
+  const z = fs.readFileSync(await zDownload.path());
+  assert.equal(z.readUInt32LE(0), 0x04034b50);
+  assert.ok(z.includes(Buffer.from("forest.epub")) && z.includes(Buffer.from("Отчёт BookSplice.txt")));
+  await p.click("#ebookBatchClose");
+  assert.ok(await p.isVisible("#ebookDrop"));
   // The audiobook tab is untouched.
   await p.click("#tabAudio");
   assert.equal(await p.isVisible("#drop"), true);

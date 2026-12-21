@@ -44,6 +44,7 @@ struct Ebook {
     meta: epub::Meta,
     cover: Option<(Vec<u8>, String)>,
     saved: Option<PathBuf>,
+    issues: Vec<crate::check::Issue>,
 }
 #[derive(Default)]
 pub struct Server {
@@ -178,6 +179,7 @@ impl Server {
                 Ok(status(e))
             }
             "scan_ebooks" => scan_ebooks(a),
+            "convert_ebooks" => convert_ebooks(a),
             "open_ebook" => self.open_ebook(a),
             "get_ebook" => Ok(ebook_summary(self.ebook(a)?)),
             "find_ebook_details" => find_ebook_details(self.ebook(a)?, a),
@@ -232,6 +234,7 @@ impl Server {
         self.next += 1;
         let id = format!("e{}", self.next);
         let meta = book.meta.clone();
+        let issues = crate::check::check(&data, &book);
         self.ebooks.insert(
             id.clone(),
             Ebook {
@@ -242,6 +245,7 @@ impl Server {
                 meta,
                 cover: None,
                 saved: None,
+                issues,
             },
         );
         let mut v = ebook_summary(&self.ebooks[&id]);
@@ -345,6 +349,13 @@ impl Server {
             let bytes = crate::covers::image_bytes(id)
                 .ok_or("Could not download that Open Library cover")?;
             Some(crate::ebook::cover_for(&bytes, media.as_deref())?)
+        } else if let Some(u) = text(&a["cover_url"]).filter(|s| !s.is_empty()) {
+            let bytes = crate::catalog::cover(u)
+                .ok_or("Could not download that cover; use a cover_url from find_ebook_details")?;
+            Some(crate::ebook::cover_for(
+                &checked_cover(bytes)?,
+                media.as_deref(),
+            )?)
         } else {
             None
         };
@@ -635,8 +646,11 @@ fn ebook_summary(e: &Ebook) -> Value {
     if size.is_some_and(|(w, h)| w.max(h) < 600) {
         warnings.push("The cover is smaller than 600 pixels".into())
     }
-    if size.is_none() && e.cover.is_none() && cover.is_empty() {
-        warnings.push("No cover".into())
+    // The quick check: XML, missing files, broken links, contents, cover.
+    for i in &e.issues {
+        if i.kind != "cover" || e.cover.is_none() {
+            warnings.push(i.en.clone())
+        }
     }
     if !e.book.damaged.is_empty() {
         warnings.push(format!(
@@ -738,6 +752,80 @@ fn scan_ebooks(a: &Value) -> Result<Value, String> {
     let books: Vec<Value> = slots.into_iter().map(|m| m.into_inner().unwrap()).collect();
     Ok(json!({"root": root, "ebooks": books, "count": books.len(), "truncated": truncated}))
 }
+// Books in other formats to EPUB files, a slice of them per call.
+fn convert_ebooks(a: &Value) -> Result<Value, String> {
+    let paths: Vec<PathBuf> = a["paths"]
+        .as_array()
+        .ok_or("paths is required")?
+        .iter()
+        .map(|p| p.as_str().map(PathBuf::from).ok_or("paths must be strings"))
+        .collect::<Result<_, _>>()?;
+    if paths.is_empty() || paths.iter().any(|p| !p.is_absolute() || !p.exists()) {
+        return fail("paths must be absolute paths of existing folders or book files");
+    }
+    let dest = match text(&a["output_dir"]).filter(|s| !s.is_empty()) {
+        Some(d) => {
+            let d = PathBuf::from(d);
+            if !d.is_absolute() || d.parent().is_none_or(|p| !p.is_dir()) {
+                return fail("output_dir must be an absolute path whose parent folder exists");
+            }
+            Some(d)
+        }
+        None => None,
+    };
+    let start = a["start"].as_u64().unwrap_or(0) as usize;
+    let limit = a["limit"].as_u64().unwrap_or(100).clamp(1, 1000) as usize;
+    let (found, cut) = crate::batch::collect(&paths);
+    let jobs = crate::batch::plan(&found, dest.as_deref());
+    let slice = jobs
+        .get(start.min(jobs.len())..(start + limit).min(jobs.len()))
+        .unwrap_or(&[]);
+    let results = crate::batch::slots(slice.len());
+    crate::batch::run(slice, &AtomicBool::new(false), &|i, o| {
+        results.lock().unwrap()[i] = Some(o)
+    });
+    let results = results.into_inner().unwrap();
+    let (converted, skipped, failed) = crate::batch::counts(&results);
+    let list: Vec<Value> = slice
+        .iter()
+        .zip(&results)
+        .map(|(j, r)| {
+            let mut v = json!({"source": j.source, "output": j.out});
+            match r {
+                Some(crate::batch::Outcome::Done(from, issues)) => {
+                    v["status"] = json!("converted");
+                    v["from"] = json!(from);
+                    v["warnings"] = json!(issues.iter().map(|i| &i.en).collect::<Vec<_>>());
+                }
+                Some(crate::batch::Outcome::Exists) => {
+                    v["status"] = json!("skipped");
+                    v["reason"] = json!("A file with the output name already exists");
+                }
+                Some(crate::batch::Outcome::Failed(_, en)) => {
+                    v["status"] = json!("failed");
+                    v["error"] = json!(en);
+                }
+                None => v["status"] = json!("not started"),
+            }
+            v
+        })
+        .collect();
+    let next = start + slice.len();
+    let mut out = json!({
+        "books_found": jobs.len(),
+        "start": start,
+        "converted": converted,
+        "skipped": skipped,
+        "failed": failed,
+        "results": list,
+        "truncated": cut,
+    });
+    if next < jobs.len() {
+        out["next_start"] = json!(next);
+        out["hint"] = json!("Call convert_ebooks again with the same paths and output_dir and start = next_start for the rest.");
+    }
+    Ok(out)
+}
 fn describe_ebook(p: &Path) -> Value {
     let format = ebook_format(p).unwrap_or("");
     let len = p.metadata().map_or(0, |m| m.len());
@@ -808,8 +896,14 @@ fn find_ebook_details(e: &Ebook, a: &Value) -> Result<Value, String> {
     let found = crate::catalog::search(&q)
         .ok_or("Open Library and LitRes did not answer. Try again later.")?;
     Ok(json!({
-        "results": found.iter().map(|f| json!({"source": f.source, "link": f.link, "metadata": meta_json(&f.meta)})).collect::<Vec<_>>(),
-        "hint": "Results are suggestions for this edition or a similar one. Copy only the fields you trust into update_ebook; check ISBN and series against the book itself."
+        "results": found.iter().map(|f| {
+            let mut r = json!({"source": f.source, "link": f.link, "metadata": meta_json(&f.meta)});
+            if !f.cover.is_empty() {
+                r["cover_url"] = json!(f.cover);
+            }
+            r
+        }).collect::<Vec<_>>(),
+        "hint": "Results are suggestions for this edition or a similar one. Copy only the fields you trust into update_ebook; check ISBN and series against the book itself. A cover_url can go to update_ebook when the book has no cover or a small one."
     }))
 }
 
@@ -1164,6 +1258,15 @@ fn tools() -> Value {
             "root": {"type": "string", "description": "Absolute path of the library folder"},
             "max_depth": {"type": "integer", "minimum": 0, "maximum": 12, "description": "Folder levels to descend, default 6"}},
           "required": ["root"]}},
+        {"name": "convert_ebooks", "title": "Convert ebooks to EPUB",
+         "description": "Convert every FB2, zipped FB2, FB3, MOBI, AZW3, AZW or KFX without DRM, DOCX, ODT, RTF, TXT and CBZ file in the given folders (with subfolders) and files to EPUB 3. Each EPUB is written next to its book as name.epub, or under output_dir with the same subfolders. Source files are never changed and existing files are never overwritten: a book whose EPUB name is taken is skipped, so calling again continues where it stopped. Every new EPUB is read back and checked (XML, missing files, broken links, contents, cover). Books are converted up to `limit` per call; use next_start for the rest. Returns each book's status, output path, warnings or error (DRM, damaged file).",
+         "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
+         "inputSchema": {"type": "object", "properties": {
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of folders or book files"},
+            "output_dir": {"type": "string", "description": "Absolute path of a folder for the EPUB files; created if missing. Omit to write next to each book"},
+            "start": {"type": "integer", "minimum": 0, "description": "Index of the first book to convert, from next_start"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Books to convert in this call, default 100"}},
+          "required": ["paths"]}},
         {"name": "open_ebook", "title": "Open an ebook",
          "description": "Read an EPUB, or convert another format to EPUB 3 in memory: FB2, zipped FB2, FB3, MOBI, AZW3 or KFX without DRM, DOCX, ODT, RTF, TXT or CBZ. Returns ebook_id, metadata, cover size, table of contents and warnings. The file is not changed.",
          "annotations": {"readOnlyHint": true},
@@ -1173,7 +1276,7 @@ fn tools() -> Value {
         {"name": "get_ebook", "title": "Show an ebook", "description": "Current metadata to be saved, what changed, cover, contents and warnings of an open ebook.",
          "annotations": {"readOnlyHint": true}, "inputSchema": ebook_only},
         {"name": "find_ebook_details", "title": "Find ebook details",
-         "description": "Search Open Library and, for Russian books, LitRes by ISBN or by title and author. Returns editions with title, authors, series and number, language, publisher, date, ISBN, genres and description. Suggestions only; nothing is changed.",
+         "description": "Search Open Library and, for Russian books, LitRes by ISBN or by title and author. Returns editions with title, authors, series and number, language, publisher, date, ISBN, genres, description and a cover_url when the catalog has a cover. Suggestions only; nothing is changed.",
          "annotations": {"readOnlyHint": true, "openWorldHint": true},
          "inputSchema": {"type": "object", "properties": {
             "ebook_id": ebook_id,
@@ -1198,6 +1301,7 @@ fn tools() -> Value {
             "description": {"type": "string", "description": "Plain text; paragraphs separated by blank lines"},
             "cover_path": {"type": "string", "description": "Absolute path of a JPEG or PNG; converted to the format of the book's cover"},
             "cover_openlibrary_id": {"type": "integer", "description": "Cover id from find_covers"},
+            "cover_url": {"type": "string", "description": "cover_url of a find_ebook_details result (Open Library or LitRes)"},
             "restore_cover": {"type": "boolean", "description": "Drop a new cover and keep the book's own"}},
           "required": ["ebook_id"]}},
         {"name": "save_ebook", "title": "Save ebook",
@@ -1231,7 +1335,7 @@ fn protocol_and_errors() {
         .message(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
         .is_none());
     let list = call(&mut s, 2, "tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 17);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 18);
     let bad = call(
         &mut s,
         3,
@@ -1470,4 +1574,48 @@ fn ebooks_scan_edit_and_save() {
         json!(id)
     );
     assert!(tool(&mut s, "get_ebook", json!({"ebook_id": id})).1);
+}
+#[test]
+fn converts_ebooks_in_bulk() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("lib");
+    std::fs::create_dir_all(lib.join("b")).unwrap();
+    let fb2 = crate::fb2::tests::cp1251_encode(crate::fb2::tests::SAMPLE);
+    std::fs::write(lib.join("b/two.fb2"), &fb2).unwrap();
+    std::fs::write(lib.join("b/three.mobi"), crate::mobi::tests::kf6_sample(0)).unwrap();
+    std::fs::write(lib.join("b/locked.azw"), crate::mobi::tests::kf6_sample(2)).unwrap();
+    std::fs::write(lib.join("one.epub"), epub::tests::book3()).unwrap();
+    let out = dir.path().join("out");
+    let mut s = Server::default();
+    let args = json!({"paths": [lib], "output_dir": out, "limit": 2});
+    let (v, err) = tool(&mut s, "convert_ebooks", args.clone());
+    assert!(!err, "{v}");
+    assert_eq!(v["books_found"], 3);
+    assert_eq!(v["next_start"], 2);
+    let status: Vec<_> = v["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["status"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(status, ["failed", "converted"]);
+    assert!(v["results"][0]["error"].as_str().unwrap().contains("DRM"));
+    let mut rest = args.clone();
+    rest["start"] = json!(2);
+    let (v, _) = tool(&mut s, "convert_ebooks", rest);
+    assert_eq!(v["results"][0]["status"], "converted");
+    assert!(v.get("next_start").is_none());
+    assert!(out.join("b/two.epub").is_file() && out.join("b/three.epub").is_file());
+    // Again: nothing is overwritten.
+    let (v, _) = tool(
+        &mut s,
+        "convert_ebooks",
+        json!({"paths": [lib], "output_dir": out}),
+    );
+    assert_eq!(
+        (v["converted"].clone(), v["skipped"].clone()),
+        (json!(0), json!(2))
+    );
+    let (_, err) = tool(&mut s, "convert_ebooks", json!({"paths": ["relative"]}));
+    assert!(err);
 }

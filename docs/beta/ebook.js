@@ -3,6 +3,7 @@
 // epub.wasm (src/epub.rs) on this device.
 import { load, open, cover as coverBytes, save, FIELDS } from "./epub.js";
 import { search, isbnOk } from "./catalog.js";
+import { books as bookFiles, convert as convertAll, zip, report } from "./batch.js";
 
 const $ = (id) => document.getElementById(id);
 const say = (en, ru) => (document.documentElement.lang === "ru" ? ru : en);
@@ -96,6 +97,32 @@ const megabytes = (n) =>
     : (n / 1048576).toLocaleString(document.documentElement.lang, {
         maximumFractionDigits: 1,
       }) + say(" MB", " МБ");
+
+// A catalog cover, only from Open Library and its Internet Archive storage.
+async function catalogCover(url) {
+  const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
+  if (!r.ok) throw Error("HTTP " + r.status);
+  const { protocol, hostname, port } = new URL(r.url);
+  if (
+    protocol !== "https:" ||
+    port ||
+    !(hostname === "covers.openlibrary.org" || hostname === "archive.org" || hostname.endsWith(".archive.org"))
+  )
+    throw Error("Unexpected cover origin");
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  if (!sniff(bytes) || bytes.length > 12 * 1048576) throw Error("Not a picture");
+  const bitmap = await createImageBitmap(new Blob([bytes]));
+  const size = [bitmap.width, bitmap.height];
+  bitmap.close?.();
+  return { bytes, size };
+}
+// Whether a catalog cover replaces the book's one by default: the book has
+// none, or a small one and the catalog's is larger.
+export function betterCover(now, size) {
+  const side = (s) => Math.max(s[0], s[1]);
+  if (!now) return true;
+  return side(now) < 600 && side(size) > side(now);
+}
 
 export function ebooks({ gallery }) {
   let book = null, // what the file says
@@ -198,12 +225,46 @@ export function ebooks({ gallery }) {
     $("ebookLink").href = results[pick].link;
     const form = raw();
     const list = $("ebookTakeList");
-    if (!find.take.length) {
+    const pic = find.covers[pick];
+    const coverRow = () => {
+      const l = document.createElement("label"),
+        c = document.createElement("input"),
+        n = document.createElement("span"),
+        v = document.createElement("span");
+      l.className = "cover";
+      n.textContent = say("cover", "обложка");
+      if (pic.busy) {
+        c.type = "checkbox";
+        c.disabled = true;
+        v.textContent = say("Loading the cover…", "Загружаем обложку…");
+      } else {
+        c.type = "checkbox";
+        c.checked = pic.tick;
+        c.onchange = () => {
+          pic.tick = c.checked;
+          $("ebookApply").disabled = !canApply();
+        };
+        const img = document.createElement("img");
+        img.src = pic.url;
+        img.alt = "";
+        const now = coverSize();
+        v.append(
+          img,
+          `${pic.size[0]} × ${pic.size[1]} · ` +
+            (now ? say(`now ${now[0]} × ${now[1]}`, `сейчас ${now[0]} × ${now[1]}`) : say("the book has none", "в книге нет обложки")),
+        );
+      }
+      l.append(c, n, v);
+      return l;
+    };
+    const showCover = pic && (pic.busy || pic.bytes);
+    if (!find.take.length && !showCover) {
       const p = document.createElement("p");
       p.textContent = say("Everything here already matches the book.", "Здесь всё уже совпадает с книгой.");
       list.replaceChildren(p);
     } else
       list.replaceChildren(
+        ...(showCover ? [coverRow()] : []),
         ...find.take.map((t) => {
           const l = document.createElement("label"),
             c = document.createElement("input"),
@@ -213,7 +274,7 @@ export function ebooks({ gallery }) {
           c.checked = t.tick;
           c.onchange = () => {
             t.tick = c.checked;
-            $("ebookApply").disabled = !find.take.some((x) => x.tick);
+            $("ebookApply").disabled = !canApply();
           };
           n.textContent = label(t.k);
           v.textContent = t.value.replace(/\n+/g, " ");
@@ -223,17 +284,43 @@ export function ebooks({ gallery }) {
           return l;
         }),
       );
-    $("ebookApply").disabled = !find.take.some((x) => x.tick);
+    $("ebookApply").disabled = !canApply();
+  }
+  const canApply = () =>
+    find.take.some((x) => x.tick) || !!(find.covers[find.pick]?.tick && find.covers[find.pick]?.bytes);
+  // The size of the cover the book shows now, or null.
+  function coverSize() {
+    const img = $("ebookPreview");
+    return (replaced || current?.length) && img.naturalWidth && !img.hidden
+      ? [img.naturalWidth, img.naturalHeight]
+      : null;
   }
   function choose(i) {
     find.pick = i;
     find.take = offer(raw(), find.results[i].meta);
+    const url = find.results[i].cover;
+    if (url && !find.covers[i]) {
+      const mine = find;
+      const pic = (find.covers[i] = { busy: true });
+      catalogCover(url)
+        .then(({ bytes, size }) => {
+          const now = coverSize();
+          // A tiny picture or the same one as the book's is not offered.
+          if (Math.max(...size) < 300 || (now && now[0] === size[0] && now[1] === size[1])) return;
+          Object.assign(pic, { bytes, size, url: URL.createObjectURL(new Blob([bytes])), tick: betterCover(now, size) });
+        })
+        .catch(() => {})
+        .finally(() => {
+          pic.busy = false;
+          if (find === mine) renderFind();
+        });
+    }
     renderFind();
   }
   async function lookup() {
     if (!book) return;
     const m = form();
-    const mine = (find = { busy: true, failed: false, results: [], pick: null, take: [] });
+    const mine = (find = { busy: true, failed: false, results: [], pick: null, take: [], covers: {} });
     renderFind();
     try {
       mine.results = await search({ title: m.title, author: m.authors[0] || "", isbn: m.isbn, language: m.language });
@@ -245,7 +332,7 @@ export function ebooks({ gallery }) {
     if (mine.results.length === 1) return choose(0);
     renderFind();
   }
-  function apply() {
+  async function apply() {
     const f = find;
     if (!f || f.pick == null) return;
     const names = [];
@@ -256,6 +343,13 @@ export function ebooks({ gallery }) {
         if (!["title", "authors", "series", "series_index"].includes(t.k)) $("eMore").open = true;
       }
     find = null;
+    render();
+    // The cover last: it may need converting to the book's format.
+    const pic = f.covers[f.pick];
+    if (pic?.tick && pic.bytes) {
+      if (!(await setCover(pic.bytes))) return;
+      names.unshift(say("cover", "обложка"));
+    }
     note(
       say("Filled in from Open Library: ", "Подставлено из Open Library: ") +
         names.join(", ") +
@@ -264,7 +358,121 @@ export function ebooks({ gallery }) {
     );
     render();
   }
+  // Many books to EPUB: { busy, done, total, items, stop }.
+  let batch = null;
+  async function runBatch(files) {
+    if (saving || loading || batch?.busy) return;
+    const list = bookFiles(files);
+    if (!list.length) {
+      note(
+        say(
+          "There are no books to convert here: FB2, Kindle, DOCX, RTF, TXT and others. EPUB needs no converting.",
+          "Здесь нет книг для конвертации: FB2, Kindle, DOCX, RTF, TXT и других. EPUB конвертировать не нужно.",
+        ),
+        "warn",
+      );
+      return;
+    }
+    // epub.wasm holds one book, so the open one is closed first.
+    if (book && !reset()) return;
+    const ru = document.documentElement.lang === "ru";
+    const mine = (batch = { busy: true, done: 0, total: list.length, items: [], stop: false, ru });
+    renderBatch();
+    try {
+      await ready;
+      mine.items = await convertAll(list, {
+        open,
+        save,
+        ru,
+        stopped: () => mine.stop,
+        progress: async (done) => {
+          mine.done = done;
+          renderBatch();
+          await new Promise((r) => setTimeout(r, 0));
+        },
+      });
+    } catch (e) {
+      note(say("Could not convert: ", "Не удалось сконвертировать: ") + (e.message || e), "warn");
+    }
+    mine.busy = false;
+    renderBatch();
+  }
+  function renderBatch() {
+    const b = batch;
+    $("ebookBatch").hidden = !b;
+    if (!b) return;
+    $("ebookDrop").hidden = true;
+    $("ebookInfo").hidden = true;
+    $("ebookCatalog").hidden = true;
+    $("ebookFind").hidden = true;
+    const done = b.items.filter((x) => x.bytes).length,
+      failed = b.items.length - done;
+    $("ebookBatchState").textContent = b.busy
+      ? say(`Converting… ${b.done} of ${b.total}`, `Конвертируем… ${b.done} из ${b.total}`)
+      : (b.items.length < b.total
+          ? say(`Stopped: ${b.items.length} of ${b.total} done. `, `Остановлено: обработано ${b.items.length} из ${b.total}. `)
+          : "") + say(`Converted ${done}, failed ${failed}`, `Сконвертировано ${done}, не удалось ${failed}`);
+    $("ebookBatchBar").hidden = !b.busy;
+    $("ebookBatchBar").value = b.total ? b.done / b.total : 0;
+    // Failures first, then books with notes, then the rest.
+    const order = [...b.items].sort(
+      (x, y) => (x.bytes ? (x.issues.length ? 1 : 2) : 0) - (y.bytes ? (y.issues.length ? 1 : 2) : 0),
+    );
+    $("ebookBatchList").replaceChildren(
+      ...order.map((x) => {
+        const li = document.createElement("li");
+        const name = x.source.split("/").pop();
+        if (!x.bytes) {
+          li.className = "fail";
+          li.textContent = `${name} — ${x.error}`;
+        } else {
+          li.textContent = `${name} → ${x.out.split("/").pop()} (${x.from})`;
+          for (const i of x.issues) {
+            const s = document.createElement("small");
+            s.textContent = say(i.en, i.ru);
+            li.append(s);
+          }
+        }
+        return li;
+      }),
+    );
+    $("ebookBatchSave").hidden = b.busy || !done;
+    $("ebookBatchStop").hidden = !b.busy;
+    $("ebookBatchClose").hidden = b.busy;
+  }
+  async function saveBatch() {
+    const b = batch;
+    if (!b || b.busy) return;
+    const files = b.items.filter((x) => x.bytes).map((x) => [x.out, x.bytes]);
+    files.push([say("BookSplice report.txt", "Отчёт BookSplice.txt"), new TextEncoder().encode(report(b.items, b.ru))]);
+    const blob = new Blob([zip(files)], { type: "application/zip" });
+    const suggested = "BookSplice EPUB.zip";
+    try {
+      if (window.showSaveFilePicker) {
+        const handle = await showSaveFilePicker({
+          suggestedName: suggested,
+          types: [{ description: "ZIP", accept: { "application/zip": [".zip"] } }],
+        });
+        const w = await handle.createWritable();
+        await w.write(blob);
+        await w.close();
+        note(say("Saved: ", "Сохранено: ") + handle.name, "ok");
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = suggested;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        note(say("Saved to Downloads: ", "Сохранено в Загрузки: ") + suggested, "ok");
+      }
+    } catch (e) {
+      if (e?.name !== "AbortError") note(say("Could not save: ", "Не удалось сохранить: ") + (e.message || e), "warn");
+    }
+  }
   function render() {
+    if (batch) return renderBatch();
     const has = !!book;
     $("ebookDrop").hidden = has || loading;
     $("ebookInfo").hidden = !has;
@@ -332,6 +540,9 @@ export function ebooks({ gallery }) {
       warnings.push(say("The ISBN checksum does not match. Check the number.", "Контрольная цифра ISBN не сходится. Проверьте номер."));
     if (img.naturalWidth && !img.hidden && Math.max(img.naturalWidth, img.naturalHeight) < 600)
       warnings.push(say("The cover is small; readers may show it blurred.", "Обложка маленькая, в читалках она может выглядеть размытой."));
+    // The quick check of the EPUB: XML, missing files, links, contents, cover.
+    for (const i of book.issues || [])
+      if (i.kind !== "cover" || !replaced) warnings.push(say(i.en, i.ru));
     $("ebookWarnings").replaceChildren(
       ...warnings.map((w) => {
         const p = document.createElement("p");
@@ -356,7 +567,11 @@ export function ebooks({ gallery }) {
     );
   }
   async function take(file) {
-    if (saving || loading) return;
+    if (saving || loading || batch?.busy) return;
+    if (batch) {
+      batch = null;
+      $("ebookBatch").hidden = true;
+    }
     if (unsaved() && !confirm(say("Discard the changes to this book?", "Отменить правки этой книги?")))
       return;
     loading = true;
@@ -476,9 +691,26 @@ export function ebooks({ gallery }) {
   for (const id of Object.values(INPUTS)) $(id).addEventListener("input", render);
   $("ebookChoose").onclick = $("ebookOpen").onclick = () => $("ebookFile").click();
   $("ebookFile").onchange = (e) => {
-    const f = e.target.files[0];
+    const all = [...e.target.files];
     e.target.value = "";
-    if (f) take(f);
+    if (all.length > 1) runBatch(all);
+    else if (all[0]) take(all[0]);
+  };
+  // Choosing a folder needs a desktop browser.
+  $("ebookFolder").hidden = !("webkitdirectory" in document.createElement("input")) || matchMedia("(pointer: coarse)").matches;
+  $("ebookFolder").onclick = () => $("ebookFolderFiles").click();
+  $("ebookFolderFiles").onchange = (e) => {
+    const all = [...e.target.files];
+    e.target.value = "";
+    if (all.length) runBatch(all);
+  };
+  $("ebookBatchSave").onclick = saveBatch;
+  $("ebookBatchStop").onclick = () => batch && (batch.stop = true);
+  $("ebookBatchClose").onclick = () => {
+    batch = null;
+    $("ebookBatch").hidden = true;
+    note("");
+    render();
   };
   $("ebookCover").onclick = () => book && $("ebookImage").click();
   $("ebookImage").onchange = async (e) => {
@@ -512,8 +744,9 @@ export function ebooks({ gallery }) {
   render();
   return {
     take,
+    batch: runBatch,
     reset,
     render,
-    dirty: () => saving || loading || changed().length > 0,
+    dirty: () => saving || loading || !!batch?.busy || changed().length > 0,
   };
 }

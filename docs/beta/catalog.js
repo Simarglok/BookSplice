@@ -72,10 +72,12 @@ export function olFound(doc) {
   const title = tidy(e.title) || tidy(doc.title);
   if (!title) return null;
   const first = (k) => strs(e[k])[0] || "";
+  const id = [e.cover_i, doc.cover_i].find((x) => Number.isSafeInteger(x) && x > 0);
   return {
     source: "Open Library",
     link: "https://openlibrary.org" + (e.key || doc.key),
     work: doc.key,
+    cover: id ? "https://covers.openlibrary.org/b/id/" + id + "-L.jpg?default=false" : "",
     meta: {
       title,
       authors: strs(doc.author_name),
@@ -106,7 +108,7 @@ async function openLibrary(q, fetcher) {
   const u = new URL("https://openlibrary.org/search.json");
   u.searchParams.set(
     "fields",
-    "key,title,author_name,subject,editions,editions.key,editions.title,editions.publisher,editions.isbn,editions.publish_date,editions.language",
+    "key,title,author_name,subject,cover_i,editions,editions.key,editions.title,editions.publisher,editions.isbn,editions.publish_date,editions.language,editions.cover_i",
   );
   u.searchParams.set("limit", "5");
   if (q.isbn) u.searchParams.set("q", "isbn:" + q.isbn);

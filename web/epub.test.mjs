@@ -49,6 +49,10 @@ test("converts an FB2 to an EPUB through WebAssembly", async () => {
   assert.equal(b.series_index, "2");
   assert.deepEqual(b.toc, [{ depth: 0, title: "Глава 1" }]);
   assert.ok(b.size > 1000);
+  // The quick check finds only the missing cover, in both languages.
+  assert.deepEqual(b.issues.map((i) => i.kind), ["cover"]);
+  assert.match(b.issues[0].ru, /Нет обложки/);
+  assert.match(b.issues[0].en, /No cover/);
   const out = save({ ...b, title: "Новое" });
   const again = open(out);
   assert.equal(again.title, "Новое");

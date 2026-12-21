@@ -9,6 +9,8 @@ pub struct Found {
     pub source: &'static str,
     pub link: String,
     pub meta: Meta,
+    /// The address of the edition's cover picture, or nothing.
+    pub cover: String,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Query {
@@ -272,14 +274,22 @@ pub fn ol_found(doc: &Value) -> Option<Found> {
         Some(e) => format!("https://openlibrary.org{e}"),
         None => format!("https://openlibrary.org{key}"),
     };
+    let cover = edition["cover_i"]
+        .as_u64()
+        .or(doc["cover_i"].as_u64())
+        .filter(|id| *id > 0)
+        .map_or(String::new(), |id| {
+            format!("https://covers.openlibrary.org/b/id/{id}-L.jpg?default=false")
+        });
     Some(Found {
         source: "Open Library",
         link,
         meta,
+        cover,
     })
 }
 fn open_library(q: &Query) -> Option<Vec<(Found, String)>> {
-    let fields = "key,title,author_name,subject,editions,editions.key,editions.title,editions.publisher,editions.isbn,editions.publish_date,editions.language";
+    let fields = "key,title,author_name,subject,cover_i,editions,editions.key,editions.title,editions.publisher,editions.isbn,editions.publish_date,editions.language,editions.cover_i";
     let code = crate::covers::code(&q.language);
     let mut params = vec![("fields", fields), ("limit", "5")];
     let isbn_q;
@@ -376,10 +386,19 @@ pub fn litres_found(d: &Value) -> Option<Found> {
         ),
     };
     let link = format!("https://www.litres.ru{}", d["url"].as_str().unwrap_or("/"));
+    // The largest size LitRes serves: up to 1500 pixels high.
+    let cover = d["cover_url"]
+        .as_str()
+        .filter(|c| c.starts_with('/') && !c.starts_with("//"))
+        .map_or(String::new(), |c| {
+            let c = c.replacen("/pub/c/cover/", "/pub/c/cover_max1500/", 1);
+            format!("https://cdn.litres.ru{c}")
+        });
     Some(Found {
         source: "ЛитРес",
         link,
         meta,
+        cover,
     })
 }
 fn litres_ids(text: &str) -> Option<Vec<u64>> {
@@ -417,6 +436,37 @@ fn litres(q: &Query) -> Option<Vec<Found>> {
         jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
     });
     Some(found.into_iter().flatten().collect())
+}
+// Hosts that serve catalog covers.
+fn cover_host(u: &url::Url) -> bool {
+    let host = u.host_str().unwrap_or("");
+    u.scheme() == "https"
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.port().is_none()
+        && (host == "covers.openlibrary.org"
+            || host == "archive.org"
+            || host.ends_with(".archive.org")
+            || host == "cdn.litres.ru"
+            || host == "www.litres.ru")
+}
+/// A cover picture from a catalog address (JPEG or PNG), following redirects
+/// only to the catalogs' picture hosts.
+pub fn cover(address: &str) -> Option<Vec<u8>> {
+    let mut u = url::Url::parse(address).ok()?;
+    for _ in 0..4 {
+        if !cover_host(&u) {
+            return None;
+        }
+        let (data, next) = crate::covers::request(u.as_str(), 12 << 20)?;
+        if next.is_empty() {
+            let picture =
+                data.starts_with(&[255, 216, 255]) || data.starts_with(b"\x89PNG\r\n\x1a\n");
+            return picture.then_some(data);
+        }
+        u = u.join(&next).ok()?;
+    }
+    None
 }
 fn same(a: &Found, b: &Found) -> bool {
     let key = |f: &Found| (f.meta.title.to_lowercase(), f.meta.isbn.replace('-', ""));
@@ -521,6 +571,13 @@ mod tests {
                 "publisher":["Tor Fantasy"],"publish_date":["March 4, 2014"],"isbn":["0765326361","9780765326362"]}]}});
         let f = ol_found(&doc).unwrap();
         assert_eq!(f.link, "https://openlibrary.org/books/OL25438720M");
+        assert_eq!(f.cover, "");
+        let mut with = doc.clone();
+        with["cover_i"] = json!(14658334);
+        assert_eq!(
+            ol_found(&with).unwrap().cover,
+            "https://covers.openlibrary.org/b/id/14658334-L.jpg?default=false"
+        );
         assert_eq!(
             f.meta,
             Meta {
@@ -541,8 +598,20 @@ mod tests {
             "persons":[{"full_name":"Брендон Сандерсон","role":"author"},{"full_name":"Наталия Осояну","role":"translator"}],
             "series":[{"name":"Архив Буресвета","art_order":2},{"name":"Звезды новой фэнтези","art_order":7}],
             "isbn":"978-5-389-13562-8","publication_date":"2014-01-01","publisher":null,"language_code":"ru",
-            "genres":[{"name":"боевое фэнтези"}],"html_annotation":"<p>Каладин&nbsp;жив.</p>"});
+            "genres":[{"name":"боевое фэнтези"}],"html_annotation":"<p>Каладин&nbsp;жив.</p>",
+            "cover_url":"/pub/c/cover/24830568.jpg"});
         let f = litres_found(&d).unwrap();
+        assert_eq!(
+            f.cover,
+            "https://cdn.litres.ru/pub/c/cover_max1500/24830568.jpg"
+        );
+        assert!(cover_host(&url::Url::parse(&f.cover).unwrap()));
+        assert!(!cover_host(
+            &url::Url::parse("https://litres.ru.evil.com/x.jpg").unwrap()
+        ));
+        assert!(!cover_host(
+            &url::Url::parse("http://cdn.litres.ru/x.jpg").unwrap()
+        ));
         assert_eq!(f.link, "https://www.litres.ru/book/x/slova-24830568/");
         assert_eq!(
             f.meta,
@@ -571,6 +640,8 @@ mod tests {
         };
         let found = search(&q).unwrap();
         assert!(found.iter().any(|f| f.meta.title == "Words of Radiance"));
+        let f = found.iter().find(|f| !f.cover.is_empty()).unwrap();
+        assert!(cover(&f.cover).is_some());
         eprintln!("{found:#?}");
         let ru = Query {
             isbn: "978-5-389-13562-8".into(),
@@ -579,6 +650,8 @@ mod tests {
         };
         let found = search(&ru).unwrap();
         assert_eq!(found[0].source, "ЛитРес");
+        let picture = cover(&found[0].cover).unwrap();
+        assert!(image::load_from_memory(&picture).unwrap().height() >= 1000);
         assert_eq!(found[0].meta.series, "Архив Буресвета");
         eprintln!("{:#?}", &found[0]);
     }

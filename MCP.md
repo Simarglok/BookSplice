@@ -60,10 +60,11 @@ Or: *“Scan ~/Books for ebooks without a cover or author. For each one, find th
 | Tool | What it does |
 | --- | --- |
 | `scan_ebooks` | Finds EPUB, KEPUB, FB2, FB2.ZIP, FB3, CBZ and Kindle files (MOBI, AZW3, AZW, KFX) in a folder tree and reads their metadata. TXT, RTF, DOCX and ODT files are not scanned, because most of them are not books; open them one by one. Lists problems per book: no title, no author, invalid ISBN, no cover, not EPUB. Books with DRM are reported as errors. |
+| `convert_ebooks` | Converts every FB2, FB2.ZIP, FB3, MOBI, AZW3, AZW and KFX without DRM, DOCX, ODT, RTF, TXT and CBZ file in the given folders and files to EPUB 3. Each EPUB goes next to its book (`name.epub`) or under `output_dir` with the same subfolders. Existing files are never overwritten: a book whose EPUB name is taken is skipped, so a second call continues where the first stopped. Every new EPUB is checked. Works through `limit` books per call (100 by default); `next_start` gives the rest. Text files under 16 KB inside folders are taken as notes and skipped. |
 | `open_ebook` | Reads one book for editing. Other formats are converted to EPUB in memory: FB2, FB3, MOBI, AZW3 and KFX without DRM, DOCX, ODT, RTF, TXT and CBZ. Returns an `ebook_id` and the metadata. |
-| `get_ebook` | Shows the current metadata, cover, warnings and what has changed. |
-| `find_ebook_details` | Looks the book up in Open Library and, for Russian books, LitRes. Returns details found in each catalog and the fields that would fill a gap or fix an invalid ISBN. Changes nothing. |
-| `update_ebook` | Sets the title, authors, series and number, language, publisher, date, ISBN, genres, description and cover (from a local image, or restores the original). Every value is checked before anything changes. |
+| `get_ebook` | Shows the current metadata, cover, warnings and what has changed. Warnings include a quick check of the book: XML errors, files the book lists but lacks, broken links, no table of contents, no cover. |
+| `find_ebook_details` | Looks the book up in Open Library and, for Russian books, LitRes. Returns details found in each catalog, with a `cover_url` when the catalog has a cover, and the fields that would fill a gap or fix an invalid ISBN. Changes nothing. |
+| `update_ebook` | Sets the title, authors, series and number, language, publisher, date, ISBN, genres, description and cover (from a local image, a `cover_url` from `find_ebook_details`, or restores the original). Every value is checked before anything changes. |
 | `save_ebook` | Writes a new, verified EPUB to an absolute path. |
 | `close_ebook` | Forgets an open ebook. |
 
@@ -75,10 +76,10 @@ Suggestions have a `confidence` value:
 ## Safety
 
 - Source files are only read. The server never moves, renames or deletes them.
-- `build_m4b` and `save_ebook` write a new file and refuse to overwrite an existing one, including the source book.
+- `build_m4b`, `save_ebook` and `convert_ebooks` write new files and refuse to overwrite an existing one, including the source book.
 - The server sends data only for metadata and cover searches:
   - `find_metadata` sends the title, author and runtime to Audible, the ASIN to api.audnex.us, and the title to MusicBrainz.
   - `find_covers` sends the query to Open Library.
-  - `find_ebook_details` sends the title, author and ISBN to Open Library, and for Russian books to LitRes.
+  - `find_ebook_details` sends the title, author and ISBN to Open Library, and for Russian books to LitRes. `update_ebook` with a `cover_url` downloads that picture from Open Library or LitRes.
 - Audio and book files never leave the computer.
 - Agents can move or delete files with their own tools. Tell yours to ask before doing that.

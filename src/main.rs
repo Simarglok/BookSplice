@@ -1,5 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod batch;
 mod catalog;
+mod check;
 mod comic;
 mod covers;
 mod desktop;
@@ -852,6 +854,7 @@ impl eframe::App for App {
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.stop.store(true, Ordering::Relaxed);
+            self.books.stop();
             self.closing = true
         }
         if self.closing && self.rx.is_none() && !self.books.busy() {
@@ -881,6 +884,33 @@ impl eframe::App for App {
                 )
             });
             let mut ready = self.drops.poll(now, paths, self.rx.is_some());
+            // Several books, or a folder dropped on the Ebooks tab, are
+            // converted to EPUB together.
+            let books = ready
+                .iter()
+                .filter(|p| crate::batch::format_of(p).is_some())
+                .count();
+            let shelves: Vec<PathBuf> = ready
+                .iter()
+                .filter(|p| {
+                    self.ebooks
+                        && p.is_dir()
+                        && !crate::batch::collect(std::slice::from_ref(*p)).0.is_empty()
+                })
+                .cloned()
+                .collect();
+            if books >= 2 || !shelves.is_empty() {
+                let mut take = shelves;
+                take.extend(
+                    ready
+                        .iter()
+                        .filter(|p| crate::batch::format_of(p).is_some())
+                        .cloned(),
+                );
+                ready.retain(|p| !take.contains(p) && !is_epub(p));
+                self.ebooks = true;
+                self.books.request_batch(take);
+            }
             // An EPUB opens in the Ebooks tab; everything else is audio.
             if let Some(i) = ready.iter().position(|p| is_epub(p)) {
                 let path = ready.swap_remove(i);

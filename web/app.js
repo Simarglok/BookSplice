@@ -3,6 +3,7 @@ import { updates } from "./updates.js";
 import { exchange } from "./exchange.js";
 import { timeline } from "./metadata.js";
 import { ebooks } from "./ebook.js";
+import { BOOK } from "./batch.js";
 // Old installations may have cached the former root-to-app redirect.
 // The migration entry bypasses that HTTP cache once.
 if (location.search === "?migrate=web4") {
@@ -33,6 +34,10 @@ const dict = {
     "Правьте название, авторов, серию и обложку. Исходный файл не меняется.",
   ],
   ebookChoose: ["Choose book", "Выбрать книгу"],
+  ebookFolder: ["Folder to EPUB…", "Папку в EPUB…"],
+  batchTitle: ["Books to EPUB", "Книги в EPUB"],
+  batchSave: ["Save ZIP with EPUBs", "Сохранить ZIP с EPUB"],
+  batchStop: ["Stop", "Остановить"],
   ebookUndo: ["Undo changes", "Отменить правки"],
   catalogFind: ["Find details", "Найти данные"],
   catalogTitle: ["Details from Open Library", "Данные из Open Library"],
@@ -633,17 +638,32 @@ window.ondragleave = (e) => {
 window.ondrop = async (e) => {
   e.preventDefault();
   document.body.classList.remove("drag");
-  // An EPUB opens in the Ebooks tab, audio in the Audiobooks tab.
+  // Several books are converted together; one opens in the Ebooks tab;
+  // audio goes to the Audiobooks tab.
+  const several = [...e.dataTransfer.files].filter((f) => BOOK.test(f.name));
+  if (several.length > 1) {
+    tab("ebook");
+    return books.batch(several);
+  }
   const epub = [...e.dataTransfer.files].find((f) => /\.(epub|kepub|fb2|fb2\.zip|fb3|mobi|azw3?|prc|kfx|docx|odt|rtf|txt|cbz)$/i.test(f.name));
   if (epub) {
     tab("ebook");
     return books.take(epub);
   }
-  if (onEbooks()) tab("audio");
-  if (busy) return;
   const entries = [...e.dataTransfer.items]
     .map((x) => x.webkitGetAsEntry?.())
     .filter(Boolean);
+  // A folder of books dropped on the Ebooks tab is converted.
+  if (onEbooks() && entries.some((x) => x.isDirectory)) {
+    const arr = [];
+    try {
+      for (const entry of entries) await collect(entry, arr);
+    } catch {}
+    const found = arr.filter((f) => BOOK.test(f.name) && !(/\.txt$/i.test(f.name) && f.size < 16384));
+    if (found.length) return books.batch(found);
+  }
+  if (onEbooks()) tab("audio");
+  if (busy) return;
   if (!entries.length) return add(e.dataTransfer.files);
   try {
     const arr = [];

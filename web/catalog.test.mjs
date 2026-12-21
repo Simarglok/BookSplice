@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { date, olDescription, genres, olFound, search } from "./catalog.js";
-import { offer } from "./ebook.js";
+import { offer, betterCover } from "./ebook.js";
 
 test("dates, descriptions and genres follow the desktop rules", () => {
   assert.equal(date("2014"), "2014");
@@ -41,6 +41,11 @@ const doc = {
 test("reads an Open Library result and its work description", async () => {
   const f = olFound(doc);
   assert.equal(f.link, "https://openlibrary.org/books/OL25438720M");
+  assert.equal(f.cover, "");
+  assert.equal(
+    olFound({ ...doc, cover_i: 14658334 }).cover,
+    "https://covers.openlibrary.org/b/id/14658334-L.jpg?default=false",
+  );
   assert.deepEqual(f.meta, {
     title: "Words of Radiance",
     authors: ["Brandon Sanderson"],
@@ -95,4 +100,11 @@ test("offers empty fields first and leaves the user's text unticked", () => {
     ],
   );
   assert.equal(offer({ ...form, isbn: "978-0-7653-2636-2" }, found).find((t) => t.k === "isbn"), undefined);
+});
+
+test("a catalog cover is ticked when the book has none or a small one", () => {
+  assert.equal(betterCover(null, [300, 450]), true);
+  assert.equal(betterCover([200, 300], [1000, 1500]), true);
+  assert.equal(betterCover([800, 1200], [1000, 1500]), false);
+  assert.equal(betterCover([200, 300], [100, 150]), false);
 });
