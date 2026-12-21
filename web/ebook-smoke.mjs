@@ -6,6 +6,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { zip } from "./zip.test-helper.mjs";
+import { mobi } from "./mobi.test-helper.mjs";
 import { load, open, cover } from "./epub.js";
 
 const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">x</dc:identifier><dc:title>Old title</dc:title><dc:creator>Anna Smith</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c" href="c.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine><itemref idref="n"/></spine></package>`;
@@ -165,6 +166,19 @@ try {
   assert.equal(fbBook.series, "Хроники");
   assert.deepEqual(fbBook.authors, ["Анна Петрова"]);
   if (shots) await p.screenshot({ path: shots + "/ebook-fb2" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  // A Kindle book is converted too; one with DRM is refused.
+  const kindle = mobi({ title: "Ночной сад", author: "Ольга Иванова", html: "<html><body><h1>Глава 1</h1><p>Текст.<mbp:pagebreak/><h1>Глава 2</h1><p>Конец.</body></html>" });
+  await p.setInputFiles("#ebookFile", { name: "garden.mobi", mimeType: "application/octet-stream", buffer: Buffer.from(kindle) });
+  await p.waitForFunction(() => document.querySelector("#eTitle").value === "Ночной сад");
+  assert.match(await p.innerText("#ebookNotice"), /сконвертирована из MOBI/);
+  assert.match(await p.innerText("#ebookFacts"), /MOBI, сконвертирован в EPUB/);
+  assert.match(await p.innerText("#ebookToc summary"), /Оглавление · 2/);
+  const [kDownload] = await Promise.all([p.waitForEvent("download"), p.click("#ebookSave")]);
+  assert.equal(kDownload.suggestedFilename().normalize("NFC"), "Ольга Иванова - Ночной сад.epub");
+  assert.deepEqual(open(new Uint8Array(fs.readFileSync(await kDownload.path()))).authors, ["Ольга Иванова"]);
+  const locked = mobi({ title: "x", author: "y", html: "<p>x</p>", encryption: 2 });
+  await p.setInputFiles("#ebookFile", { name: "locked.azw", mimeType: "application/octet-stream", buffer: Buffer.from(locked) });
+  await p.waitForFunction(() => /DRM/.test(document.querySelector("#ebookNotice").textContent));
   // The audiobook tab is untouched.
   await p.click("#tabAudio");
   assert.equal(await p.isVisible("#drop"), true);

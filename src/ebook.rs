@@ -292,29 +292,26 @@ pub(crate) type ReadBook = (Vec<u8>, epub::Book, Option<&'static str>);
 /// book, and the format it was converted from. Errors come in Russian and
 /// English.
 pub(crate) fn read_book(data: Vec<u8>) -> Result<ReadBook, (String, String)> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let mut from = None;
-    let data = if crate::fb2::is_fb2(&data) {
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        match crate::fb2::convert(&data, &crate::fb2::iso_time(secs), crate::language::ru()) {
-            Ok(e) => {
-                from = Some("FB2");
-                e
-            }
-            Err(e) => {
-                let detail = |ru| match &e {
-                    epub::Error::Broken(s) => s.clone(),
-                    e => e.message(ru),
-                };
-                return Err((
-                    format!("Не удалось сконвертировать FB2: {}", detail(true)),
-                    format!("Could not convert the FB2: {}", detail(false)),
-                ));
-            }
+    let ru = crate::language::ru();
+    let data = match crate::pack::to_epub(&data, &crate::fb2::iso_time(secs), ru) {
+        Some(Ok((e, f))) => {
+            from = Some(f);
+            e
         }
-    } else {
-        data
+        Some(Err(_)) => {
+            // The message in both languages.
+            let msg = |ru| {
+                crate::pack::to_epub(&data, "", ru)
+                    .and_then(|r| r.err())
+                    .unwrap_or_default()
+            };
+            return Err((msg(true), msg(false)));
+        }
+        None => data,
     };
     match epub::open(&data) {
         Ok(book) => Ok((data, book, from)),
@@ -401,6 +398,8 @@ pub struct Editor {
     ask: Option<Ask>,
     saving: Option<mpsc::Receiver<Result<PathBuf, String>>>,
     saved: Option<PathBuf>,
+    // The details last saved; a new cover or catalog data clears `saved`.
+    saved_meta: Option<epub::Meta>,
     more: bool,
     find: Option<Find>,
 }
@@ -491,11 +490,16 @@ impl Editor {
         })
     }
     /// Open a book, asking first when edits would be lost.
+    // Changes that are not in a saved file yet.
+    fn unsaved(&self) -> bool {
+        let saved = self.saved.is_some() && self.saved_meta.as_ref() == Some(&self.form.meta());
+        !saved && !self.list().is_empty()
+    }
     pub fn request_open(&mut self, path: PathBuf) {
         if self.busy() {
             return;
         }
-        if self.list().is_empty() {
+        if !self.unsaved() {
             self.open(path)
         } else {
             self.ask = Some(Ask::Open(path))
@@ -505,7 +509,7 @@ impl Editor {
         if self.busy() {
             return;
         }
-        if self.list().is_empty() {
+        if !self.unsaved() {
             *self = Self::default()
         } else {
             self.ask = Some(Ask::Reset)
@@ -538,10 +542,14 @@ impl Editor {
                     ..Default::default()
                 };
                 let m = &self.loaded.as_ref().unwrap().book.meta;
-                if from.is_some() {
+                if let Some(f) = from {
                     self.say(
-                        "Книга сконвертирована из FB2. Проверьте данные и сохраните EPUB.",
-                        "The book was converted from FB2. Check the details and save the EPUB.",
+                        format!(
+                            "Книга сконвертирована из {f}. Проверьте данные и сохраните EPUB."
+                        ),
+                        format!(
+                            "The book was converted from {f}. Check the details and save the EPUB."
+                        ),
                         Tone::Ok,
                     )
                 } else if m.title.is_empty() && m.authors.is_empty() {
@@ -557,7 +565,10 @@ impl Editor {
     }
     pub fn choose(&mut self) {
         if let Some(p) = rfd::FileDialog::new()
-            .add_filter(tr!("Книги", "Books"), &["epub", "fb2", "zip"])
+            .add_filter(
+                tr!("Книги", "Books"),
+                &["epub", "fb2", "zip", "mobi", "azw3", "azw", "prc", "kfx"],
+            )
             .pick_file()
         {
             self.request_open(p)
@@ -685,6 +696,7 @@ impl Editor {
                         Tone::Ok,
                     );
                     self.saved = Some(p);
+                    self.saved_meta = Some(self.form.meta());
                 }
                 Err(e) => self.say(
                     format!("Не удалось сохранить: {e}"),
@@ -1289,7 +1301,10 @@ impl Editor {
         p.text(
             pos2(c.x, y),
             Align2::CENTER_CENTER,
-            tr!("Перетащите EPUB или FB2 сюда", "Drop an EPUB or FB2 here"),
+            tr!(
+                "Перетащите EPUB, FB2, MOBI или AZW3 сюда",
+                "Drop an EPUB, FB2, MOBI or AZW3 here"
+            ),
             serif((r.width() / 16.).clamp(20., 28.)),
             INK,
         );
@@ -1297,8 +1312,8 @@ impl Editor {
             pos2(c.x, y + 29.),
             Align2::CENTER_CENTER,
             tr!(
-                "Правьте данные и обложку, FB2 превращается в EPUB. Исходный файл не меняется.",
-                "Edit details and cover; FB2 becomes EPUB. The original file stays unchanged."
+                "Правьте данные и обложку; FB2, MOBI и AZW3 превращаются в EPUB. Исходный файл не меняется.",
+                "Edit details and cover; FB2, MOBI and AZW3 become EPUB. The original file stays unchanged."
             ),
             FontId::proportional(14.),
             MUTED,
@@ -1504,10 +1519,17 @@ mod tests {
         );
         assert_eq!(std::fs::read(&src).unwrap(), bytes);
         // A broken FB2 is reported, not opened.
-        // An unsaved conversion asks before another book replaces it.
+        // An unsaved conversion asks before another book replaces it; once
+        // saved, it asks again only after a new edit.
         std::fs::write(&src, b"<FictionBook><description/></FictionBook>").unwrap();
         e.request_open(src.clone());
         assert!(matches!(e.ask, Some(Ask::Open(_))));
+        e.ask = None;
+        e.saved = Some(dir.path().join("saved.epub"));
+        e.saved_meta = Some(e.form.meta());
+        assert!(!e.unsaved());
+        e.form.title.push_str(" 2");
+        assert!(e.unsaved());
         e.open(src);
         assert!(e
             .note

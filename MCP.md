@@ -1,6 +1,6 @@
 # BookSplice MCP server
 
-BookSplice includes an [MCP](https://modelcontextprotocol.io) server, so an AI agent such as Claude Code, Codex or Claude Desktop can sort out an audiobook library. The agent finds books in a folder tree, reads their parts and looks up the edition in Audible and MusicBrainz. It then fixes titles, credits and chapter names, picks a cover and builds one verified M4B per book. It can also tidy an ebook library: find EPUB and FB2 books with missing details, look them up in catalogs and save corrected EPUB copies. The server runs the same code as the BookSplice window.
+BookSplice includes an [MCP](https://modelcontextprotocol.io) server, so an AI agent such as Claude Code, Codex or Claude Desktop can sort out an audiobook library. The agent finds books in a folder tree, reads their parts and looks up the edition in Audible and MusicBrainz. It then fixes titles, credits and chapter names, picks a cover and builds one verified M4B per book. It can also tidy an ebook library: find EPUB, FB2, MOBI and AZW3 books with missing details, look them up in catalogs and save corrected EPUB copies. The server runs the same code as the BookSplice window.
 
 The server is part of the desktop app and runs over stdio:
 
@@ -59,8 +59,8 @@ Or: *“Scan ~/Books for ebooks without a cover or author. For each one, find th
 
 | Tool | What it does |
 | --- | --- |
-| `scan_ebooks` | Finds EPUB, FB2 and FB2.ZIP files in a folder tree and reads their metadata. Lists problems per book: no title, no author, invalid ISBN, no cover, not EPUB. |
-| `open_ebook` | Reads one book for editing. An FB2 is converted to EPUB in memory. Returns an `ebook_id` and the metadata. |
+| `scan_ebooks` | Finds EPUB, FB2, FB2.ZIP and Kindle files (MOBI, AZW3, AZW, KFX) in a folder tree and reads their metadata. Lists problems per book: no title, no author, invalid ISBN, no cover, not EPUB. Books with DRM and KFX books are reported as errors. |
+| `open_ebook` | Reads one book for editing. An FB2, MOBI or AZW3 without DRM is converted to EPUB in memory. Returns an `ebook_id` and the metadata. |
 | `get_ebook` | Shows the current metadata, cover, warnings and what has changed. |
 | `find_ebook_details` | Looks the book up in Open Library and, for Russian books, LitRes. Returns details found in each catalog and the fields that would fill a gap or fix an invalid ISBN. Changes nothing. |
 | `update_ebook` | Sets the title, authors, series and number, language, publisher, date, ISBN, genres, description and cover (from a local image, or restores the original). Every value is checked before anything changes. |

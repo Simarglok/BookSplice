@@ -219,7 +219,7 @@ impl Server {
     fn open_ebook(&mut self, a: &Value) -> Result<Value, String> {
         let path = PathBuf::from(text(&a["path"]).ok_or("path is required")?);
         if !path.is_absolute() || !path.is_file() {
-            return fail("path must be an absolute path to an .epub, .fb2 or .fb2.zip file");
+            return fail("path must be an absolute path to an .epub, .fb2, .fb2.zip, .mobi, .azw3 or .azw file");
         }
         if path.metadata().map_or(0, |m| m.len()) > EBOOK_LIMIT {
             return fail("The file is larger than 300 MB");
@@ -669,7 +669,9 @@ fn ebook_format(p: &Path) -> Option<&'static str> {
     } else if n.ends_with(".fb2") || n.ends_with(".fb2.zip") {
         Some("fb2")
     } else {
-        None
+        ["mobi", "azw3", "azw", "prc", "kfx"]
+            .into_iter()
+            .find(|e| n.ends_with(&format!(".{e}")))
     }
 }
 fn scan_ebooks(a: &Value) -> Result<Value, String> {
@@ -745,6 +747,13 @@ fn describe_ebook(p: &Path) -> Value {
             crate::fb2::describe(&d, false)
                 .map(|m| (m, None, None))
                 .map_err(|e| e.message(false))
+        } else if format != "epub" {
+            crate::mobi::describe(&d, false)
+                .map(|m| (m, None, None))
+                .map_err(|e| match e {
+                    epub::Error::Broken(s) => s,
+                    e => e.message(false),
+                })
         } else {
             epub::open(&d)
                 .map(|b| (b.meta, Some(b.version), Some(b.cover.is_some())))
@@ -766,7 +775,7 @@ fn describe_ebook(p: &Path) -> Value {
             if cover == Some(false) {
                 problems.push("no cover")
             }
-            if format == "fb2" {
+            if format != "epub" {
                 problems.push("not EPUB")
             }
             v["title"] = json!(m.title);
@@ -1082,7 +1091,7 @@ trust with update_book (order_only chapter suggestions need care); optionally fi
 build_m4b to a new .m4b path, then poll build_status until done. Source files are never changed or deleted and \
 existing files are never overwritten. Ask the user before deleting or moving anything yourself.
 
-Ebooks (EPUB, and FB2 converted to EPUB): scan_ebooks lists books with their metadata and problems; open_ebook reads one; find_ebook_details searches Open Library and, for Russian books, LitRes by ISBN or title and author; update_ebook sets title, authors, series, number, language, publisher, date, ISBN, genres, description and cover; save_ebook writes a new, verified .epub (never over the source or another file).";
+Ebooks (EPUB, and FB2, MOBI and AZW3 without DRM converted to EPUB): scan_ebooks lists books with their metadata and problems; open_ebook reads one; find_ebook_details searches Open Library and, for Russian books, LitRes by ISBN or title and author; update_ebook sets title, authors, series, number, language, publisher, date, ISBN, genres, description and cover; save_ebook writes a new, verified .epub (never over the source or another file).";
 
 fn tools() -> Value {
     let id = json!({"type": "string", "description": "Book id returned by open_book"});
@@ -1147,17 +1156,17 @@ fn tools() -> Value {
         {"name": "close_book", "title": "Close book", "description": "Forget an open book and stop its build.",
          "annotations": {"readOnlyHint": false, "destructiveHint": false}, "inputSchema": only_id},
         {"name": "scan_ebooks", "title": "Scan ebook library",
-         "description": "Find EPUB, FB2 and zipped FB2 files in a folder tree and read their metadata: title, authors, series, language, ISBN, EPUB version, and problems such as no author, invalid ISBN, no cover or not EPUB. Books with DRM are reported as errors. Read only.",
+         "description": "Find EPUB, FB2, zipped FB2 and Kindle (MOBI, AZW3, AZW, KFX) files in a folder tree and read their metadata: title, authors, series, language, ISBN, EPUB version, and problems such as no author, invalid ISBN, no cover or not EPUB. Books with DRM are reported as errors. Read only.",
          "annotations": {"readOnlyHint": true},
          "inputSchema": {"type": "object", "properties": {
             "root": {"type": "string", "description": "Absolute path of the library folder"},
             "max_depth": {"type": "integer", "minimum": 0, "maximum": 12, "description": "Folder levels to descend, default 6"}},
           "required": ["root"]}},
         {"name": "open_ebook", "title": "Open an ebook",
-         "description": "Read an EPUB, or convert an FB2 or zipped FB2 to EPUB 3 in memory. Returns ebook_id, metadata, cover size, table of contents and warnings. The file is not changed.",
+         "description": "Read an EPUB, or convert an FB2, zipped FB2, MOBI or AZW3 without DRM to EPUB 3 in memory (KFX is not supported). Returns ebook_id, metadata, cover size, table of contents and warnings. The file is not changed.",
          "annotations": {"readOnlyHint": true},
          "inputSchema": {"type": "object", "properties": {
-            "path": {"type": "string", "description": "Absolute path of an .epub, .fb2 or .fb2.zip file"}},
+            "path": {"type": "string", "description": "Absolute path of an .epub, .fb2, .fb2.zip, .mobi, .azw3 or .azw file"}},
           "required": ["path"]}},
         {"name": "get_ebook", "title": "Show an ebook", "description": "Current metadata to be saved, what changed, cover, contents and warnings of an open ebook.",
          "annotations": {"readOnlyHint": true}, "inputSchema": ebook_only},
@@ -1293,11 +1302,21 @@ fn ebooks_scan_edit_and_save() {
     std::fs::write(root.join("a/b/two.fb2"), &fb2).unwrap();
     std::fs::write(root.join("a/broken.epub"), b"nope").unwrap();
     std::fs::write(root.join("a/notes.txt"), b"x").unwrap();
+    std::fs::write(
+        root.join("a/b/three.mobi"),
+        crate::mobi::tests::kf6_sample(0),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("a/b/locked.azw"),
+        crate::mobi::tests::kf6_sample(2),
+    )
+    .unwrap();
     let mut s = Server::default();
 
     let (v, err) = tool(&mut s, "scan_ebooks", json!({"root": root}));
     assert!(!err);
-    assert_eq!(v["count"], 3);
+    assert_eq!(v["count"], 5);
     let names: Vec<_> = v["ebooks"]
         .as_array()
         .unwrap()
@@ -1310,10 +1329,38 @@ fn ebooks_scan_edit_and_save() {
                 .into_owned()
         })
         .collect();
-    assert_eq!(names, ["two.fb2", "broken.epub", "one.epub"]);
-    assert_eq!(v["ebooks"][0]["title"], "Тёмный лес");
-    assert_eq!(v["ebooks"][0]["problems"], json!(["not EPUB"]));
-    assert!(v["ebooks"][1]["error"].as_str().unwrap().contains("ZIP"));
+    assert_eq!(
+        names,
+        [
+            "locked.azw",
+            "three.mobi",
+            "two.fb2",
+            "broken.epub",
+            "one.epub"
+        ]
+    );
+    assert!(v["ebooks"][0]["error"].as_str().unwrap().contains("DRM"));
+    assert_eq!(v["ebooks"][1]["format"], "mobi");
+    assert_eq!(v["ebooks"][1]["authors"], json!(["Анна Петрова"]));
+    assert_eq!(v["ebooks"][2]["title"], "Тёмный лес");
+    assert_eq!(v["ebooks"][2]["problems"], json!(["not EPUB"]));
+    assert!(v["ebooks"][3]["error"].as_str().unwrap().contains("ZIP"));
+
+    // MOBI: converted in memory; DRM refused.
+    let (v, err) = tool(
+        &mut s,
+        "open_ebook",
+        json!({"path": root.join("a/b/three.mobi")}),
+    );
+    assert!(!err, "{v}");
+    assert_eq!(v["converted_from"], "MOBI");
+    assert_eq!(v["toc_entries"], 2);
+    let (v, err) = tool(
+        &mut s,
+        "open_ebook",
+        json!({"path": root.join("a/b/locked.azw")}),
+    );
+    assert!(err && v["error"].as_str().unwrap().contains("DRM"), "{v}");
 
     // FB2: converted, then saved as a new EPUB.
     let (v, err) = tool(

@@ -3,6 +3,7 @@
 // as they are, notes go to their own page, and the metadata is written by
 // epub::save so it reads back like any edited book.
 use crate::epub::{self, El, Error, Meta};
+use crate::pack::{self, Toc};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -912,11 +913,6 @@ fn no_marks(s: &str) -> String {
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-struct Toc {
-    title: String,
-    href: String,
-    depth: usize,
-}
 // Section titles inside a range, for the table of contents.
 // Titled sections of the text pages, in reading order.
 fn toc_all(
@@ -1294,113 +1290,6 @@ pub fn convert(d: &[u8], modified: &str, ru: bool) -> Result<Vec<u8>, Error> {
     }
 
     // Package.
-    let mut manifest = String::new();
-    let mut spine = String::new();
-    let mut entries: Vec<(String, Vec<u8>)> = vec![];
-    if let Some(c) = &cover {
-        let body = format!(
-            "<div class=\"cover\"><img src=\"{}\" alt=\"\"/></div>",
-            epub::escape(c)
-        );
-        entries.push((
-            "OEBPS/cover.xhtml".into(),
-            page(&title_text, &lang, &body, "cover").into_bytes(),
-        ));
-        manifest.push_str(
-            "<item id=\"cover-page\" href=\"cover.xhtml\" media-type=\"application/xhtml+xml\"/>\n",
-        );
-        spine.push_str("<itemref idref=\"cover-page\"/>\n");
-    }
-    for (k, (file, body)) in pages.iter().enumerate() {
-        let id = format!("t{k}");
-        let _ = writeln!(
-            manifest,
-            "<item id=\"{id}\" href=\"{file}\" media-type=\"application/xhtml+xml\"/>"
-        );
-        let _ = writeln!(spine, "<itemref idref=\"{id}\"/>");
-        entries.push((format!("OEBPS/{file}"), body.clone().into_bytes()));
-    }
-    for (k, p) in files.iter().enumerate() {
-        let is_cover = cover.as_deref() == Some(p.path.as_str());
-        let _ = writeln!(
-            manifest,
-            "<item id=\"{}\" href=\"{}\" media-type=\"{}\"{}/>",
-            if is_cover {
-                "cover-image".to_string()
-            } else {
-                format!("img{k}")
-            },
-            epub::escape(&p.path),
-            p.media,
-            if is_cover {
-                " properties=\"cover-image\""
-            } else {
-                ""
-            }
-        );
-    }
-    // Navigation: nav.xhtml for EPUB 3 readers, toc.ncx for older ones.
-    let mut nav = String::from("<nav epub:type=\"toc\" id=\"toc\"><ol>\n");
-    let mut ncx = String::new();
-    let base = toc.iter().map(|x| x.depth).min().unwrap_or(0);
-    let mut level = 0;
-    let mut open_li = [false; 64];
-    let mut n_open = 0;
-    for (k, e) in toc.iter().enumerate() {
-        let d = (e.depth - base).min(level + 1).min(8);
-        // Close deeper levels.
-        while level > d {
-            nav.push_str("</li></ol>\n");
-            level -= 1;
-        }
-        if d > level {
-            nav.push_str("<ol>\n");
-            level = d;
-        } else if open_li[level] {
-            nav.push_str("</li>\n");
-        }
-        let _ = write!(
-            nav,
-            "<li><a href=\"{}\">{}</a>",
-            epub::escape(&e.href),
-            epub::escape(&e.title)
-        );
-        open_li[level] = true;
-        // NCX: flat order with depth by nesting.
-        while n_open > d {
-            ncx.push_str("</navPoint>\n");
-            n_open -= 1;
-        }
-        if n_open == d + 1 {
-            ncx.push_str("</navPoint>\n");
-            n_open -= 1;
-        }
-        let _ = writeln!(
-            ncx,
-            "<navPoint id=\"n{k}\" playOrder=\"{}\"><navLabel><text>{}</text></navLabel><content src=\"{}\"/>",
-            k + 1,
-            epub::escape(&e.title),
-            epub::escape(&e.href)
-        );
-        n_open += 1;
-    }
-    while level > 0 {
-        nav.push_str("</li></ol>\n");
-        level -= 1;
-    }
-    if open_li[0] {
-        nav.push_str("</li>\n");
-    }
-    nav.push_str("</ol></nav>");
-    while n_open > 0 {
-        ncx.push_str("</navPoint>\n");
-        n_open -= 1;
-    }
-    entries.push((
-        "OEBPS/nav.xhtml".into(),
-        page(&title_text, &lang, &nav, "").into_bytes(),
-    ));
-    manifest.push_str("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n");
     let id = desc
         .map(|d| t.value(d, &["document-info", "id"]))
         .filter(|s| !s.is_empty())
@@ -1410,52 +1299,50 @@ pub fn convert(d: &[u8], modified: &str, ru: bool) -> Result<Vec<u8>, Error> {
     } else {
         format!("booksplice-fb2:{id}")
     };
-    let ncx = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><head><meta name=\"dtb:uid\" content=\"{}\"/></head><docTitle><text>{}</text></docTitle><navMap>\n{ncx}</navMap></ncx>\n",
-        epub::escape(&uid),
-        epub::escape(&title_text)
-    );
-    entries.push(("OEBPS/toc.ncx".into(), ncx.into_bytes()));
-    entries.push(("OEBPS/style.css".into(), CSS.as_bytes().to_vec()));
-    let cover_meta = if cover.is_some() {
-        "<meta name=\"cover\" content=\"cover-image\"/>\n"
-    } else {
-        ""
-    };
-    let opf = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"uid\" xml:lang=\"{lang}\">\n<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n<dc:identifier id=\"uid\">{}</dc:identifier>\n<dc:title>{}</dc:title>\n<dc:language>{}</dc:language>\n<meta property=\"dcterms:modified\">{modified}</meta>\n{cover_meta}</metadata>\n<manifest>\n{manifest}</manifest>\n<spine toc=\"ncx\">\n{spine}</spine>\n</package>\n",
-        epub::escape(&uid),
-        epub::escape(if title_text.is_empty() { "?" } else { &title_text }),
-        epub::escape(&lang)
-    );
-    let container = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>\n";
-    let mut all: Vec<(&str, &[u8])> = vec![
-        ("META-INF/container.xml", container.as_bytes()),
-        ("OEBPS/content.opf", opf.as_bytes()),
-    ];
-    for (n, b) in &entries {
-        all.push((n, b));
-    }
-    let paths: Vec<String> = files.iter().map(|p| format!("OEBPS/{}", p.path)).collect();
-    for (p, f) in paths.iter().zip(&files) {
-        all.push((p, &f.bytes));
-    }
-    let skeleton = epub::zip_new(&all)?;
-    // The metadata goes through the same writer as edits.
-    let book = epub::open(&skeleton)?;
+    let cover_page = cover.as_ref().map(|c| {
+        let body = format!(
+            "<div class=\"cover\"><img src=\"{}\" alt=\"\"/></div>",
+            epub::escape(c)
+        );
+        page(&title_text, &lang, &body, "cover")
+    });
+    let mut items: Vec<pack::Item> = files
+        .into_iter()
+        .map(|p| pack::Item {
+            path: p.path,
+            media: p.media.into(),
+            bytes: p.bytes,
+        })
+        .collect();
+    items.push(pack::Item {
+        path: "style.css".into(),
+        media: "text/css".into(),
+        bytes: CSS.as_bytes().to_vec(),
+    });
     if m.language.is_empty() {
-        m.language = lang;
+        m.language = lang.clone();
     }
-    let out = epub::save(
-        &skeleton,
-        &book,
-        &epub::Change {
-            meta: &m,
-            cover: None,
+    pack::build(
+        pack::Pack {
+            uid,
+            lang: lang.clone(),
+            meta: m,
+            modified: modified.to_string(),
+            pages: pages
+                .into_iter()
+                .map(|(path, body)| pack::Item {
+                    path,
+                    media: "application/xhtml+xml".into(),
+                    bytes: body.into_bytes(),
+                })
+                .collect(),
+            files: items,
+            cover,
+            cover_page,
+            toc,
         },
-    )?;
-    epub::verify(&out, &m, &[])?;
-    Ok(out)
+        &|body| page(&title_text, &lang, body, ""),
+    )
 }
 
 #[cfg(test)]

@@ -1,20 +1,23 @@
-## BookSplice 0.5.0 Beta 5
+## BookSplice 0.5.0 Beta 6
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **Ebook tools in the MCP server.** An AI agent such as Claude Code, Codex or Claude Desktop can now tidy an ebook library with BookSplice, as it already could with audiobooks. Ask it, for example: *“Scan ~/Books for ebooks without a cover or author, find the details and save fixed copies into ~/Books/Fixed. Show me the changes first.”*
-- New tools:
-  - `scan_ebooks` lists EPUB and FB2 books in a folder tree with their problems: no title, no author, invalid ISBN, no cover, not EPUB.
-  - `open_ebook` and `get_ebook` read a book; an FB2 is converted to EPUB in memory.
-  - `find_ebook_details` looks it up in Open Library and, for Russian books, LitRes.
-  - `update_ebook` sets the details and cover; every value is checked before anything changes.
-  - `save_ebook` writes a new, verified EPUB.
-  - `close_ebook` forgets the book.
-- Source books are only read. `save_ebook` never overwrites a file, including the source. `find_ebook_details` sends only the title, author and ISBN. See [MCP.md](https://github.com/Simarglok/BookSplice/blob/main/MCP.md) for setup.
-- Tested on a real library of 1921 books (1915 EPUB, 6 FB2): read in 36 seconds with no errors. A real FB2 was opened, looked up in LitRes, edited and saved as a verified EPUB.
-- FB2: the template text “Введите сюда краткую аннотацию” is no longer taken as the description.
+- **Kindle books to EPUB** in the Ebooks tab (desktop and web) and in the MCP server. Open or drop a `.azw3` or `.mobi` file without DRM. BookSplice converts it to EPUB 3 on your device and fills the form from the book's metadata. Then you save a new EPUB. The Kindle file is not changed.
+- New Kindle books (AZW3, KF8) keep their chapters, styles, embedded fonts, pictures, cover, links and table of contents. Old MOBI books (KF6) are split into pages at their page breaks. Their links, pictures and old-style formatting (indents, alignment, font sizes) are kept.
+- Taken from the book: title, authors, publisher, date, ISBN, subjects, description, language and cover.
+- Books with DRM (most AZW files bought from Amazon, Kindle dictionaries) are refused with a clear message. So are KFX books, the format newer Kindles download.
+- Tested on 47 real Kindle books: 43 AZW3 from a real library, plus old and combined MOBI files made by Calibre.
+  - All converted in under a second each, also in the web app.
+  - Every page was checked as strict XML, and every link, picture, style and font points to an existing file.
+  - The text, pictures and table of contents match Calibre's own conversion of the same books.
+  - 4 books with DRM were refused.
+- Fixed: after you save a book, opening another one no longer asks to discard changes, unless you edited it again after saving.
 
-Also in the 0.5.0 betas: **FB2 to EPUB** (Beta 4), **Find details** in catalogs (Beta 3) and the **Ebooks** tab that edits an EPUB's details and cover (Beta 2). Books with DRM are refused.
+Also in the 0.5.0 betas:
+- MCP ebook tools (Beta 5);
+- FB2 to EPUB (Beta 4);
+- **Find details** in catalogs (Beta 3);
+- the **Ebooks** tab, which edits an EPUB's details and cover (Beta 2).
 
 ### Testing notes
 
@@ -24,22 +27,26 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Электронные книги в MCP-сервере.** Теперь ИИ-агент (Claude Code, Codex, Claude Desktop) может через BookSplice навести порядок в библиотеке электронных книг, как уже умел с аудиокнигами. Например: *«Найди в ~/Books книги без обложки или автора, найди данные и сохрани исправленные копии в ~/Books/Fixed. Сначала покажи изменения»*.
+**Книги Kindle → EPUB** во вкладке «Электронные книги» (приложение и PWA) и в MCP-сервере. Откройте или перетащите файл `.azw3` или `.mobi` без DRM. BookSplice сконвертирует его в EPUB 3 прямо на устройстве и заполнит форму из данных книги. Затем вы сохраните новый EPUB. Файл Kindle не меняется.
 
-Новые инструменты:
-- `scan_ebooks` находит книги EPUB и FB2 в папках и перечисляет их проблемы: нет названия, нет автора, неверный ISBN, нет обложки, не EPUB.
-- `open_ebook` и `get_ebook` читают книгу; FB2 конвертируется в EPUB в памяти.
-- `find_ebook_details` ищет её в Open Library, а русские книги ещё и в ЛитРес.
-- `update_ebook` меняет данные и обложку; все значения проверяются до изменения.
-- `save_ebook` пишет новый проверенный EPUB.
-- `close_ebook` закрывает книгу.
+Новые книги Kindle (AZW3, KF8) сохраняют главы, стили, встроенные шрифты, картинки, обложку, ссылки и оглавление. Старые MOBI (KF6) делятся на страницы по разрывам страниц. Их ссылки, картинки и старое оформление (отступы, выравнивание, размеры шрифта) сохраняются.
 
-Исходные книги только читаются. `save_ebook` никогда не перезаписывает файлы, в том числе исходный. `find_ebook_details` отправляет только название, автора и ISBN. Подключение описано в [MCP.md](https://github.com/Simarglok/BookSplice/blob/main/MCP.md).
+Из книги берутся название, авторы, издательство, дата, ISBN, жанры, аннотация, язык и обложка.
 
-Проверено на настоящей библиотеке из 1921 книги (1915 EPUB, 6 FB2): прочитана за 36 секунд без ошибок. Настоящая книга FB2 открыта, найдена в ЛитРес, отредактирована и сохранена как проверенный EPUB.
+Книги с DRM (большинство купленных на Amazon файлов AZW, словари Kindle) не открываются, и BookSplice понятно объясняет почему. Так же и с книгами KFX: это формат, который скачивают новые Kindle.
 
-FB2: шаблонный текст «Введите сюда краткую аннотацию» больше не попадает в аннотацию.
+Проверено на 47 настоящих книгах Kindle: 43 AZW3 из настоящей библиотеки, а также старые и комбинированные MOBI, сделанные в Calibre.
+- Каждая сконвертировалась меньше чем за секунду, в том числе в PWA.
+- Каждая страница проверена как строгий XML. Все ссылки, картинки, стили и шрифты ведут на существующие файлы.
+- Текст, картинки и оглавление совпадают с конвертацией тех же книг в Calibre.
+- 4 книги с DRM отклонены.
 
-Из прошлых бет 0.5.0: **FB2 → EPUB** (Beta 4), **«Найти данные»** в каталогах (Beta 3) и вкладка **«Электронные книги»** для правки данных и обложки EPUB (Beta 2). Книги с DRM не открываются.
+Исправлено: после сохранения книги открытие другой больше не спрашивает, отменить ли правки. Вопрос появится, только если вы правили книгу после сохранения.
+
+Из прошлых бет 0.5.0:
+- инструменты MCP для электронных книг (Beta 5);
+- FB2 → EPUB (Beta 4);
+- **«Найти данные»** в каталогах (Beta 3);
+- вкладка **«Электронные книги»** для правки данных и обложки EPUB (Beta 2).
 
 Если стоит более ранняя бета 0.5.0, обновитесь кнопкой **«Обновить»**.

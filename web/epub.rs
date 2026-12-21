@@ -6,6 +6,13 @@ mod epub;
 #[path = "../src/fb2.rs"]
 #[allow(dead_code)]
 mod fb2;
+#[path = "../src/pack.rs"]
+mod pack;
+#[path = "../src/html.rs"]
+mod html;
+#[path = "../src/mobi.rs"]
+#[allow(dead_code)]
+mod mobi;
 use std::sync::Mutex;
 
 struct State {
@@ -70,31 +77,20 @@ pub extern "C" fn open(ptr: *mut u8, len: usize, ru: bool, now: f64) -> u32 {
     let data = unsafe { Vec::from_raw_parts(ptr, len, len) };
     let mut st = STATE.lock().unwrap();
     st.book = None;
-    // An FB2 is converted first; the page saves the result as a new EPUB.
+    // FB2 and Kindle books are converted first; the page saves the result
+    // as a new EPUB.
     let mut from = None;
-    let data = if fb2::is_fb2(&data) {
-        match fb2::convert(&data, &fb2::iso_time(now.max(0.) as u64), ru) {
-            Ok(e) => {
-                from = Some("FB2");
-                e
-            }
-            Err(e) => {
-                let detail = match &e {
-                    epub::Error::Broken(s) => s.clone(),
-                    e => e.message(ru),
-                };
-                st.out = if ru {
-                    format!("Не удалось сконвертировать FB2: {detail}")
-                } else {
-                    format!("Could not convert the FB2: {detail}")
-                }
-                .into_bytes();
-                st.data = vec![];
-                return 5;
-            }
+    let data = match pack::to_epub(&data, &fb2::iso_time(now.max(0.) as u64), ru) {
+        Some(Ok((e, f))) => {
+            from = Some(f);
+            e
         }
-    } else {
-        data
+        Some(Err(msg)) => {
+            st.out = msg.into_bytes();
+            st.data = vec![];
+            return 5;
+        }
+        None => data,
     };
     match epub::open(&data) {
         Ok(b) => {

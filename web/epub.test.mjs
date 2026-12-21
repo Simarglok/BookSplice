@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { load, open, save, cover } from "./epub.js";
 
 import { zip } from "./zip.test-helper.mjs";
+import { mobi } from "./mobi.test-helper.mjs";
 const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">x</dc:identifier><dc:title>Old</dc:title><dc:creator>Анна Петрова</dc:creator><dc:language>ru</dc:language></metadata><manifest><item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c" href="c.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine><itemref idref="n"/></spine></package>`;
 const book = zip([
   ["mimetype", "application/epub+zip"],
@@ -52,4 +53,19 @@ test("converts an FB2 to an EPUB through WebAssembly", async () => {
   assert.equal(again.title, "Новое");
   assert.equal(again.from, "");
   assert.throws(() => open(new TextEncoder().encode("<FictionBook></FictionBook>"), true), /сконвертировать FB2/);
+});
+
+test("converts a Kindle book to an EPUB through WebAssembly", async () => {
+  await load(readFileSync(new URL("../docs/epub.wasm", import.meta.url)));
+  const html = `<html><head><guide></guide></head><body><h1>Глава 1</h1><p>Текст&nbsp;книги.<mbp:pagebreak/><h1>Глава 2</h1><p>Конец.</body></html>`;
+  const b = open(mobi({ title: "Тёмный лес", author: "Анна Петрова", html }), true);
+  assert.equal(b.from, "MOBI");
+  assert.equal(b.title, "Тёмный лес");
+  assert.deepEqual(b.authors, ["Анна Петрова"]);
+  assert.equal(b.language, "ru");
+  assert.deepEqual(b.toc, [{ depth: 0, title: "Глава 1" }, { depth: 0, title: "Глава 2" }]);
+  const again = open(save({ ...b, title: "Новое" }));
+  assert.equal(again.title, "Новое");
+  assert.throws(() => open(mobi({ title: "x", author: "y", html, encryption: 2 }), true), /DRM/);
+  assert.throws(() => open(new TextEncoder().encode("CONT\x02\x00 kfx"), true), /KFX/);
 });

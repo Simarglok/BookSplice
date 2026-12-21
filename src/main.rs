@@ -6,11 +6,14 @@ mod ebook;
 mod epub;
 mod exchange;
 mod fb2;
+mod html;
 mod install;
 mod language;
 mod listen;
 mod mcp;
 mod media;
+mod mobi;
+mod pack;
 #[cfg(any(not(target_os = "macos"), test))]
 mod picker;
 #[cfg(target_os = "macos")]
@@ -812,12 +815,17 @@ pub fn reveal(p: &std::path::Path) {
     #[cfg(not(any(target_os = "macos", windows)))]
     let _ = p;
 }
-// Books for the Ebooks tab: EPUB, and FB2 or a zipped FB2 to convert.
+// Books for the Ebooks tab: EPUB, and FB2 (or a zipped FB2) and Kindle
+// books to convert. KFX and DRM books are let in to be refused clearly.
 fn is_epub(path: &std::path::Path) -> bool {
     let name = path
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
-    name.ends_with(".epub") || name.ends_with(".fb2") || name.ends_with(".fb2.zip")
+    [
+        ".epub", ".fb2", ".fb2.zip", ".mobi", ".azw3", ".azw", ".prc", ".kfx",
+    ]
+    .iter()
+    .any(|e| name.ends_with(e))
 }
 fn is_picture(path: &std::path::Path) -> bool {
     matches!(
