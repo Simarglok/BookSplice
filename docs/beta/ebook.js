@@ -31,6 +31,7 @@ const LABELS = {
   isbn: ["ISBN", "ISBN"],
   subjects: ["Genres", "Жанры"],
   description: ["Description", "Аннотация"],
+  format: ["EPUB format", "Формат EPUB"],
 };
 // Several authors are separated by "&", as in Calibre, because names may
 // contain commas.
@@ -49,7 +50,8 @@ const clean = (k, v) =>
 
 export const isbnValid = isbnOk;
 const digits = (s) => String(s).replace(/[^0-9Xx]/g, "").toUpperCase();
-const label = (k) => (k === "isbn" ? "ISBN" : say(...LABELS[k]).toLowerCase());
+const label = (k) =>
+  k === "isbn" ? "ISBN" : k === "format" ? say("EPUB format", "формат EPUB") : say(...LABELS[k]).toLowerCase();
 /** What a catalog result would change: the field, its new text, and whether
  * it is ticked at first. Empty fields and a broken ISBN are filled by
  * default; what the user already has is replaced only when they tick it. */
@@ -89,9 +91,11 @@ function fileName(meta, original) {
   return original.replace(/\.epub$/i, "") + " (BookSplice).epub";
 }
 const megabytes = (n) =>
-  (n / 1048576).toLocaleString(document.documentElement.lang, {
-    maximumFractionDigits: 1,
-  }) + say(" MB", " МБ");
+  n < 1048576
+    ? Math.max(1, Math.round(n / 1024)) + say(" KB", " КБ")
+    : (n / 1048576).toLocaleString(document.documentElement.lang, {
+        maximumFractionDigits: 1,
+      }) + say(" MB", " МБ");
 
 export function ebooks({ gallery }) {
   let book = null, // what the file says
@@ -120,6 +124,8 @@ export function ebooks({ gallery }) {
     const m = form();
     const list = FIELDS.filter((k) => !same(m[k], clean(k, toForm[k]?.(book[k]) ?? book[k])));
     if (replaced) list.push("cover");
+    // A converted book is not saved yet.
+    if (book.from) list.unshift("format");
     return list;
   }
   function fill(meta) {
@@ -262,7 +268,7 @@ export function ebooks({ gallery }) {
     $("ebookCover").disabled = !has || saving;
     const list = changed();
     $("ebookSave").disabled = !has || saving || !list.length;
-    $("ebookUndo").hidden = !list.length || saving;
+    $("ebookUndo").hidden = !list.some((k) => k !== "format") || saving;
     $("ebookState").textContent = !has
       ? say("No book", "Книга не выбрана")
       : saving
@@ -292,6 +298,11 @@ export function ebooks({ gallery }) {
     const img = $("ebookPreview");
     if (img.naturalWidth && !img.hidden)
       facts[3][1] += " · " + img.naturalWidth + " × " + img.naturalHeight;
+    if (book.from)
+      facts.unshift([
+        say("Source file", "Исходный файл"),
+        book.from + say(", converted to EPUB, not saved yet", ", сконвертирован в EPUB, ещё не сохранён"),
+      ]);
     $("ebookFacts").replaceChildren(
       ...facts.flatMap(([k, v]) => {
         const dt = document.createElement("dt"),
@@ -353,14 +364,16 @@ export function ebooks({ gallery }) {
       const b = open(bytes, ru);
       book = b;
       name = file.name;
-      size = file.size;
+      size = b.size || file.size;
       replaced = null;
       find = null;
       current = b.cover ? coverBytes() : null;
       fill(b);
       $("eMore").open = false;
       preview(current);
-      if (!b.title && !b.authors.length)
+      if (b.from)
+        note(say("The book was converted from FB2. Check the details and save the EPUB.", "Книга сконвертирована из FB2. Проверьте данные и сохраните EPUB."), "ok");
+      else if (!b.title && !b.authors.length)
         note(say("The book has no title or author yet. Fill them in before saving.", "У книги нет названия и автора. Заполните их перед сохранением."), "warn");
     } catch (e) {
       note(e.code ? e.message : say("Could not open this file: ", "Не удалось открыть файл: ") + (e.message || e), "warn");
