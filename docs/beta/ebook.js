@@ -119,6 +119,13 @@ export function ebooks({ gallery }) {
     for (const [k, id] of Object.entries(INPUTS)) m[k] = clean(k, $(id).value);
     return m;
   }
+  // The details and cover of the last saved file.
+  let saved = null;
+  const snapshot = () => JSON.stringify(form());
+  // Changes that are not in a saved file yet.
+  function unsaved() {
+    return changed().length > 0 && !(saved && saved.form === snapshot() && saved.cover === replaced);
+  }
   function changed() {
     if (!book) return [];
     const m = form();
@@ -350,7 +357,7 @@ export function ebooks({ gallery }) {
   }
   async function take(file) {
     if (saving || loading) return;
-    if (changed().length && !confirm(say("Discard the changes to this book?", "Отменить правки этой книги?")))
+    if (unsaved() && !confirm(say("Discard the changes to this book?", "Отменить правки этой книги?")))
       return;
     loading = true;
     note("");
@@ -363,6 +370,7 @@ export function ebooks({ gallery }) {
       const ru = document.documentElement.lang === "ru";
       const b = open(bytes, ru);
       book = b;
+      saved = null;
       name = file.name;
       size = b.size || file.size;
       replaced = null;
@@ -372,7 +380,7 @@ export function ebooks({ gallery }) {
       $("eMore").open = false;
       preview(current);
       if (b.from)
-        note(say("The book was converted from FB2. Check the details and save the EPUB.", "Книга сконвертирована из FB2. Проверьте данные и сохраните EPUB."), "ok");
+        note(say(`The book was converted from ${b.from}. Check the details and save the EPUB.`, `Книга сконвертирована из ${b.from}. Проверьте данные и сохраните EPUB.`), "ok");
       else if (!b.title && !b.authors.length)
         note(say("The book has no title or author yet. Fill them in before saving.", "У книги нет названия и автора. Заполните их перед сохранением."), "warn");
     } catch (e) {
@@ -433,6 +441,7 @@ export function ebooks({ gallery }) {
         await w.write(blob);
         await w.close();
         note(say("Saved: ", "Сохранено: ") + handle.name, "ok");
+        saved = { form: snapshot(), cover: replaced };
       } else {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -442,6 +451,7 @@ export function ebooks({ gallery }) {
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
         note(say("Saved to Downloads: ", "Сохранено в Загрузки: ") + suggested, "ok");
+        saved = { form: snapshot(), cover: replaced };
       }
     } catch (e) {
       if (e?.name !== "AbortError") note(say("Could not save: ", "Не удалось сохранить: ") + (e.message || e), "warn");
@@ -451,9 +461,9 @@ export function ebooks({ gallery }) {
     }
   }
   function reset() {
-    if (changed().length && !confirm(say("Discard the changes to this book?", "Отменить правки этой книги?")))
+    if (unsaved() && !confirm(say("Discard the changes to this book?", "Отменить правки этой книги?")))
       return false;
-    book = null;
+    book = saved = null;
     find = null;
     current = replaced = null;
     name = "";
