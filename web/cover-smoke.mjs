@@ -63,6 +63,23 @@ try {
                 },
           }),
         );
+        // Apple Books: one matching ebook among other books of the author.
+        await p.route("https://itunes.apple.com/**", (r) =>
+          r.fulfill({
+            headers: { "access-control-allow-origin": "*" },
+            json: {
+              results: r.request().url().includes("media=ebook")
+                ? ["Sample", "Another book"].map((trackName, i) => ({
+                    trackId: 10 + i,
+                    trackName,
+                    artistName: "Some Author",
+                    artworkUrl100:
+                      "https://is1-ssl.mzstatic.com/a/" + i + ".jpg/100x100bb.jpg",
+                  }))
+                : [],
+            },
+          }),
+        );
         await p.goto("http://127.0.0.1:" + server.address().port);
         const pictures = await p.evaluate(() =>
           [1, 2, 3, 4].map((i) => {
@@ -94,6 +111,23 @@ try {
             ),
           }),
         );
+        const large = await p.evaluate(() => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 700;
+          canvas.height = 1000;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#e0d8f0";
+          ctx.fillRect(0, 0, 700, 1000);
+          return canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+        });
+        await p.route("https://is1-ssl.mzstatic.com/**", (r) => {
+          assert.equal(new URL(r.request().url()).pathname, "/a/0.jpg/2000x2000bb.jpg");
+          r.fulfill({
+            headers: { "access-control-allow-origin": "*" },
+            contentType: "image/jpeg",
+            body: Buffer.from(large, "base64"),
+          });
+        });
         p.setDefaultTimeout(8000);
         await p.selectOption("#language", "ru");
         await p.fill("#title", "Sample");
@@ -101,7 +135,7 @@ try {
         await p.click("#coverForm button");
         await p.waitForFunction(
           () =>
-            document.querySelectorAll("#coverResults article").length === 3 &&
+            document.querySelectorAll("#coverResults article").length === 4 &&
             document.querySelector("#coverStatus").textContent === "",
         );
         assert.match(
@@ -121,6 +155,10 @@ try {
           await p
             .locator("#coverSearch")
             .evaluate((el) => el.scrollWidth <= el.clientWidth),
+        );
+        assert.match(
+          await p.locator("#coverResults").innerText(),
+          /Apple Books[\s\S]*700 × 1000/,
         );
         await p.selectOption("#coverFormat", "print");
         assert.equal(await p.locator("#coverResults article").count(), 2);

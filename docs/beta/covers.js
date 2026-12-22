@@ -15,7 +15,8 @@ async function coverData(url, job, max, image = false) {
       !(
         hostname === "covers.openlibrary.org" ||
         hostname === "archive.org" ||
-        hostname.endsWith(".archive.org")
+        hostname.endsWith(".archive.org") ||
+        hostname.endsWith(".mzstatic.com")
       )
     )
       throw Error("Unexpected cover origin");
@@ -114,6 +115,52 @@ export function editions(work, entries, language) {
     (r.kind === "audio" ? 0 : 2) + (prefer && r.lang !== prefer ? 1 : 0);
   return rows.sort((a, b) => score(a) - score(b)).slice(0, 100);
 }
+const words = (s) =>
+  String(s || "")
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .match(/[\p{L}\p{N}]+/gu) || [];
+// Whether a store's result is the book asked for: stores fill the list up
+// with other books of the author.
+export function about(query, title, author) {
+  const q = words(query),
+    by = words(author),
+    all = words(title),
+    main = words(title.split(/[([:]/)[0]);
+  return (
+    q.length > 0 &&
+    (q.every((w) => all.includes(w) || by.includes(w)) ||
+      (main.length > 0 &&
+        main.every((w) => q.includes(w)) &&
+        by.some((w) => q.includes(w))))
+  );
+}
+// Books of an Apple search answer. The address in it is a thumbnail; the same
+// picture is served at any size up to the original.
+export function appleRows(data, query, kind) {
+  const rows = [];
+  for (const r of Array.isArray(data?.results) ? data.results : []) {
+    const title = String(r.trackName || r.collectionName || "").slice(0, 160),
+      id = r.trackId || r.collectionId,
+      art = String(r.artworkUrl100 || "");
+    if (!valid(id) || !/^https:\/\/[a-z0-9.-]+\.mzstatic\.com\/.+\//.test(art))
+      continue;
+    if (!about(query, title, r.artistName)) continue;
+    rows.push({
+      id: "apple" + id,
+      url: art.slice(0, art.lastIndexOf("/")) + "/2000x2000bb.jpg",
+      lang: "",
+      kind,
+      format:
+        kind === "audio" ? t("Audiobook", "Аудиокнига") : t("Ebook", "Электронная книга"),
+      year: String(r.releaseDate || "").slice(0, 4),
+      publisher: "Apple Books",
+      title,
+    });
+  }
+  return rows.slice(0, 6);
+}
+const COUNTRY = { ger: "de", fre: "fr", spa: "es", ita: "it", por: "br", pol: "pl", jpn: "jp", dut: "nl" };
 function fingerprint(img) {
   const c = document.createElement("canvas");
   c.width = c.height = 16;
@@ -146,6 +193,8 @@ export function gallery({ language, apply, current, tr }) {
     canvas = $("coverCanvas");
   let job,
     books = [],
+    // Covers from Apple Books; they answer the query, not one work.
+    extra = [],
     rows = [],
     selected,
     loading = false,
@@ -166,6 +215,7 @@ export function gallery({ language, apply, current, tr }) {
   function reset() {
     clear();
     books = [];
+    extra = [];
     works.hidden = true;
     works.replaceChildren();
   }
@@ -209,14 +259,25 @@ export function gallery({ language, apply, current, tr }) {
         fields: "key,title,author_name,cover_i",
         limit: "12",
       });
-      const data = await fetchData(
-        "https://openlibrary.org/search.json?" + params,
-        task,
-        524288,
-      );
-      const { docs } = JSON.parse(await data.text());
+      const [found, stores] = await Promise.all([
+        fetchData(
+          "https://openlibrary.org/search.json?" + params,
+          task,
+          524288,
+        )
+          .then(async (d) => JSON.parse(await d.text()).docs)
+          .then((d) => d.filter((w) => /^\/works\/OL\d+W$/.test(w.key)))
+          .catch(() => null),
+        apple(query.value.trim(), task),
+      ]);
       if (task !== job) return;
-      books = docs.filter((w) => /^\/works\/OL\d+W$/.test(w.key));
+      extra = stores;
+      if (!found && !extra.length) throw Error();
+      books = found || [];
+      if (!books.length && extra.length) {
+        failed = !found;
+        return showRows([...extra]);
+      }
       if (!books.length) {
         status.textContent = tr("noCovers");
         return;
@@ -237,6 +298,44 @@ export function gallery({ language, apply, current, tr }) {
     }
   };
   works.onchange = loadWork;
+  async function apple(text, task) {
+    const country = COUNTRY[langCode(target.language())] || "us";
+    const ask = async (media, kind) => {
+      for (const c of new Set([country, "us"]))
+        try {
+          const data = await fetchData(
+            "https://itunes.apple.com/search?" +
+              new URLSearchParams({ term: text, media, country: c, limit: "15" }),
+            task,
+            1048576,
+          );
+          const rows = appleRows(JSON.parse(await data.text()), text, kind);
+          if (rows.length) return rows;
+        } catch {}
+      return [];
+    };
+    return (
+      await Promise.all([ask("ebook", "other"), ask("audiobook", "audio")])
+    ).flat();
+  }
+  // Store covers go first; audiobook covers lead for an audiobook and close
+  // the list for an ebook.
+  const arrange = (list) => {
+    const last = (r) => +((r.kind === "audio") !== target.square) * 2 + !r.url;
+    return list.sort((a, b) => last(a) - last(b));
+  };
+  function showRows(list) {
+    rows = arrange(list);
+    format.value = "";
+    lang.replaceChildren(
+      new Option(t("All languages", "Все языки"), ""),
+      ...[...new Set(rows.map((r) => r.lang).filter(Boolean))].map(
+        (c) => new Option(languageName(c), c),
+      ),
+    );
+    $("coverFilters").hidden = !rows.length;
+    loadImages();
+  }
   async function loadWork() {
     const work = books[+works.value],
       task = start();
@@ -256,16 +355,12 @@ export function gallery({ language, apply, current, tr }) {
       entries = [];
     }
     if (task !== job) return;
-    rows = editions(work, entries, target.language());
-    format.value = "";
-    lang.replaceChildren(
-      new Option(t("All languages", "Все языки"), ""),
-      ...[...new Set(rows.map((r) => r.lang).filter(Boolean))].map(
-        (c) => new Option(languageName(c), c),
-      ),
-    );
-    $("coverFilters").hidden = !rows.length;
-    loadImages();
+    // Another work picked by hand shows only the store covers of its book.
+    const name = [work.title, work.author_name?.[0]].filter(Boolean).join(" ");
+    showRows([
+      ...extra.filter((r) => +works.value === 0 || about(name, r.title, name)),
+      ...editions(work, entries, target.language()),
+    ]);
   }
   const filtered = () =>
     rows.filter(
@@ -297,53 +392,61 @@ export function gallery({ language, apply, current, tr }) {
         if (!id) return;
         count++;
         assets.set(id, null);
-        let src;
-        try {
-          const blob = await fetchData(
-            "https://covers.openlibrary.org/b/id/" +
-              id +
-              "-L.jpg?default=false",
-            task,
-            5242880,
-            true,
-          );
-          const bytes = new Uint8Array(await blob.slice(0, 3).arrayBuffer());
-          if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255)
-            throw Error();
-          const img = new Image();
-          src = img.src = URL.createObjectURL(blob);
-          await img.decode();
-          if (task !== job) return;
-          const w = img.naturalWidth,
-            h = img.naturalHeight;
-          if (w < 32 || h < 32 || w * h > 10000000) throw Error();
-          const a = { src, blob, w, h, hash: fingerprint(img) };
-          const same = [...assets.values()].find((b) => b && duplicate(a, b));
-          if (same && same.w * same.h >= w * h) assets.set(id, same);
-          else {
-            if (same) {
-              for (const [key, value] of assets)
-                if (value === same) assets.set(key, a);
-              if (selected?.asset === same && editor.open) {
-                // Keep the current crop while a higher-resolution copy arrives.
-                Object.assign(selected, { asset: a, img, w, h });
-                draw();
-                $("coverApply").disabled = false;
-              }
-              URL.revokeObjectURL(same.src);
-            }
-            assets.set(id, a);
-            src = null;
-          }
-          render();
-        } catch {
-          if (task === job) failed = true;
-        } finally {
-          if (src) URL.revokeObjectURL(src);
+        const { url } = rows.find((r) => r.id === id);
+        if (url) {
+          if (!(await load(id, url)) && task === job) failed = true;
+          continue;
         }
+        // The small copy comes quickly; the original, often much larger,
+        // takes its place.
+        const cover = "https://covers.openlibrary.org/b/id/" + id;
+        const small = await load(id, cover + "-L.jpg?default=false");
+        if (task !== job) return;
+        const full = await load(id, cover + ".jpg?default=false");
+        if (!small && !full && task === job) failed = true;
       }
     }
-    await Promise.all([next(), next()]);
+    async function load(id, url) {
+      let src;
+      try {
+        const blob = await fetchData(url, task, 8388608, true);
+        const bytes = new Uint8Array(await blob.slice(0, 3).arrayBuffer());
+        if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255)
+          throw Error();
+        const img = new Image();
+        src = img.src = URL.createObjectURL(blob);
+        await img.decode();
+        if (task !== job) return false;
+        const w = img.naturalWidth,
+          h = img.naturalHeight;
+        if (w < 32 || h < 32 || w * h > 10000000) throw Error();
+        const a = { src, blob, w, h, hash: fingerprint(img) };
+        const same = [...assets.values()].find((b) => b && duplicate(a, b));
+        if (same && same.w * same.h >= w * h) assets.set(id, same);
+        else {
+          if (same) {
+            for (const [key, value] of assets)
+              if (value === same) assets.set(key, a);
+            if (selected?.asset === same && editor.open) {
+              // Keep the current crop while a higher-resolution copy arrives.
+              Object.assign(selected, { asset: a, img, w, h });
+              draw();
+              $("coverApply").disabled = false;
+            }
+            URL.revokeObjectURL(same.src);
+          }
+          assets.set(id, a);
+          src = null;
+        }
+        render();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        if (src) URL.revokeObjectURL(src);
+      }
+    }
+    await Promise.all([next(), next(), next(), next()]);
     if (task !== job) return;
     loading = false;
     render();

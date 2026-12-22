@@ -414,6 +414,19 @@ fn litres_ids(text: &str) -> Option<Vec<u64>> {
             .collect(),
     )
 }
+/// LitRes books with a cover for a free-text search, if it is Russian.
+pub fn litres_covers(text: &str, russian_book: bool) -> Vec<Found> {
+    let q = Query {
+        title: text.into(),
+        ..Default::default()
+    };
+    if !russian_book && !russian(&q) {
+        return vec![];
+    }
+    let mut list = litres(&q).unwrap_or_default();
+    list.retain(|f| !f.cover.is_empty());
+    list
+}
 fn litres(q: &Query) -> Option<Vec<Found>> {
     let mut ids = vec![];
     if !q.isbn.is_empty() {
@@ -453,6 +466,13 @@ fn cover_host(u: &url::Url) -> bool {
 /// A cover picture from a catalog address (JPEG or PNG), following redirects
 /// only to the catalogs' picture hosts.
 pub fn cover(address: &str) -> Option<Vec<u8>> {
+    // Open Library's "-L" copy ends at 500 pixels; take the original.
+    if let Some(id) = address
+        .strip_prefix("https://covers.openlibrary.org/b/id/")
+        .and_then(|a| a.split_once("-L.jpg")?.0.parse().ok())
+    {
+        return crate::covers::image_bytes(id);
+    }
     let mut u = url::Url::parse(address).ok()?;
     for _ in 0..4 {
         if !cover_host(&u) {

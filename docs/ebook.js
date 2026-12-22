@@ -99,8 +99,17 @@ const megabytes = (n) =>
       }) + say(" MB", " МБ");
 
 // A catalog cover, only from Open Library and its Internet Archive storage.
+// The "-L" copy ends at 500 pixels, so the original is tried first.
 async function catalogCover(url) {
-  const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
+  const full = url.replace("-L.jpg", ".jpg");
+  if (full !== url)
+    try {
+      return await loadCover(full);
+    } catch {}
+  return loadCover(url);
+}
+async function loadCover(url) {
+  const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw Error("HTTP " + r.status);
   const { protocol, hostname, port } = new URL(r.url);
   if (
@@ -114,6 +123,7 @@ async function catalogCover(url) {
   const bitmap = await createImageBitmap(new Blob([bytes]));
   const size = [bitmap.width, bitmap.height];
   bitmap.close?.();
+  if (size[0] * size[1] > 10000000) throw Error("Too large");
   return { bytes, size };
 }
 // Whether a catalog cover replaces the book's one by default: the book has

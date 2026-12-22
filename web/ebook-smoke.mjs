@@ -124,7 +124,7 @@ try {
   assert.match(asked[0], /title=Old\+title&author=Anna\+Smith&lang=eng/);
   await p.locator("#ebookFound button").first().click();
   await p.waitForSelector("#ebookTakeList label img");
-  assert.deepEqual(coverAsked, ["https://covers.openlibrary.org/b/id/42-L.jpg?default=false"]);
+  assert.deepEqual(coverAsked, ["https://covers.openlibrary.org/b/id/42.jpg?default=false"]);
   assert.match(await p.innerText("#ebookTakeList label:first-child"), /512 × 512/);
   const take = await p.$$eval("#ebookTakeList label", (ls) => ls.map((l) => [l.children[1].textContent, l.children[0].checked]));
   assert.deepEqual(take, [

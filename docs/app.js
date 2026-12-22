@@ -62,8 +62,8 @@ const dict = {
   previewCover: ["Cover preview", "Предпросмотр обложки"],
   findCover: ["Find cover", "Найти обложку"],
   coverInfo: [
-    "Open Library receives your search text. Images may load from Internet Archive. Check the edition.",
-    "Open Library получит текст поиска. Обложки могут загружаться из Internet Archive. Проверьте издание.",
+    "Open Library and Apple Books receive your search text. Images may load from Internet Archive. Check the edition.",
+    "Текст поиска получат Open Library и Apple Books. Обложки могут загружаться из Internet Archive. Проверьте издание.",
   ],
   coverHint: ["Title and author", "Название и автор"],
   search: ["Search", "Найти"],

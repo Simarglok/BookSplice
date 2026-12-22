@@ -51,7 +51,7 @@ Or: *“Scan ~/Books for ebooks without a cover or author. For each one, find th
 | `get_book` | Shows the current metadata, chapters, cover and build state. |
 | `find_metadata` | Looks up the edition in Audible, by ASIN or by title, author and runtime, then in MusicBrainz. Matches chapter titles by duration. Returns suggestions only; `musicbrainz_busy` means MusicBrainz did not answer, so try again later. |
 | `update_book` | Sets the title, author, narrator, chapter titles by id and the cover, from a local file or an Open Library id. Every value is checked before anything changes. |
-| `find_covers` | Searches Open Library for covers. |
+| `find_covers` | Searches Open Library for covers. The app itself also searches Apple Books and LitRes. |
 | `build_m4b` | Builds and verifies an M4B in the background. |
 | `build_status`, `cancel_build`, `close_book` | Follow, stop or forget a build or a book. |
 
