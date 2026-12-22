@@ -461,47 +461,50 @@ impl App {
                 self.covers
                     .open(&self.book.title, &self.book.author, language);
             }
-            if self.cover.is_some() && ui.button(crate::tr!("Правка", "Edit")).clicked()
-            {
+            if self.cover.is_some() && ui.button(crate::tr!("Правка", "Edit")).clicked() {
                 self.covers.edit(&self.book.cover);
             }
-            if self.cover.is_some() && ui.button(crate::tr!("Убрать", "Remove")).clicked()
-            {
+            if self.cover.is_some() && ui.button(crate::tr!("Убрать", "Remove")).clicked() {
                 self.cover = None;
                 self.book.cover.clear();
                 self.done = None;
             }
         });
         ui.add_space(10.);
-        field(
-            ui,
-            crate::tr!("Название", "Title"),
-            &mut self.book.title,
-            crate::tr!("Название книги", "Book title"),
-        );
-        field(
-            ui,
-            crate::tr!("Автор", "Author"),
-            &mut self.book.author,
-            crate::tr!("Имя автора", "Author name"),
-        );
-        field(
-            ui,
-            crate::tr!("Чтец", "Narrator"),
-            &mut self.book.narrator,
-            crate::tr!("Имя чтеца", "Narrator name"),
-        );
+        // Scrolls when a low window or a taller font leaves too little room.
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                field(
+                    ui,
+                    crate::tr!("Название", "Title"),
+                    &mut self.book.title,
+                    crate::tr!("Название книги", "Book title"),
+                );
+                field(
+                    ui,
+                    crate::tr!("Автор", "Author"),
+                    &mut self.book.author,
+                    crate::tr!("Имя автора", "Author name"),
+                );
+                field(
+                    ui,
+                    crate::tr!("Чтец", "Narrator"),
+                    &mut self.book.narrator,
+                    crate::tr!("Имя чтеца", "Narrator name"),
+                );
 
-        if !self.book.tracks.is_empty()
-            && ui
-                .add_sized(
-                    [ui.available_width(), 44.],
-                    action(crate::tr!("Найти метаданные", "Find metadata"), false).wrap(),
-                )
-                .clicked()
-        {
-            self.exchange.open(&self.book)
-        }
+                if !self.book.tracks.is_empty()
+                    && ui
+                        .add_sized(
+                            [ui.available_width(), 44.],
+                            action(crate::tr!("Найти метаданные", "Find metadata"), false).wrap(),
+                        )
+                        .clicked()
+                {
+                    self.exchange.open(&self.book)
+                }
+            });
     }
     fn tracks(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -1198,18 +1201,13 @@ impl eframe::App for App {
                     }
                     match (self.ebooks, left) {
                         (true, true) => self.books.sidebar(&mut area, &mut self.book_covers),
-                        (true, false) => {
-                            self.books.book(&mut area, self.art.as_ref().unwrap())
-                        }
+                        (true, false) => self.books.book(&mut area, self.art.as_ref().unwrap()),
                         (false, true) => self.sidebar(&mut area),
                         (false, false) => self.tracks(&mut area),
                     }
                     #[cfg(test)]
-                    self.spill.push((
-                        if left { "sidebar" } else { "main" },
-                        area.min_rect(),
-                        room,
-                    ));
+                    self.spill
+                        .push((if left { "sidebar" } else { "main" }, area.min_rect(), room));
                 }
                 let r = Rect::from_min_size(pos2(x, bottom + gap), vec2(width, foot));
                 card(ui, r);
