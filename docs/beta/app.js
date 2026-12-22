@@ -39,10 +39,8 @@ const dict = {
   batchSave: ["Save ZIP with EPUBs", "Сохранить ZIP с EPUB"],
   batchStop: ["Stop", "Остановить"],
   ebookUndo: ["Undo changes", "Отменить правки"],
-  tocNote: [
-    "The titles come from the book file. You can edit them.",
-    "Названия взяты из файла книги. Их можно исправить.",
-  ],
+  tocFile: ["Restore from the file", "Вернуть как в файле"],
+  tocAuto: ["Improve automatically", "Исправить автоматически"],
   catalogFind: ["Find details", "Найти данные"],
   catalogTitle: ["Details from Open Library", "Данные из Open Library"],
   catalogClose: ["Close", "Закрыть"],
