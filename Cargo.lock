@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "booksplice"
-version = "0.5.0-beta.15"
+version = "0.5.0-beta.16"
 dependencies = [
  "block2 0.6.2",
  "eframe",

@@ -1,6 +1,7 @@
 // Book details from catalogs for the Ebooks tab: Open Library for every
-// language and LitRes for Russian books. LitRes has no CORS headers, so only
-// the desktop app can ask it; the web app uses Open Library (web/catalog.js).
+// language, LitRes and FantLab for Russian books. LitRes has no CORS headers,
+// so only the desktop app can ask it; the web app uses the others
+// (web/catalog.js).
 use crate::epub::{self, Meta};
 use serde_json::Value;
 
@@ -450,6 +451,206 @@ fn litres(q: &Query) -> Option<Vec<Found>> {
     });
     Some(found.into_iter().flatten().collect())
 }
+const FANTLAB: &str = "https://api.fantlab.ru";
+fn key(s: &str) -> String {
+    s.to_lowercase()
+        .replace('ё', "е")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+// "[pub=14]Азбука[/pub]" without the markup. Other brackets stay.
+fn unmark(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('[') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let tag = rest.find(']').filter(|&j| {
+            let name = rest[1..j].trim_start_matches('/').split('=').next();
+            name.is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_alphabetic()))
+        });
+        let skip = tag.map_or(1, |j| j + 1);
+        if tag.is_none() {
+            out.push('[');
+        }
+        rest = &rest[skip..];
+    }
+    out + rest
+}
+/// Search results that are the book asked for, by title and author.
+fn fl_matches(list: &Value, q: &Query) -> Vec<u64> {
+    let title = key(&q.title);
+    let author = key(&q.author);
+    let author = author.rsplit(' ').next().unwrap_or("");
+    let s = |w: &Value, k: &str| w[k].as_str().unwrap_or("").to_string();
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| w["work_type_id"] != 4)
+        .filter(|w| {
+            let alt = s(w, "altname");
+            [s(w, "rusname"), s(w, "name")]
+                .iter()
+                .map(|n| n.as_str())
+                .chain(alt.split(';'))
+                .any(|n| key(n) == title)
+                && (author.is_empty()
+                    || key(&format!(
+                        "{} {}",
+                        s(w, "all_autor_rusname"),
+                        s(w, "all_autor_name")
+                    ))
+                    .split(' ')
+                    .any(|n| n == author))
+        })
+        .filter_map(|w| w["work_id"].as_u64())
+        .take(3)
+        .collect()
+}
+// The series a work belongs to: the innermost cycle.
+fn fl_series(d: &Value) -> Option<&Value> {
+    d["parents"]["cycles"][0]
+        .as_array()?
+        .iter()
+        .rfind(|c| c["work_type_id"] == 4)
+}
+// The number among the main books of a series; stories do not count.
+fn fl_number(series: &Value, id: &Value) -> Option<usize> {
+    series["children"]
+        .as_array()?
+        .iter()
+        .filter(|c| {
+            c["deep"] == 1
+                && c["plus"].as_u64().unwrap_or(0) == 0
+                && matches!(c["work_type"].as_str(), Some("роман" | "сборник"))
+        })
+        .position(|c| c["work_id"] == *id)
+        .map(|i| i + 1)
+}
+/// A FantLab work. An edition's own data is taken only if the edition is
+/// known.
+fn fl_found(d: &Value, series: &Value, q: &Query) -> Option<Found> {
+    let title = tidy(d["work_name"].as_str()?);
+    if title.is_empty() {
+        return None;
+    }
+    let editions: Vec<&Value> = d["editions_blocks"]
+        .as_object()
+        .into_iter()
+        .flat_map(|o| o.values())
+        .filter(|b| matches!(b["block"].as_str(), Some("paper" | "digital")))
+        .filter_map(|b| b["list"].as_array())
+        .flatten()
+        .filter(|e| e["lang_code"] == "ru" && key(e["name"].as_str().unwrap_or("")) == key(&title))
+        .collect();
+    let isbns = |e: &Value| -> Vec<String> {
+        let s = e["isbn"].as_str().unwrap_or("");
+        s.split(',').filter_map(epub::isbn).collect()
+    };
+    let edition = if let Some(want) = epub::isbn(&q.isbn) {
+        editions.iter().find(|e| isbns(e).contains(&want)).copied()
+    } else {
+        let digital: Vec<&&Value> = editions.iter().filter(|e| e["ebook"] == 1).collect();
+        match (&digital[..], &editions[..]) {
+            ([e], _) => Some(**e),
+            (_, [e]) => Some(*e),
+            _ => None,
+        }
+    };
+    let saga = fl_series(d);
+    let mut labels = vec![];
+    let often = |g: &&Value| g["percent"].as_f64().unwrap_or(0.) >= 0.5;
+    let groups = d["classificatory"]["genre_group"].as_array();
+    for g in groups
+        .into_iter()
+        .flatten()
+        .filter(|g| g["genre_group_id"] == 1)
+        .filter_map(|g| g["genre"].as_array())
+        .flatten()
+        .filter(often)
+    {
+        let inner = g["genre"].as_array().into_iter().flatten().filter(often);
+        labels.extend(
+            std::iter::once(g)
+                .chain(inner)
+                .filter_map(|x| x["label"].as_str())
+                .map(tidy),
+        );
+    }
+    let about = unmark(d["work_description"].as_str().unwrap_or(""));
+    let meta = Meta {
+        title,
+        authors: d["authors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["type"] == "autor")
+            .filter_map(|a| a["name"].as_str())
+            .map(tidy)
+            .collect(),
+        series: saga
+            .and_then(|s| s["work_name"].as_str())
+            .map(tidy)
+            .unwrap_or_default(),
+        series_index: saga
+            .and_then(|_| fl_number(series, &d["work_id"]))
+            .map_or(String::new(), |n| n.to_string()),
+        language: "ru".into(),
+        publisher: edition.map_or(String::new(), |e| {
+            let p = tidy(&unmark(e["publisher"].as_str().unwrap_or("")));
+            p.split(", ").next().unwrap_or("").to_string()
+        }),
+        date: edition
+            .and_then(|e| e["year"].as_u64())
+            .filter(|y| *y > 0)
+            .map_or(String::new(), |y| y.to_string()),
+        isbn: edition.map_or(String::new(), |e| best_isbn(&isbns(e))),
+        description: plain(&about.replace("\r\n", "\n").replace('\n', "\n\n")),
+        subjects: genres(labels),
+    };
+    Some(Found {
+        source: "FantLab",
+        link: format!("https://fantlab.ru/work{}", d["work_id"].as_u64()?),
+        meta,
+        // Its pictures are 200 pixels wide.
+        cover: String::new(),
+    })
+}
+fn fantlab(q: &Query) -> Option<Vec<Found>> {
+    if q.title.trim().is_empty() {
+        return Some(vec![]);
+    }
+    let surname = q.author.split_whitespace().last().unwrap_or("");
+    let list = get(&url(
+        &format!("{FANTLAB}/search-works"),
+        &[
+            ("q", tidy(&format!("{} {surname}", q.title)).as_str()),
+            ("page", "1"),
+            ("onlymatches", "1"),
+        ],
+    ))?;
+    let work = |id: u64| get(&format!("{FANTLAB}/work/{id}/extended"));
+    let work = &work;
+    Some(std::thread::scope(|s| {
+        let jobs: Vec<_> = fl_matches(&list, q)
+            .into_iter()
+            .map(|id| {
+                s.spawn(move || {
+                    let d = work(id)?;
+                    let series = fl_series(&d)
+                        .and_then(|c| work(c["work_id"].as_u64()?))
+                        .unwrap_or_default();
+                    fl_found(&d, &series, q)
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .filter_map(|j| j.join().ok().flatten())
+            .collect()
+    }))
+}
 // Hosts that serve catalog covers.
 fn cover_host(u: &url::Url) -> bool {
     let host = u.host_str().unwrap_or("");
@@ -504,7 +705,8 @@ pub fn search(q: &Query) -> Option<Vec<Found>> {
         return Some(vec![]);
     }
     let ru = russian(&q);
-    let (ol, lr) = std::thread::scope(|s| {
+    let (ol, lr, fl) = std::thread::scope(|s| {
+        let fl = ru.then(|| s.spawn(|| fantlab(&q)));
         let lr = ru.then(|| s.spawn(|| litres(&q)));
         let ol = s.spawn(|| {
             let mut list = open_library(&q)?;
@@ -534,14 +736,15 @@ pub fn search(q: &Query) -> Option<Vec<Found>> {
         (
             ol.join().ok().flatten(),
             lr.and_then(|h| h.join().ok().flatten()),
+            fl.and_then(|h| h.join().ok().flatten()),
         )
     });
-    if ol.is_none() && lr.is_none() {
+    if ol.is_none() && lr.is_none() && fl.is_none() {
         return None;
     }
-    let (ol, lr) = (ol.unwrap_or_default(), lr.unwrap_or_default());
+    let [ol, lr, fl] = [ol, lr, fl].map(|x| x.unwrap_or_default());
     let mut out: Vec<Found> = vec![];
-    let all = if ru { [lr, ol] } else { [ol, lr] };
+    let all = if ru { [lr, fl, ol] } else { [ol, lr, fl] };
     for f in all.into_iter().flatten() {
         if !out.iter().any(|x| same(x, &f)) {
             out.push(f)
@@ -648,6 +851,61 @@ mod tests {
                 ..Default::default()
             }
         );
+    }
+    // The same sample as in web/catalog.test.mjs.
+    #[test]
+    fn fantlab_result() {
+        let v: Value = serde_json::from_str(include_str!("../web/fantlab.sample.json")).unwrap();
+        let q = Query {
+            title: "Слова  сияния".into(),
+            author: "Брэндон Сандерсон".into(),
+            ..Default::default()
+        };
+        assert_eq!(fl_matches(&v["search"], &q), [370916]);
+        let f = fl_found(&v["work"], &v["series"], &q).unwrap();
+        assert_eq!(f.link, "https://fantlab.ru/work370916");
+        let want = Meta {
+            title: "Слова сияния".into(),
+            authors: vec!["Брендон Сандерсон".into()],
+            series: "Архив Буресвета".into(),
+            series_index: "2".into(),
+            language: "ru".into(),
+            publisher: "Азбука".into(),
+            date: "2017".into(),
+            isbn: "9785389135628".into(),
+            description: "Каладин [жив].\n\nШаллан едет.".into(),
+            subjects: vec!["Фэнтези".into(), "Эпическое фэнтези".into()],
+        };
+        assert_eq!(f.meta, want);
+        // Another ISBN: the edition is unknown, so nothing of it is taken.
+        let other = Query {
+            isbn: "978-5-389-09942-5".into(),
+            ..q
+        };
+        let f = fl_found(&v["work"], &v["series"], &other).unwrap();
+        assert_eq!((f.meta.isbn, f.meta.date), (String::new(), String::new()));
+    }
+    #[test]
+    #[ignore = "live public catalog"]
+    fn live_fantlab() {
+        for (title, author, series, n) in [
+            ("Путь королей", "Брендон Сандерсон", "Архив Буресвета", "1"),
+            ("Давший клятву", "Брендон Сандерсон", "Архив Буресвета", "3"),
+            ("Сто лет одиночества", "Габриэль Гарсиа Маркес", "", ""),
+        ] {
+            let l = fantlab(&Query {
+                title: title.into(),
+                author: author.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            eprintln!("{l:#?}");
+            assert_eq!(
+                (l[0].meta.series.as_str(), l[0].meta.series_index.as_str()),
+                (series, n)
+            );
+            assert!(!l[0].meta.description.is_empty());
+        }
     }
     #[test]
     #[ignore]

@@ -1,0 +1,206 @@
+{
+ "search": [
+  {
+   "work_id": 1,
+   "work_type_id": 21,
+   "rusname": "Рецензия на «Слова сияния»",
+   "name": "",
+   "altname": "",
+   "all_autor_rusname": "Иван Сандерсон",
+   "all_autor_name": ""
+  },
+  {
+   "work_id": 2,
+   "work_type_id": 1,
+   "rusname": "Слова сияния",
+   "name": "",
+   "altname": "",
+   "all_autor_rusname": "Другой Автор",
+   "all_autor_name": ""
+  },
+  {
+   "work_id": 3,
+   "work_type_id": 4,
+   "rusname": "Слова сияния",
+   "name": "",
+   "altname": "",
+   "all_autor_rusname": "Брендон Сандерсон",
+   "all_autor_name": ""
+  },
+  {
+   "work_id": 370916,
+   "work_type_id": 1,
+   "rusname": "Слова сияния",
+   "name": "Words of Radiance",
+   "altname": "",
+   "all_autor_rusname": "Брендон Сандерсон",
+   "all_autor_name": "Brandon Sanderson"
+  }
+ ],
+ "work": {
+  "work_id": 370916,
+  "work_name": "Слова сияния",
+  "authors": [
+   {
+    "type": "autor",
+    "name": "Брендон Сандерсон"
+   }
+  ],
+  "work_description": "[b]Каладин[/b] [жив].\r\nШаллан <i>едет</i>.",
+  "parents": {
+   "cycles": [
+    [
+     {
+      "work_id": 502648,
+      "work_type_id": 4,
+      "work_name": "Космер"
+     },
+     {
+      "work_id": 224234,
+      "work_type_id": 4,
+      "work_name": "Архив Буресвета"
+     },
+     {
+      "work_id": 9,
+      "work_type_id": 48,
+      "work_name": "Условный"
+     }
+    ]
+   ]
+  },
+  "classificatory": {
+   "genre_group": [
+    {
+     "genre_group_id": 2,
+     "genre": [
+      {
+       "label": "Военное",
+       "percent": 1
+      }
+     ]
+    },
+    {
+     "genre_group_id": 1,
+     "genre": [
+      {
+       "label": "Фэнтези",
+       "percent": 1,
+       "genre": [
+        {
+         "label": "Эпическое фэнтези",
+         "percent": 0.9
+        },
+        {
+         "label": "Героическое фэнтези",
+         "percent": 0.3
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "editions_blocks": {
+   "10": {
+    "block": "paper",
+    "list": [
+     {
+      "lang_code": "ru",
+      "name": "Слова сияния",
+      "isbn": "5-8159-0096-6",
+      "year": 2015,
+      "publisher": "[pub=14]Азбука[/pub], [pub=1431]Азбука-Аттикус[/pub]",
+      "ebook": 0
+     },
+     {
+      "lang_code": "ru",
+      "name": "Слова сияния",
+      "isbn": "",
+      "year": 2019,
+      "publisher": "[pub=14]Азбука[/pub], [pub=1431]Азбука-Аттикус[/pub]",
+      "ebook": 0
+     }
+    ]
+   },
+   "30": {
+    "block": "audio",
+    "list": [
+     {
+      "lang_code": "ru",
+      "name": "Слова сияния",
+      "isbn": "",
+      "year": 2018,
+      "publisher": "[pub=14]Азбука[/pub], [pub=1431]Азбука-Аттикус[/pub]",
+      "ebook": 0
+     }
+    ]
+   },
+   "34": {
+    "block": "digital",
+    "list": [
+     {
+      "lang_code": "ru",
+      "name": "Слова сияния",
+      "isbn": "978-5-389-13562-8",
+      "year": 2017,
+      "publisher": "[pub=14]Азбука[/pub], [pub=1431]Азбука-Аттикус[/pub]",
+      "ebook": 1
+     }
+    ]
+   },
+   "80": {
+    "block": "paper",
+    "list": [
+     {
+      "lang_code": "en",
+      "name": "Words of Radiance",
+      "isbn": "",
+      "year": 2017,
+      "publisher": "[pub=14]Азбука[/pub], [pub=1431]Азбука-Аттикус[/pub]",
+      "ebook": 0
+     }
+    ]
+   }
+  }
+ },
+ "series": {
+  "children": [
+   {
+    "work_id": 224233,
+    "deep": 1,
+    "plus": null,
+    "work_type": "роман"
+   },
+   {
+    "work_id": 5,
+    "deep": 1,
+    "plus": 1,
+    "work_type": "рассказ"
+   },
+   {
+    "work_id": 6,
+    "deep": 1,
+    "plus": null,
+    "work_type": "повесть"
+   },
+   {
+    "work_id": 7,
+    "deep": 2,
+    "plus": null,
+    "work_type": "роман"
+   },
+   {
+    "work_id": 370916,
+    "deep": 1,
+    "plus": null,
+    "work_type": "роман"
+   },
+   {
+    "work_id": 8,
+    "deep": 1,
+    "plus": null,
+    "work_type": "роман"
+   }
+  ]
+ }
+}

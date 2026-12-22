@@ -219,6 +219,21 @@ try {
   assert.equal(fbBook.series, "Хроники");
   assert.deepEqual(fbBook.authors, ["Анна Петрова"]);
   if (shots) await p.screenshot({ path: shots + "/ebook-fb2" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  // A Russian book is looked up on FantLab too.
+  const fl = JSON.parse(fs.readFileSync("fantlab.sample.json", "utf8").replaceAll("Слова сияния", "Тёмный лес").replaceAll("Брендон Сандерсон", "Анна Петрова"));
+  await p.route("https://api.fantlab.ru/**", (r) => {
+    const u = r.request().url();
+    const body = u.includes("search-works") ? fl.search : u.includes("224234") ? fl.series : fl.work;
+    r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+  });
+  await p.click("#ebookFind");
+  await p.waitForSelector("#ebookTakeList label");
+  assert.match(await p.innerText("#ebookFound"), /Тёмный лес\s+FantLab · Анна Петрова · 2017 · Азбука/);
+  if (shots) await p.screenshot({ path: shots + "/ebook-fantlab" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  await p.click("#ebookApply");
+  await p.waitForFunction(() => /Подставлено из FantLab/.test(document.querySelector("#ebookNotice").textContent));
+  assert.equal(await p.inputValue("#ePublisher"), "Азбука");
+  p.once("dialog", (d) => d.accept());
   // A Kindle book is converted too; one with DRM is refused.
   const kindle = mobi({ title: "Ночной сад", author: "Ольга Иванова", html: "<html><body><h1>Глава 1</h1><p>Текст.<mbp:pagebreak/><h1>Глава 2</h1><p>Конец.</body></html>" });
   await p.setInputFiles("#ebookFile", { name: "garden.mobi", mimeType: "application/octet-stream", buffer: Buffer.from(kindle) });

@@ -1,12 +1,13 @@
-## BookSplice 0.5.0 Beta 15
+## BookSplice 0.5.0 Beta 16
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **A poor table of contents is improved when you open the book.** If the entries are only numbers or file names, BookSplice takes the headings from the chapters. Numbers that have no heading become "Chapter 1", "Chapter 2" in the language of the book.
-- Nothing is saved until you save a new EPUB. A note above the contents shows what changed, and **Restore from the file** brings the old titles back. You can also edit any title.
-- **Chapter names from Audible** (desktop and MCP). When the contents only number the chapters, **Find details** also looks for the audiobook in English, German, French, Spanish or Italian. The names are added only if both have the same last chapter number. The title and author are sent to Audible, and the audiobook's ID to audnex.us. Opening a book sends nothing.
+- **Details for Russian books in the web app.** **Find details** now also searches [FantLab](https://fantlab.ru), which covers fantasy and much other fiction. It gives the description, genres, series and the number in the series. Before, the web app searched only Open Library, which has few Russian books.
+- The ISBN, publisher and year are filled in only when it is clear which edition you have.
+- The desktop app and MCP search FantLab too, next to LitRes. FantLab receives the title and the author's surname, only for Russian books. Its covers are too small, so they are not offered.
 
 Also in the 0.5.0 betas:
+- automatic improvement of a poor table of contents (Beta 15);
 - editing the table of contents (Beta 14);
 - more and larger covers from Apple Books, LitRes and Open Library (Beta 13);
 - desktop layout fixes for smaller windows (Beta 12);
@@ -29,13 +30,14 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Бедное оглавление исправляется при открытии книги.** Если в нём только номера или имена файлов, BookSplice берёт заголовки из самих глав. Номера, для которых заголовка нет, становятся «Глава 1», «Глава 2» на языке книги.
+**Данные о русских книгах в PWA.** **«Найти данные»** теперь ищет и на [FantLab](https://fantlab.ru): там есть фантастика и много другой прозы. Оттуда берутся аннотация, жанры, серия и номер в серии. Раньше PWA искала только в Open Library, где русских книг мало.
 
-Ничего не записывается, пока вы не сохраните новый EPUB. Над оглавлением написано, что изменилось, а **«Вернуть как в файле»** возвращает прежние названия. Любое название можно исправить вручную.
+ISBN, издательство и год подставляются, только если понятно, какое у вас издание.
 
-**Названия глав с Audible** (приложение для компьютера и MCP). Если в оглавлении одни номера, **«Найти данные»** ищет и аудиокнигу на английском, немецком, французском, испанском или итальянском. Названия добавляются, только если номер последней главы совпадает. Название и автор отправляются в Audible, а номер аудиокниги в audnex.us. При открытии книги ничего не отправляется.
+Приложение для компьютера и MCP тоже ищут на FantLab, вместе с ЛитРес. FantLab получает название и фамилию автора, и только для русских книг. Обложки там слишком маленькие, поэтому они не предлагаются.
 
 Из прошлых бет 0.5.0:
+- автоматическое исправление бедного оглавления (Beta 15);
 - правка оглавления (Beta 14);
 - больше обложек, и они крупнее: Apple Books, ЛитРес и Open Library (Beta 13);
 - исправления вёрстки приложения в небольших окнах (Beta 12);

@@ -957,7 +957,7 @@ fn find_ebook_details(e: &Ebook, a: &Value) -> Result<Value, String> {
         .filter_map(|(i, n)| Some(json!({"index": i, "title": n?})))
         .collect();
     let found = crate::catalog::search(&q)
-        .ok_or("Open Library and LitRes did not answer. Try again later.")?;
+        .ok_or("The catalogs did not answer. Try again later.")?;
     Ok(json!({
         "results": found.iter().map(|f| {
             let mut r = json!({"source": f.source, "link": f.link, "metadata": meta_json(&f.meta)});
@@ -1251,7 +1251,7 @@ trust with update_book (order_only chapter suggestions need care); optionally fi
 build_m4b to a new .m4b path, then poll build_status until done. Source files are never changed or deleted and \
 existing files are never overwritten. Ask the user before deleting or moving anything yourself.
 
-Ebooks (EPUB, and FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT and CBZ converted to EPUB): scan_ebooks lists books with their metadata and problems; open_ebook reads one; find_ebook_details searches Open Library and, for Russian books, LitRes by ISBN or title and author; update_ebook sets title, authors, series, number, language, publisher, date, ISBN, genres, description and cover; save_ebook writes a new, verified .epub (never over the source or another file).";
+Ebooks (EPUB, and FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT and CBZ converted to EPUB): scan_ebooks lists books with their metadata and problems; open_ebook reads one; find_ebook_details searches Open Library and, for Russian books, LitRes and FantLab by ISBN or title and author; update_ebook sets title, authors, series, number, language, publisher, date, ISBN, genres, description and cover; save_ebook writes a new, verified .epub (never over the source or another file).";
 
 fn tools() -> Value {
     let id = json!({"type": "string", "description": "Book id returned by open_book"});
@@ -1340,7 +1340,7 @@ fn tools() -> Value {
         {"name": "get_ebook", "title": "Show an ebook", "description": "Current metadata to be saved, what changed, cover, contents and warnings of an open ebook.",
          "annotations": {"readOnlyHint": true}, "inputSchema": ebook_only},
         {"name": "find_ebook_details", "title": "Find ebook details",
-         "description": "Search Open Library and, for Russian books, LitRes by ISBN or by title and author. Returns editions with title, authors, series and number, language, publisher, date, ISBN, genres, description and a cover_url when the catalog has a cover. Suggestions only; nothing is changed.",
+         "description": "Search Open Library and, for Russian books, LitRes and FantLab by ISBN or by title and author. Returns editions with title, authors, series and number, language, publisher, date, ISBN, genres, description and a cover_url when the catalog has a cover. Suggestions only; nothing is changed.",
          "annotations": {"readOnlyHint": true, "openWorldHint": true},
          "inputSchema": {"type": "object", "properties": {
             "ebook_id": ebook_id,

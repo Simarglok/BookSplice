@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { date, olDescription, genres, olFound, search } from "./catalog.js";
+import { readFileSync } from "node:fs";
+import { date, olDescription, genres, olFound, flMatches, flFound, search } from "./catalog.js";
 import { offer, betterCover } from "./ebook.js";
 
 test("dates, descriptions and genres follow the desktop rules", () => {
@@ -107,4 +108,37 @@ test("a catalog cover is ticked when the book has none or a small one", () => {
   assert.equal(betterCover([200, 300], [1000, 1500]), true);
   assert.equal(betterCover([800, 1200], [1000, 1500]), false);
   assert.equal(betterCover([200, 300], [100, 150]), false);
+});
+
+const sample = JSON.parse(readFileSync(new URL("./fantlab.sample.json", import.meta.url)));
+test("reads a FantLab work with its series and edition", async () => {
+  const q = { title: "Слова  сияния", author: "Брэндон Сандерсон" };
+  assert.deepEqual(flMatches(sample.search, q).map((w) => w.work_id), [370916]);
+  assert.deepEqual(flFound(sample.work, sample.series, q).meta, {
+    title: "Слова сияния",
+    authors: ["Брендон Сандерсон"],
+    series: "Архив Буресвета",
+    series_index: "2",
+    language: "ru",
+    publisher: "Азбука",
+    date: "2017",
+    isbn: "9785389135628",
+    subjects: ["Фэнтези", "Эпическое фэнтези"],
+    description: "Каладин [жив].\n\nШаллан едет.",
+  });
+  // Another ISBN: the edition is unknown, so nothing of it is taken.
+  assert.equal(flFound(sample.work, sample.series, { ...q, isbn: "978-5-389-09942-5" }).meta.date, "");
+  // A Russian book asks FantLab too; one catalog that is down is not an error.
+  const asked = [];
+  const fetcher = async (u) => {
+    asked.push(String(u));
+    if (String(u).includes("openlibrary")) return { ok: false, status: 503 };
+    const body = String(u).includes("search") ? sample.search : String(u).includes("224234") ? sample.series : sample.work;
+    return { ok: true, json: async () => body };
+  };
+  const found = await search(q, fetcher);
+  assert.deepEqual(found.map((f) => [f.source, f.meta.series_index]), [["FantLab", "2"]]);
+  asked.length = 0;
+  await assert.rejects(search({ title: "Words of Radiance", language: "en" }, fetcher));
+  assert.ok(!asked.some((u) => u.includes("fantlab")));
 });
