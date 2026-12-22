@@ -163,6 +163,7 @@ fn field_name(k: &str) -> &'static str {
         "subjects" => tr!("жанры", "genres"),
         "description" => tr!("аннотация", "description"),
         "format" => tr!("формат EPUB", "EPUB format"),
+        "toc" => tr!("оглавление", "contents"),
         _ => tr!("обложка", "cover"),
     }
 }
@@ -273,16 +274,16 @@ pub(crate) fn write(
     book: &epub::Book,
     meta: &epub::Meta,
     cover: Option<&(Vec<u8>, String)>,
+    toc: Option<&[String]>,
     out: &Path,
     ru: bool,
 ) -> Result<(), String> {
     let change = epub::Change {
         meta,
         cover: cover.map(|(b, m)| (b.as_slice(), m.as_str())),
+        toc,
     };
-    let bytes = epub::save(data, book, &change)
-        .and_then(|bytes| epub::verify(&bytes, meta, &book.damaged).map(|_| bytes))
-        .map_err(|e| e.message(ru))?;
+    let bytes = epub::save_checked(data, book, &change).map_err(|e| e.message(ru))?;
     let tmp = out.with_extension("epub.part");
     std::fs::write(&tmp, &bytes)
         .and_then(|_| std::fs::rename(&tmp, out))
@@ -412,6 +413,18 @@ struct Loaded {
     cover: Vec<u8>,
     // What the quick check found in the book.
     issues: Vec<crate::check::Issue>,
+    // Fuller titles from the text for contents entries that are numbers.
+    headings: Vec<Option<String>>,
+}
+fn titles(book: &epub::Book) -> Vec<String> {
+    book.toc.iter().map(|t| t.title.clone()).collect()
+}
+// Whether edited contents titles differ. An empty one keeps the old title.
+fn retitled(book: &epub::Book, titles: &[String]) -> bool {
+    book.toc.iter().zip(titles).any(|(t, n)| {
+        let n = epub::clean_title(n);
+        !n.is_empty() && n != t.title
+    })
 }
 
 // Many books to EPUB: found, then running, then finished with a report.
@@ -445,11 +458,80 @@ enum Want {
     Save,
     Report(String),
 }
+/// The table of contents with editable titles.
+fn contents(ui: &mut Ui, l: &Loaded, toc: &mut [String]) {
+    ui.label(
+        RichText::new(trf!("Оглавление · {}", "Table of contents · {}", toc.len())).font(bold(15.)),
+    );
+    ui.add(
+        Label::new(
+            RichText::new(tr!(
+                "Названия взяты из файла книги. Их можно исправить.",
+                "The titles come from the book file. You can edit them."
+            ))
+            .size(13.)
+            .color(MUTED),
+        )
+        .wrap(),
+    );
+    // Headings for the entries the user has not edited.
+    let offers: Vec<(usize, &String)> = l
+        .headings
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| Some((i, h.as_ref()?)))
+        .filter(|(i, _)| toc[*i] == l.book.toc[*i].title)
+        .collect();
+    if let Some((i, first)) = offers.first() {
+        ui.add_space(4.);
+        let clicked = chips(ui, |ui| {
+            ui.button(trf!(
+                "Взять заголовки из текста · {}",
+                "Use headings from the text · {}",
+                offers.len()
+            ))
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(format!("{} → {first}", toc[*i]))
+            .clicked()
+        });
+        if clicked {
+            for (i, h) in &offers {
+                toc[*i] = h.to_string();
+            }
+        }
+    }
+    ui.add_space(6.);
+    ui.spacing_mut().item_spacing.y = 4.;
+    for (i, (t, title)) in l.book.toc.iter().zip(toc).enumerate() {
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
+        // A long contents draws only what is in view, and a little around it
+        // so Tab reaches the next field.
+        if !ui.is_rect_visible(row.expand(60.)) {
+            continue;
+        }
+        let row = row.with_min_x(row.left() + t.depth.min(4) as f32 * 16.);
+        let edit = ui.put(
+            row,
+            TextEdit::singleline(title)
+                .id_salt(("ebook-toc", i))
+                .desired_width(f32::INFINITY)
+                .margin(Margin::symmetric(9, 6)),
+        );
+        if edit.lost_focus() && epub::clean_title(title).is_empty() {
+            title.clone_from(&t.title);
+        }
+        if *title != t.title && !edit.has_focus() {
+            edit.on_hover_text(trf!("В файле: {}", "In the file: {}", t.title));
+        }
+    }
+}
 #[derive(Default)]
 pub struct Editor {
     dialog: Option<dialog::Dialog<Want, Option<PathBuf>>>,
     loaded: Option<Loaded>,
     form: Form,
+    // Titles of the contents as edited, in the book's order.
+    toc: Vec<String>,
     replaced: Option<(Vec<u8>, String)>,
     texture: Option<TextureHandle>,
     size: Option<[usize; 2]>,
@@ -459,6 +541,7 @@ pub struct Editor {
     saved: Option<PathBuf>,
     // The details last saved; a new cover or catalog data clears `saved`.
     saved_meta: Option<epub::Meta>,
+    saved_toc: Vec<String>,
     more: bool,
     find: Option<Find>,
     batch: Option<Batch>,
@@ -472,6 +555,12 @@ impl Editor {
         self.form.series_index = "3".into();
         self.form.isbn = "978-0-7653-2636-0".into();
         self.more = true;
+        if let Some(h) = self.loaded.as_mut().and_then(|l| l.headings.last_mut()) {
+            *h = Some("A long heading taken from the text of the chapter".into());
+        }
+        if let Some(t) = self.toc.first_mut() {
+            *t = "Chapter 1. A new title that is longer than the narrow card has room for".into();
+        }
     }
     /// Catalog results for the screenshot test.
     #[cfg(test)]
@@ -946,6 +1035,9 @@ impl Editor {
         if l.from.is_some() {
             v.insert(0, "format")
         }
+        if retitled(&l.book, &self.toc) {
+            v.push("toc")
+        }
         if self.replaced.is_some() {
             v.push("cover")
         }
@@ -961,7 +1053,9 @@ impl Editor {
     /// Open a book, asking first when edits would be lost.
     // Changes that are not in a saved file yet.
     fn unsaved(&self) -> bool {
-        let saved = self.saved.is_some() && self.saved_meta.as_ref() == Some(&self.form.meta());
+        let saved = self.saved.is_some()
+            && self.saved_meta.as_ref() == Some(&self.form.meta())
+            && self.saved_toc == self.toc;
         !saved && !self.list().is_empty()
     }
     pub fn request_open(&mut self, path: PathBuf) {
@@ -1003,7 +1097,9 @@ impl Editor {
             Ok((data, book, from)) => {
                 let cover = cover_of(&data, &book);
                 let issues = crate::check::check(&data, &book);
+                let headings = crate::headings::headings(&data, &book);
                 *self = Self {
+                    toc: titles(&book),
                     form: Form::from(&book.meta),
                     loaded: Some(Loaded {
                         path,
@@ -1012,6 +1108,7 @@ impl Editor {
                         book,
                         cover,
                         issues,
+                        headings,
                     }),
                     ..Default::default()
                 };
@@ -1108,6 +1205,7 @@ impl Editor {
             );
         }
         let (data, book, cover) = (l.data.clone(), l.book.clone(), self.replaced.clone());
+        let toc = retitled(&l.book, &self.toc).then(|| self.toc.clone());
         let ru = crate::language::ru();
         let (tx, rx) = mpsc::channel();
         self.saving = Some(rx);
@@ -1115,7 +1213,16 @@ impl Editor {
         self.saved = None;
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let result = write(&data, &book, &meta, cover.as_ref(), &out, ru).map(|_| out);
+            let result = write(
+                &data,
+                &book,
+                &meta,
+                cover.as_ref(),
+                toc.as_deref(),
+                &out,
+                ru,
+            )
+            .map(|_| out);
             let _ = tx.send(result);
             ctx.request_repaint();
         });
@@ -1216,6 +1323,7 @@ impl Editor {
                     );
                     self.saved = Some(p);
                     self.saved_meta = Some(self.form.meta());
+                    self.saved_toc = self.toc.clone();
                 }
                 Err(e) => self.say(
                     format!("Не удалось сохранить: {e}"),
@@ -1780,6 +1888,8 @@ impl Editor {
             Some([w, h]) if !self.cover_bytes().is_empty() => format!("{cover} · {w} × {h}"),
             _ => cover.to_string(),
         };
+        let busy = self.busy();
+        let mut toc = std::mem::take(&mut self.toc);
         // Everything below the heading scrolls together, so facts and
         // warnings never push the contents out of a low card.
         ScrollArea::vertical()
@@ -1861,26 +1971,11 @@ impl Editor {
                     );
                 }
                 ui.add_space(10.);
-                if l.book.toc.is_empty() {
-                    return;
-                }
-                ui.label(
-                    RichText::new(trf!(
-                        "Оглавление · {}",
-                        "Table of contents · {}",
-                        l.book.toc.len()
-                    ))
-                    .font(bold(15.)),
-                );
-                ui.add_space(4.);
-                ui.spacing_mut().item_spacing.y = 5.;
-                for t in &l.book.toc {
-                    ui.horizontal(|ui| {
-                        ui.add_space(t.depth.min(4) as f32 * 16.);
-                        ui.add(Label::new(&t.title).truncate());
-                    });
+                if !toc.is_empty() {
+                    ui.add_enabled_ui(!busy, |ui| contents(ui, l, &mut toc));
                 }
             });
+        self.toc = toc;
     }
     fn empty(&mut self, ui: &mut Ui, art: &TextureHandle) {
         let r = ui.available_rect_before_wrap();
@@ -2047,6 +2142,7 @@ impl Editor {
                 {
                     let l = self.loaded.as_ref().unwrap();
                     self.form = Form::from(&l.book.meta);
+                    self.toc = titles(&l.book);
                     self.replaced = None;
                     self.texture = None;
                     self.note = None;
@@ -2150,7 +2246,7 @@ mod tests {
             "Анна Петрова - Тёмный лес.epub"
         );
         let out = dir.path().join("new.epub");
-        write(&l.data, &l.book, &e.form.meta(), None, &out, true).unwrap();
+        write(&l.data, &l.book, &e.form.meta(), None, None, &out, true).unwrap();
         assert_eq!(
             epub::open(&std::fs::read(&out).unwrap())
                 .unwrap()
@@ -2168,6 +2264,7 @@ mod tests {
         e.ask = None;
         e.saved = Some(dir.path().join("saved.epub"));
         e.saved_meta = Some(e.form.meta());
+        e.saved_toc = e.toc.clone();
         assert!(!e.unsaved());
         e.form.title.push_str(" 2");
         assert!(e.unsaved());
@@ -2180,6 +2277,51 @@ mod tests {
             .starts_with("Could not convert the FB2"));
     }
     #[test]
+    fn edits_the_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("book.epub");
+        let bytes = crate::headings::tests::numbered(
+            &["1", "2"],
+            &[
+                "<h1>1</h1><h2>Rain</h2><p>x</p>",
+                "<p>2</p><p>Snow fell.</p>",
+            ],
+        );
+        std::fs::write(&src, &bytes).unwrap();
+        let mut e = Editor::default();
+        e.open(src);
+        assert_eq!(e.toc, ["1", "2"]);
+        let l = e.loaded.as_ref().unwrap();
+        assert_eq!(l.headings, [Some("1. Rain".to_string()), None]);
+        assert!(e.list().is_empty());
+        // Emptied or respaced titles are no change.
+        e.toc = vec!["".into(), " 2 ".into()];
+        assert!(e.list().is_empty());
+        e.toc = vec!["1. Rain".into(), "Chapter 2".into()];
+        assert_eq!(e.list(), ["toc"]);
+        assert!(e.unsaved());
+        let l = e.loaded.as_ref().unwrap();
+        let out = dir.path().join("new.epub");
+        write(
+            &l.data,
+            &l.book,
+            &e.form.meta(),
+            None,
+            Some(&e.toc),
+            &out,
+            true,
+        )
+        .unwrap();
+        let back = epub::open(&std::fs::read(&out).unwrap()).unwrap();
+        assert_eq!(titles(&back), e.toc);
+        e.saved = Some(out);
+        e.saved_meta = Some(e.form.meta());
+        e.saved_toc = e.toc.clone();
+        assert!(!e.unsaved());
+        e.toc[0].push('!');
+        assert!(e.unsaved());
+    }
+    #[test]
     fn writes_a_checked_copy() {
         let data = epub::tests::book3();
         let book = epub::open(&data).unwrap();
@@ -2189,7 +2331,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("new.epub");
         let jpeg = (b"\xff\xd8\xff new".to_vec(), "image/jpeg".to_string());
-        write(&data, &book, &form.meta(), Some(&jpeg), &out, false).unwrap();
+        write(&data, &book, &form.meta(), Some(&jpeg), None, &out, false).unwrap();
         let saved = std::fs::read(&out).unwrap();
         let back = epub::open(&saved).unwrap();
         assert!(changes(&back.meta, &form).is_empty());
@@ -2199,7 +2341,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         // A target that cannot be written leaves nothing behind.
         let bad = dir.path().join("missing/new.epub");
-        assert!(write(&data, &book, &form.meta(), None, &bad, false).is_err());
+        assert!(write(&data, &book, &form.meta(), None, None, &bad, false).is_err());
     }
     #[test]
     fn catalog_cover() {

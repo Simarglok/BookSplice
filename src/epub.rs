@@ -2,8 +2,9 @@
 // desktop app and the web app (compiled to WebAssembly by web/epub.rs).
 //
 // Saving never rewrites the book: entries that do not change are copied
-// with their original compressed bytes. Only the package document (OPF) and
-// a replaced cover image are written anew, stored without compression.
+// with their original compressed bytes. Only the package document (OPF), a
+// replaced cover image and a contents file with new titles are written anew,
+// stored without compression.
 // Metadata groups that the user did not change are left exactly as they were.
 
 use std::fmt::Write as _;
@@ -729,6 +730,8 @@ pub struct Meta {
 pub struct Toc {
     pub title: String,
     pub depth: usize,
+    /// Where the entry leads: the file in the archive and "#anchor", if any.
+    pub href: String,
 }
 
 #[derive(Clone, Debug)]
@@ -740,6 +743,9 @@ pub struct Book {
     pub meta: Meta,
     pub cover: Option<Cover>,
     pub toc: Vec<Toc>,
+    // The navigation files; the contents are read from the first that has any.
+    pub nav: Option<String>,
+    pub ncx: Option<String>,
     pub chapters: usize, // spine items
     // Entries that were already damaged in the source file.
     pub damaged: Vec<String>,
@@ -1008,18 +1014,20 @@ pub fn open(d: &[u8]) -> Result<Book, Error> {
         .iter()
         .find(|e| e.attr("media-type") == Some("application/x-dtbncx+xml"))
         .and_then(|e| e.attr("href"));
-    let mut toc = vec![];
-    if let Some(e) = nav.and_then(|h| find(&resolve(&opf_path, h))) {
-        if let Ok(x) = read(d, e) {
-            toc = nav_toc(&String::from_utf8_lossy(&x));
-        }
-    }
+    let path = |h: Option<&str>| h.map(|h| resolve(&opf_path, h));
+    let (nav, ncx) = (path(nav), path(ncx));
+    let labels = |p: &Option<String>, f: Labels| -> Vec<Toc> {
+        p.as_ref()
+            .and_then(|p| Some((p, read(d, find(p)?).ok()?)))
+            .map(|(p, x)| f(p, &String::from_utf8_lossy(&x)))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| l.toc)
+            .collect()
+    };
+    let mut toc = labels(&nav, nav_labels);
     if toc.is_empty() {
-        if let Some(e) = ncx.and_then(|h| find(&resolve(&opf_path, h))) {
-            if let Ok(x) = read(d, e) {
-                toc = ncx_toc(&String::from_utf8_lossy(&x));
-            }
-        }
+        toc = labels(&ncx, ncx_labels);
     }
     let damaged = entries
         .iter()
@@ -1034,6 +1042,8 @@ pub fn open(d: &[u8]) -> Result<Book, Error> {
         meta,
         cover,
         toc,
+        nav,
+        ncx,
         chapters,
         damaged,
     })
@@ -1134,63 +1144,237 @@ fn number(s: &str) -> String {
     }
 }
 
-fn nav_toc(xml: &str) -> Vec<Toc> {
+// A contents entry and where its title stands in the navigation file.
+struct Label {
+    toc: Toc,
+    at: (usize, usize),
+}
+// Reads the entries of a navigation file: its path and text.
+type Labels = fn(&str, &str) -> Vec<Label>;
+// Where a link leads: the file in the archive and "#anchor", if any.
+fn target(base: &str, href: &str) -> String {
+    let (file, anchor) = href.split_once('#').unwrap_or((href, ""));
+    let file = if file.is_empty() {
+        base.to_string()
+    } else {
+        resolve(base, file)
+    };
+    if anchor.is_empty() {
+        file
+    } else {
+        format!("{file}#{}", percent_decode(anchor))
+    }
+}
+// The range of an element's title. A title wrapped in one inner element, like
+// <a><span>1</span></a>, keeps the wrapper.
+fn title_at(xml: &str, els: &[El], mut i: usize) -> (usize, usize) {
+    let whole = text(xml, &els[i]);
+    loop {
+        let end = els[i].inner.1;
+        let mut inside = els[i + 1..]
+            .iter()
+            .take_while(|e| e.start < end)
+            .filter(|e| e.depth == els[i].depth + 1);
+        match (inside.next(), inside.next()) {
+            (Some(one), None) if text(xml, one) == whole => {
+                i += 1;
+            }
+            _ => return els[i].inner,
+        }
+    }
+}
+fn nav_labels(path: &str, xml: &str) -> Vec<Label> {
     let els = parse(xml);
     let Some(nav) = els
         .iter()
-        .find(|e| {
+        .position(|e| {
             e.local() == "nav"
                 && e.attr("type")
                     .is_some_and(|t| t.split_whitespace().any(|x| x == "toc"))
         })
-        .or_else(|| els.iter().find(|e| e.local() == "nav"))
+        .or_else(|| els.iter().position(|e| e.local() == "nav"))
     else {
         return vec![];
     };
-    els.iter()
-        .filter(|e| e.start > nav.start && e.end <= nav.end && matches!(e.local(), "a" | "span"))
-        .filter(|e| {
-            // A span only counts as a heading without a link in the same item.
-            e.local() == "a"
-                || !els.iter().any(|x| {
-                    x.local() == "a"
-                        && x.depth == e.depth
-                        && x.start > e.start
-                        && x.start < e.end + 400
+    let mut out = vec![];
+    // The open elements around the current one, by index.
+    let mut open: Vec<usize> = vec![];
+    for (i, e) in els.iter().enumerate().skip(nav + 1) {
+        if e.start >= els[nav].inner.1 {
+            break;
+        }
+        while open.last().is_some_and(|&o| els[o].end <= e.start) {
+            open.pop();
+        }
+        let wanted = match e.local() {
+            "a" => true,
+            // A heading without a link: no link in the same item, and not a
+            // part of a link or of another heading.
+            "span" => {
+                let li = open.iter().rposition(|&o| els[o].local() == "li");
+                li.is_some_and(|li| {
+                    let inside = open[li + 1..]
+                        .iter()
+                        .any(|&o| matches!(els[o].local(), "a" | "span"));
+                    let li = open[li];
+                    !inside
+                        && !els[li + 1..]
+                            .iter()
+                            .take_while(|x| x.start < els[li].end && x.local() != "li")
+                            .any(|x| x.local() == "a")
                 })
-        })
-        .map(|e| Toc {
-            title: text(xml, e),
-            depth: els
-                .iter()
-                .filter(|x| {
-                    x.local() == "ol" && x.start < e.start && x.end >= e.end && x.start > nav.start
-                })
-                .count()
-                .saturating_sub(1),
-        })
-        .filter(|t| !t.title.is_empty())
-        .collect()
+            }
+            _ => false,
+        };
+        let title = if wanted { text(xml, e) } else { String::new() };
+        if !title.is_empty() {
+            out.push(Label {
+                toc: Toc {
+                    title,
+                    depth: open
+                        .iter()
+                        .filter(|&&o| els[o].local() == "ol")
+                        .count()
+                        .saturating_sub(1),
+                    href: e.attr("href").map_or(String::new(), |h| target(path, h)),
+                },
+                at: title_at(xml, &els, i),
+            });
+        }
+        open.push(i);
+    }
+    out
 }
-fn ncx_toc(xml: &str) -> Vec<Toc> {
+fn ncx_labels(path: &str, xml: &str) -> Vec<Label> {
     let els = parse(xml);
-    els.iter()
-        .filter(|e| e.local() == "navPoint")
-        .filter_map(|e| {
-            let label = els
+    let mut out = vec![];
+    let mut open: Vec<usize> = vec![];
+    for (i, e) in els.iter().enumerate() {
+        if e.local() != "navPoint" {
+            continue;
+        }
+        while open.last().is_some_and(|&o| els[o].end <= e.start) {
+            open.pop();
+        }
+        let depth = open.len();
+        open.push(i);
+        // The entry's own label and link, before any nested entry.
+        let own = || {
+            els[i + 1..]
                 .iter()
-                .find(|x| x.local() == "text" && x.start > e.start && x.end <= e.end)?;
-            let depth = els
-                .iter()
-                .filter(|x| x.local() == "navPoint" && x.start < e.start && x.end >= e.end)
-                .count();
-            Some(Toc {
-                title: text(xml, label),
-                depth,
-            })
-        })
-        .filter(|t| !t.title.is_empty())
-        .collect()
+                .take_while(|x| x.start < e.end && x.local() != "navPoint")
+        };
+        let Some(label) = own().find(|x| x.local() == "text") else {
+            continue;
+        };
+        let title = text(xml, label);
+        if !title.is_empty() {
+            out.push(Label {
+                toc: Toc {
+                    title,
+                    depth,
+                    href: own()
+                        .find(|x| x.local() == "content")
+                        .and_then(|x| x.attr("src"))
+                        .map_or(String::new(), |h| target(path, h)),
+                },
+                at: label.inner,
+            });
+        }
+    }
+    out
+}
+/// A contents title as it is written: one line without control characters.
+pub fn clean_title(s: &str) -> String {
+    s.split_whitespace()
+        .map(|w| w.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+// The navigation files with new titles; everything else in them stays byte
+// for byte. An empty title keeps the old one.
+fn retitle(d: &[u8], book: &Book, titles: &[String]) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    let bad = |s: &str| Error::Broken(s.to_string());
+    if titles.len() != book.toc.len() {
+        return Err(bad("table of contents: wrong number of titles"));
+    }
+    let new: Vec<Option<String>> = titles
+        .iter()
+        .zip(&book.toc)
+        .map(|(n, t)| Some(clean_title(n)).filter(|n| !n.is_empty() && *n != t.title))
+        .collect();
+    if new.iter().all(|n| n.is_none()) {
+        return Ok(vec![]);
+    }
+    let mut out = vec![];
+    let mut main = false;
+    let files: [(&Option<String>, Labels); 2] = [(&book.nav, nav_labels), (&book.ncx, ncx_labels)];
+    for (path, labels) in files {
+        let Some(path) = path else { continue };
+        let Some(e) = book.entries.iter().find(|e| &e.name == path) else {
+            continue;
+        };
+        let xml = read(d, e).ok().and_then(|x| String::from_utf8(x).ok());
+        let Some(xml) = xml else { continue };
+        let labels = labels(path, &xml);
+        let mut edits: Vec<((usize, usize), &str)> = vec![];
+        if labels.iter().map(|l| &l.toc).eq(&book.toc) {
+            main = true;
+            for (l, n) in labels.iter().zip(&new) {
+                if let Some(n) = n {
+                    edits.push((l.at, n));
+                }
+            }
+        } else {
+            // The older contents may be shorter or worded otherwise: an entry
+            // is the same if it leads to the same place, first with the same
+            // title, then as the only one leading there.
+            let mut used = vec![false; labels.len()];
+            for (i, t) in book.toc.iter().enumerate() {
+                let same = |l: &&(usize, &Label)| l.1.toc.href == t.href && !t.href.is_empty();
+                let free: Vec<(usize, &Label)> = labels
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| !used[*k])
+                    .collect();
+                let titled = free.iter().filter(same).find(|l| l.1.toc.title == t.title);
+                let alone = || {
+                    let mut l = free.iter().filter(same);
+                    let first = l.next()?;
+                    let only = l.next().is_none()
+                        && book.toc.iter().filter(|x| x.href == t.href).count() == 1;
+                    only.then_some(first)
+                };
+                if let Some((k, l)) = titled.or_else(alone) {
+                    used[*k] = true;
+                    if let Some(n) = &new[i] {
+                        edits.push((l.at, n));
+                    }
+                }
+            }
+        }
+        if edits.is_empty() {
+            continue;
+        }
+        edits.sort_by_key(|e| e.0);
+        let mut s = String::with_capacity(xml.len() + 1024);
+        let mut at = 0;
+        for ((a, b), n) in edits {
+            if a < at {
+                return Err(bad("table of contents: overlapping entries"));
+            }
+            s.push_str(&xml[at..a]);
+            s.push_str(&escape(n));
+            at = b;
+        }
+        s.push_str(&xml[at..]);
+        out.push((path.clone(), s.into_bytes()));
+    }
+    if !main {
+        return Err(bad("the table of contents is not UTF-8"));
+    }
+    Ok(out)
 }
 
 // "Brandon Sanderson" -> "Sanderson, Brandon".
@@ -1210,6 +1394,8 @@ pub struct Change<'a> {
     // New cover bytes in the same format as the current cover, or a JPEG or
     // PNG when the book has none.
     pub cover: Option<(&'a [u8], &'a str)>,
+    // New titles for every entry of the contents, in their order.
+    pub toc: Option<&'a [String]>,
 }
 
 fn unique_id(opf: &str, want: &str) -> String {
@@ -1574,6 +1760,19 @@ pub fn save(d: &[u8], book: &Book, change: &Change) -> Result<Vec<u8>, Error> {
         change.meta,
         cover_item.as_ref().map(|(a, b)| (a.as_str(), b.as_str())),
     )?;
+    let contents = match change.toc {
+        Some(t) => retitle(d, book, t)?,
+        None => vec![],
+    };
+    let new_bytes = |name: &str| -> Option<&[u8]> {
+        if let Some((_, b)) = new_file.as_ref().filter(|(p, _)| p == name) {
+            return Some(b);
+        }
+        contents
+            .iter()
+            .find(|(p, _)| p == name)
+            .map(|(_, b)| &b[..])
+    };
     let mut o = Vec::with_capacity(d.len() + 4096);
     let mut dir_out = vec![];
     // The mimetype entry comes first, stored, as OCF requires.
@@ -1606,7 +1805,7 @@ pub fn save(d: &[u8], book: &Book, change: &Change) -> Result<Vec<u8>, Error> {
                 e.time,
                 e.date,
             );
-        } else if let Some((_, bytes)) = new_file.as_ref().filter(|(p, _)| *p == e.name) {
+        } else if let Some(bytes) = new_bytes(&e.name) {
             write_entry(
                 &mut o,
                 &mut dir_out,
@@ -1705,6 +1904,28 @@ fn unique_name(entries: &[Entry], want: &str) -> String {
     name
 }
 
+/// Saves the changes and checks the result by reading it back.
+pub fn save_checked(d: &[u8], book: &Book, change: &Change) -> Result<Vec<u8>, Error> {
+    let out = save(d, book, change)?;
+    let back = verify(&out, change.meta, &book.damaged)?;
+    let same = back.toc.len() == book.toc.len()
+        && back
+            .toc
+            .iter()
+            .zip(&book.toc)
+            .enumerate()
+            .all(|(i, (a, b))| {
+                let want = change.toc.map_or(String::new(), |t| clean_title(&t[i]));
+                let want = if want.is_empty() { &b.title } else { &want };
+                a.title == *want && a.depth == b.depth && a.href == b.href
+            });
+    if !same {
+        return Err(Error::Broken(
+            "the table of contents did not read back".into(),
+        ));
+    }
+    Ok(out)
+}
 // Every entry decompresses and matches its CRC, and the metadata reads back.
 // Entries damaged in the source (`known`) may stay damaged.
 pub fn verify(d: &[u8], want: &Meta, known: &[String]) -> Result<Book, Error> {
@@ -1853,6 +2074,117 @@ pub(crate) mod tests {
         ])
     }
 
+    /// Titles in the NCX, which the reader only uses without a nav.
+    pub(crate) fn ncx_titles(d: &[u8]) -> Vec<String> {
+        let b = open(d).unwrap();
+        let Some(e) = b
+            .ncx
+            .as_ref()
+            .and_then(|p| b.entries.iter().find(|e| &e.name == p))
+        else {
+            return vec![];
+        };
+        let x = read(d, e).unwrap();
+        ncx_labels("", &String::from_utf8_lossy(&x))
+            .into_iter()
+            .map(|l| l.toc.title)
+            .collect()
+    }
+
+    // A book with a nav and a shorter NCX that names one entry differently.
+    #[test]
+    fn contents_titles() {
+        let nav = r#"<html><body><h1>Contents</h1><nav epub:type="toc" id="toc"><h2>In this book</h2><ol>
+<li><span>Part <i>One</i></span><ol><li><a href="t/a.xhtml"><span class="n">1</span></a></li>
+<li><a href="t/a.xhtml#b"><b>2</b> Rain</a></li></ol></li><li><a href="t/c%20d.xhtml">3 &amp; 4</a></li></ol></nav><p>End &nbsp;</p></body></html>"#;
+        let ncx = r#"<?xml version="1.0"?><ncx><docTitle><text>Book</text></docTitle><navMap>
+<navPoint id="a"><navLabel><text>1</text></navLabel><content src="t/a.xhtml"/><navPoint id="b"><navLabel><text>Two</text></navLabel><content src="t/a.xhtml#b"/></navPoint></navPoint>
+<navPoint id="x"><navLabel><text>Other</text></navLabel><content src="t/x.xhtml"/></navPoint></navMap></ncx>"#;
+        let opf = OPF3.replace("<item id=\"c\"", "<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/><item id=\"c\"");
+        let make = |nav: &str| {
+            zip(&[
+                ("mimetype", b"application/epub+zip"),
+                ("META-INF/container.xml", CONTAINER),
+                ("OEBPS/content.opf", opf.as_bytes()),
+                ("OEBPS/nav.xhtml", nav.as_bytes()),
+                ("OEBPS/toc.ncx", ncx.as_bytes()),
+                ("OEBPS/t/a.xhtml", b"<html/>"),
+            ])
+        };
+        let d = make(nav);
+        let b = open(&d).unwrap();
+        let toc: Vec<_> = b
+            .toc
+            .iter()
+            .map(|t| (t.title.as_str(), t.depth, t.href.as_str()))
+            .collect();
+        assert_eq!(
+            toc,
+            [
+                ("Part One", 0, ""),
+                ("1", 1, "OEBPS/t/a.xhtml"),
+                ("2 Rain", 1, "OEBPS/t/a.xhtml#b"),
+                ("3 & 4", 0, "OEBPS/t/c d.xhtml"),
+            ]
+        );
+        let put = |d: &[u8], b: &Book, t: &[&str]| {
+            let t: Vec<String> = t.iter().map(|s| s.to_string()).collect();
+            save_checked(
+                d,
+                b,
+                &Change {
+                    meta: &b.meta,
+                    cover: None,
+                    toc: Some(&t),
+                },
+            )
+        };
+        let out = put(
+            &d,
+            &b,
+            &["", " Глава 1 <a>\n\u{7} \"x\" ", "2. Snow", "3 & 4"],
+        )
+        .unwrap();
+        let got = open(&out).unwrap();
+        let file = |n: &str| {
+            let e = got.entries.iter().find(|e| e.name == n).unwrap();
+            String::from_utf8(read(&out, e).unwrap()).unwrap()
+        };
+        // Only the two titles differ, in both files.
+        assert_eq!(
+            file("OEBPS/nav.xhtml"),
+            nav.replace(">1</span>", ">Глава 1 &lt;a&gt; &quot;x&quot;</span>")
+                .replace("<b>2</b> Rain", "2. Snow")
+        );
+        assert_eq!(
+            file("OEBPS/toc.ncx"),
+            ncx.replace("<text>1<", "<text>Глава 1 &lt;a&gt; &quot;x&quot;<")
+                .replace("<text>Two<", "<text>2. Snow<")
+        );
+        assert_eq!(got.opf, opf);
+        // The same titles change nothing; a wrong count is refused.
+        assert_eq!(
+            put(&d, &b, &["Part One", "1", "2 Rain", "3 & 4"]).unwrap(),
+            save(
+                &d,
+                &b,
+                &Change {
+                    meta: &b.meta,
+                    cover: None,
+                    toc: None
+                }
+            )
+            .unwrap()
+        );
+        assert!(put(&d, &b, &["1"]).is_err());
+        // EPUB 2: the contents come from the NCX alone.
+        let d = make("<html/>");
+        let b = open(&d).unwrap();
+        let out = put(&d, &b, &["I", "II", "III"]).unwrap();
+        assert_eq!(ncx_titles(&out), ["I", "II", "III"]);
+        assert_eq!(open(&out).unwrap().toc[1].depth, 1);
+    }
+
     #[test]
     fn reads_epub3() {
         let d = book3();
@@ -1874,11 +2206,13 @@ pub(crate) mod tests {
             vec![
                 Toc {
                     title: "Prologue".into(),
-                    depth: 0
+                    depth: 0,
+                    href: "OEBPS/text/ch1.xhtml".into(),
                 },
                 Toc {
                     title: "1. Santhid".into(),
-                    depth: 1
+                    depth: 1,
+                    href: "OEBPS/text/ch1.xhtml#a".into(),
                 }
             ]
         );
@@ -1898,6 +2232,7 @@ pub(crate) mod tests {
             &Change {
                 meta: &m,
                 cover: Some((b"\xff\xd8\xff new", "image/jpeg")),
+                toc: None,
             },
         )
         .unwrap();
@@ -1930,6 +2265,7 @@ pub(crate) mod tests {
             &Change {
                 meta: &b.meta,
                 cover: None,
+                toc: None,
             },
         )
         .unwrap();
@@ -1958,6 +2294,7 @@ pub(crate) mod tests {
             &Change {
                 meta: &m,
                 cover: Some((b"\x89PNG", "image/png")),
+                toc: None,
             },
         )
         .unwrap();
@@ -2058,6 +2395,7 @@ pub(crate) mod tests {
                 &Change {
                     meta: &m,
                     cover: Some((b"img", cover)),
+                    toc: None,
                 },
             )
             .and_then(|out| verify(&out, &m, &b.damaged));
@@ -2070,6 +2408,7 @@ pub(crate) mod tests {
                         &Change {
                             meta: &m,
                             cover: None,
+                            toc: None,
                         },
                     )
                     .unwrap();

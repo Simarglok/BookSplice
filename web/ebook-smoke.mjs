@@ -23,6 +23,15 @@ const book = zip([
   ["OPS/nav.xhtml", `<html><body><nav epub:type="toc"><ol><li><a href="#">Chapter One</a></li><li><a href="#">Chapter Two</a></li></ol></nav></body></html>`],
   ["OPS/c.jpg", new Uint8Array(jpeg)],
 ]);
+// Contents of numbers; the first chapter has a heading in its text.
+const numbered = zip([
+  ["mimetype", "application/epub+zip"],
+  ["META-INF/container.xml", `<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>`],
+  ["OPS/book.opf", opf],
+  ["OPS/nav.xhtml", `<html><body><nav epub:type="toc"><ol><li><a href="t.xhtml">1</a></li><li><a href="t.xhtml#b">2</a><ol><li><a href="t.xhtml#c">3</a></li></ol></li></ol></nav></body></html>`],
+  ["OPS/t.xhtml", `<html><body><h1>1</h1><h2>The Storm</h2><p>Text.</p><p id="b">2</p><p>Snow.</p><h2 id="c">3: Wind</h2></body></html>`],
+  ["OPS/c.jpg", new Uint8Array(jpeg)],
+]);
 const s = http
   .createServer((q, r) => {
     const p = q.url === "/" ? "index.html" : path.basename(q.url.split("?")[0]);
@@ -91,6 +100,32 @@ try {
   // Undo restores the file's values; a damaged or non-EPUB file is refused.
   await p.click("#ebookUndo");
   assert.equal(await p.inputValue("#eTitle"), "Old title");
+  // The contents: headings from the text, own titles, undo, save.
+  await p.setInputFiles("#ebookFile", { name: "n.epub", mimeType: "application/epub+zip", buffer: Buffer.from(numbered) });
+  await p.waitForFunction(() => /· 3/.test(document.querySelector("#ebookToc summary").textContent));
+  const names = () => p.$$eval("#ebookToc input", (l) => l.map((i) => i.value));
+  assert.deepEqual(await names(), ["1", "2", "3"]);
+  assert.match(await p.innerText("#ebookToc p"), /взяты из файла/);
+  assert.match(await p.innerText("#ebookHeadings"), /Взять заголовки из текста · 2/);
+  await p.click("#ebookHeadings");
+  assert.deepEqual(await names(), ["1. The Storm", "2", "3: Wind"]);
+  assert.ok(await p.isHidden("#ebookHeadings"));
+  await p.locator("#ebookToc input").nth(1).click();
+  await p.keyboard.press("End");
+  await p.keyboard.type(". Snow & ice");
+  assert.deepEqual(await names(), ["1. The Storm", "2. Snow & ice", "3: Wind"]);
+  assert.match(await p.innerText("#ebookChanges"), /^оглавление$/);
+  if (shots) await p.screenshot({ path: shots + "/ebook-toc" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  const [nDownload] = await Promise.all([p.waitForEvent("download"), p.click("#ebookSave")]);
+  assert.deepEqual(
+    open(new Uint8Array(fs.readFileSync(await nDownload.path()))).toc.map((t) => t.title),
+    ["1. The Storm", "2. Snow & ice", "3: Wind"],
+  );
+  await p.click("#ebookUndo");
+  assert.deepEqual(await names(), ["1", "2", "3"]);
+  assert.match(await p.innerText("#ebookState"), /Изменений нет/);
+  await p.setInputFiles("#ebookFile", { name: "old.epub", mimeType: "application/epub+zip", buffer: Buffer.from(book) });
+  await p.waitForFunction(() => /· 2/.test(document.querySelector("#ebookToc summary").textContent));
   // Find details: Open Library answers are stubbed; empty fields are ticked.
   const asked = [];
   await p.route("https://openlibrary.org/**", (r) => {

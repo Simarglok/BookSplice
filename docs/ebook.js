@@ -140,6 +140,7 @@ export function ebooks({ gallery }) {
     size = 0,
     current = null, // cover bytes in the book
     replaced = null, // { bytes, media } chosen by the user
+    titles = [], // contents titles as edited
     loading = false,
     saving = false,
     find = null, // { busy, failed, results, pick, take }
@@ -158,7 +159,38 @@ export function ebooks({ gallery }) {
   }
   // The details and cover of the last saved file.
   let saved = null;
-  const snapshot = () => JSON.stringify(form());
+  const snapshot = () => JSON.stringify([form(), titles]);
+  const oneLine = (s) => s.split(/\s+/).filter(Boolean).join(" ");
+  // An emptied title keeps the old one.
+  const retitled = () =>
+    book.toc.some((t, i) => oneLine(titles[i]) && oneLine(titles[i]) !== t.title);
+  // Headings from the text for entries the user has not edited.
+  const offered = () =>
+    book.toc.map((t, i) => [t.heading, i]).filter(([h, i]) => h && titles[i] === book.toc[i].title);
+  // The fields for the contents. They stay in place while the user types, so
+  // only a new book, undo or headings from the text draw them again.
+  function drawToc() {
+    titles = book.toc.map((t, i) => titles[i] ?? t.title);
+    $("ebookToc").querySelector("ol").replaceChildren(
+      ...book.toc.map((t, i) => {
+        const li = document.createElement("li"),
+          input = document.createElement("input");
+        input.value = titles[i];
+        input.setAttribute("aria-label", t.title);
+        input.oninput = () => {
+          titles[i] = input.value;
+          render();
+        };
+        input.onchange = () => {
+          if (!oneLine(input.value)) input.value = titles[i] = t.title;
+          render();
+        };
+        li.append(input);
+        li.style.paddingLeft = 3 + Math.min(t.depth, 4) * 16 + "px";
+        return li;
+      }),
+    );
+  }
   // Changes that are not in a saved file yet.
   function unsaved() {
     return changed().length > 0 && !(saved && saved.form === snapshot() && saved.cover === replaced);
@@ -167,6 +199,7 @@ export function ebooks({ gallery }) {
     if (!book) return [];
     const m = form();
     const list = FIELDS.filter((k) => !same(m[k], clean(k, toForm[k]?.(book[k]) ?? book[k])));
+    if (retitled()) list.push("toc");
     if (replaced) list.push("cover");
     // A converted book is not saved yet.
     if (book.from) list.unshift("format");
@@ -502,7 +535,7 @@ export function ebooks({ gallery }) {
           ? say("Changed: ", "Изменено: ")
           : say("No changes", "Изменений нет");
     $("ebookChanges").textContent = list
-      .map((k) => (k === "cover" ? say("cover", "обложка") : label(k)))
+      .map((k) => (k === "cover" ? say("cover", "обложка") : k === "toc" ? say("contents", "оглавление") : label(k)))
       .join(", ");
     renderFind();
     if (!has) return;
@@ -567,14 +600,12 @@ export function ebooks({ gallery }) {
       " · " +
       (book.toc.length || say("none", "нет"));
     toc.hidden = !book.toc.length;
-    toc.querySelector("ol").replaceChildren(
-      ...book.toc.map((t) => {
-        const li = document.createElement("li");
-        li.textContent = t.title;
-        li.style.paddingLeft = Math.min(t.depth, 4) * 16 + "px";
-        return li;
-      }),
-    );
+    for (const i of toc.querySelectorAll("input")) i.disabled = saving;
+    const heads = offered();
+    $("ebookHeadings").hidden = !heads.length || saving;
+    $("ebookHeadings").textContent =
+      say("Use headings from the text", "Взять заголовки из текста") + " · " + heads.length;
+    $("ebookHeadings").title = heads.length ? titles[heads[0][1]] + " → " + heads[0][0] : "";
   }
   async function take(file) {
     if (saving || loading || batch?.busy) return;
@@ -602,6 +633,10 @@ export function ebooks({ gallery }) {
       find = null;
       current = b.cover ? coverBytes() : null;
       fill(b);
+      titles = [];
+      drawToc();
+      // Headings to take are worth seeing at once.
+      $("ebookToc").open = offered().length > 0;
       $("eMore").open = false;
       preview(current);
       if (b.from)
@@ -648,7 +683,7 @@ export function ebooks({ gallery }) {
     await new Promise((r) => setTimeout(r, 30));
     let out;
     try {
-      out = save(meta, replaced?.bytes || null, replaced?.media || "", document.documentElement.lang === "ru");
+      out = save(meta, replaced?.bytes || null, replaced?.media || "", document.documentElement.lang === "ru", retitled() ? titles : null);
     } catch (e) {
       saving = false;
       render();
@@ -739,9 +774,16 @@ export function ebooks({ gallery }) {
   $("ebookUndo").onclick = () => {
     if (!book) return;
     fill(book);
+    titles = [];
+    drawToc();
     replaced = null;
     preview(current);
     note("");
+    render();
+  };
+  $("ebookHeadings").onclick = () => {
+    for (const [h, i] of offered()) titles[i] = h;
+    drawToc();
     render();
   };
   $("ebookSave").onclick = store;

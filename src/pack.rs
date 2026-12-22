@@ -181,6 +181,7 @@ pub fn build(p: Pack, wrap: &dyn Fn(&str) -> String) -> Result<Vec<u8>, Error> {
         &epub::Change {
             meta: &meta,
             cover: None,
+            toc: None,
         },
     )?;
     epub::verify(&out, &meta, &[])?;

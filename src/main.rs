@@ -11,6 +11,7 @@ mod epub;
 mod exchange;
 mod fb2;
 mod fb3;
+mod headings;
 mod html;
 mod install;
 mod jxr;

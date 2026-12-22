@@ -9,6 +9,9 @@ mod fb2;
 #[path = "../src/pack.rs"]
 #[allow(dead_code)]
 mod pack;
+#[path = "../src/headings.rs"]
+#[allow(dead_code)]
+mod headings;
 #[path = "../src/html.rs"]
 mod html;
 #[path = "../src/mobi.rs"]
@@ -144,6 +147,13 @@ pub extern "C" fn open(
                 r.push(("cover", c.media.clone()));
             }
             r.extend(b.toc.iter().map(|t| ("toc", format!("{} {}", t.depth, t.title))));
+            // Fuller titles from the text: the entry's place and the title.
+            r.extend(
+                headings::headings(&data, &b)
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, h)| Some(("heading", format!("{i} {}", h?)))),
+            );
             r.extend(b.damaged.iter().map(|d| ("damaged", d.clone())));
             // The quick check, in both languages: kind, Russian, English.
             r.extend(
@@ -197,6 +207,7 @@ pub extern "C" fn save(meta_ptr: *mut u8, meta_len: usize, cover_ptr: *mut u8, c
     let text = String::from_utf8_lossy(&meta);
     let mut m = epub::Meta::default();
     let mut media = String::new();
+    let mut toc: Vec<String> = vec![];
     for rec in text.split('\x1e').filter(|r| !r.is_empty()) {
         let (k, v) = rec.split_once('\x1f').unwrap_or((rec, ""));
         let v = v.to_string();
@@ -212,6 +223,7 @@ pub extern "C" fn save(meta_ptr: *mut u8, meta_len: usize, cover_ptr: *mut u8, c
             "description" => m.description = v,
             "subject" => m.subjects.push(v),
             "cover" => media = v,
+            "toc" => toc.push(v),
             _ => {}
         }
     }
@@ -221,8 +233,8 @@ pub extern "C" fn save(meta_ptr: *mut u8, meta_len: usize, cover_ptr: *mut u8, c
         return 3;
     };
     let cover = (!image.is_empty()).then(|| (image.as_slice(), media.as_str()));
-    let result = epub::save(&st.data, &book, &epub::Change { meta: &m, cover })
-        .and_then(|out| epub::verify(&out, &m, &book.damaged).map(|_| out));
+    let toc = (!toc.is_empty()).then_some(&toc[..]);
+    let result = epub::save_checked(&st.data, &book, &epub::Change { meta: &m, cover, toc });
     match result {
         Ok(out) => {
             st.out = out;

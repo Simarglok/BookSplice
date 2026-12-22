@@ -45,6 +45,9 @@ struct Ebook {
     cover: Option<(Vec<u8>, String)>,
     saved: Option<PathBuf>,
     issues: Vec<crate::check::Issue>,
+    // Contents titles as edited, and fuller ones found in the text.
+    toc: Vec<String>,
+    headings: Vec<Option<String>>,
 }
 #[derive(Default)]
 pub struct Server {
@@ -235,6 +238,8 @@ impl Server {
         let id = format!("e{}", self.next);
         let meta = book.meta.clone();
         let issues = crate::check::check(&data, &book);
+        let toc = book.toc.iter().map(|t| t.title.clone()).collect();
+        let headings = crate::headings::headings(&data, &book);
         self.ebooks.insert(
             id.clone(),
             Ebook {
@@ -246,6 +251,8 @@ impl Server {
                 cover: None,
                 saved: None,
                 issues,
+                toc,
+                headings,
             },
         );
         let mut v = ebook_summary(&self.ebooks[&id]);
@@ -341,6 +348,23 @@ impl Server {
         if m.series.is_empty() {
             m.series_index.clear();
         }
+        let mut toc = e.toc.clone();
+        if let Some(v) = a.get("toc").filter(|v| !v.is_null()) {
+            let list = v.as_array().ok_or("toc must be a list")?;
+            for x in list {
+                let i = x["index"]
+                    .as_u64()
+                    .ok_or("each toc entry needs an index from open_ebook")?
+                    as usize;
+                let title = x["title"].as_str().ok_or("each toc entry needs a title")?;
+                let title = one_line("toc title", title)?;
+                if title.is_empty() {
+                    return fail("a toc title cannot be empty");
+                }
+                *toc.get_mut(i)
+                    .ok_or(format!("toc has no entry with index {i}"))? = title;
+            }
+        }
         let media = e.book.cover.as_ref().map(|c| c.media.clone());
         let cover = if let Some(p) = text(&a["cover_path"]).filter(|s| !s.is_empty()) {
             let bytes = std::fs::read(p).map_err(|e| format!("cover_path: {e}"))?;
@@ -361,6 +385,7 @@ impl Server {
         };
         let e = self.ebooks.get_mut(&id).unwrap();
         e.meta = m;
+        e.toc = toc;
         if cover.is_some() {
             e.cover = cover;
         }
@@ -396,7 +421,15 @@ impl Server {
         if e.meta.title.trim().is_empty() {
             return fail("Set a title first");
         }
-        crate::ebook::write(&e.data, &e.book, &e.meta, e.cover.as_ref(), &out, false)?;
+        crate::ebook::write(
+            &e.data,
+            &e.book,
+            &e.meta,
+            e.cover.as_ref(),
+            Some(&e.toc),
+            &out,
+            false,
+        )?;
         e.saved = Some(out.clone());
         let mut v = ebook_summary(e);
         v["saved"] = json!(out);
@@ -626,6 +659,9 @@ fn ebook_summary(e: &Ebook) -> Value {
     .filter(|x| x.1)
     .map(|x| x.0)
     .collect();
+    if e.book.toc.iter().zip(&e.toc).any(|(a, b)| a.title != *b) {
+        changed.push("toc")
+    }
     if e.cover.is_some() {
         changed.push("cover")
     }
@@ -666,7 +702,13 @@ fn ebook_summary(e: &Ebook) -> Value {
         "metadata": meta_json(m),
         "changed": changed,
         "cover": size.map(|(w, h)| json!({"width": w, "height": h, "new": e.cover.is_some()})),
-        "toc": e.book.toc.iter().take(300).map(|t| json!({"title": t.title, "depth": t.depth})).collect::<Vec<_>>(),
+        "toc": e.book.toc.iter().enumerate().take(300).map(|(i, t)| {
+            let mut v = json!({"index": i, "title": e.toc[i], "depth": t.depth});
+            if let Some(h) = e.headings[i].as_ref().filter(|h| **h != e.toc[i]) {
+                v["heading"] = json!(h);
+            }
+            v
+        }).collect::<Vec<_>>(),
         "toc_entries": e.book.toc.len(),
         "warnings": warnings,
         "saved": e.saved,
@@ -1285,7 +1327,7 @@ fn tools() -> Value {
             "isbn": {"type": "string", "description": "ISBN to search instead of the current one"}},
           "required": ["ebook_id"]}},
         {"name": "update_ebook", "title": "Change ebook metadata",
-         "description": "Set metadata and cover of an open ebook for the next save_ebook. Only the fields given change; an empty string clears a field. All values are checked before anything changes. The source file is untouched.",
+         "description": "Set metadata, cover and contents titles of an open ebook for the next save_ebook. Only the fields given change; an empty string clears a field. All values are checked before anything changes. The source file is untouched.",
          "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
          "inputSchema": {"type": "object", "properties": {
             "ebook_id": ebook_id,
@@ -1299,6 +1341,8 @@ fn tools() -> Value {
             "isbn": {"type": "string", "description": "ISBN-10 or ISBN-13 with a valid check digit"},
             "subjects": {"type": "array", "items": {"type": "string"}, "description": "Genres"},
             "description": {"type": "string", "description": "Plain text; paragraphs separated by blank lines"},
+            "toc": {"type": "array", "description": "New titles for entries of the table of contents. Take the index from toc of open_ebook or get_ebook. An entry that is only a number may have a heading there: the fuller title found in the text of its chapter.",
+              "items": {"type": "object", "properties": {"index": {"type": "integer", "minimum": 0}, "title": {"type": "string"}}, "required": ["index", "title"]}},
             "cover_path": {"type": "string", "description": "Absolute path of a JPEG or PNG; converted to the format of the book's cover"},
             "cover_openlibrary_id": {"type": "integer", "description": "Cover id from find_covers"},
             "cover_url": {"type": "string", "description": "cover_url of a find_ebook_details result (Open Library or LitRes)"},
@@ -1547,6 +1591,41 @@ fn ebooks_scan_edit_and_save() {
         ])
     );
     assert_eq!(v["metadata"]["authors"], json!(["Anna Smith", "Bob Jones"]));
+    // Contents titles: checked, listed as changed, and put back.
+    for bad in [
+        json!([{"index": 99, "title": "x"}]),
+        json!([{"index": 0, "title": " "}]),
+        json!([{"title": "x"}]),
+    ] {
+        assert!(tool(&mut s, "update_ebook", json!({"ebook_id": id, "toc": bad})).1);
+    }
+    let old = v["toc"][0]["title"].clone();
+    let (v, err) = tool(
+        &mut s,
+        "update_ebook",
+        json!({"ebook_id": id, "toc": [{"index": 0, "title": "Chapter  1"}]}),
+    );
+    assert!(!err, "{v}");
+    assert_eq!(v["toc"][0]["title"], "Chapter 1");
+    assert!(v["changed"].as_array().unwrap().contains(&json!("toc")));
+    let toc_out = root.join("toc.epub");
+    let (v, err) = tool(
+        &mut s,
+        "save_ebook",
+        json!({"ebook_id": id, "output": toc_out}),
+    );
+    assert!(!err, "{v}");
+    assert_eq!(
+        epub::open(&std::fs::read(&toc_out).unwrap()).unwrap().toc[0].title,
+        "Chapter 1"
+    );
+    std::fs::remove_file(&toc_out).unwrap();
+    let (v, _) = tool(
+        &mut s,
+        "update_ebook",
+        json!({"ebook_id": id, "toc": [{"index": 0, "title": old}]}),
+    );
+    assert!(!v["changed"].as_array().unwrap().contains(&json!("toc")));
     // The source path itself is refused: it exists.
     assert!(
         tool(

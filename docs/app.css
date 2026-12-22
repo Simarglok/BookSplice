@@ -1282,10 +1282,25 @@ textarea {
   margin: 0 0 6px;
   color: #924000;
 }
+#ebookToc p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+#ebookToc button {
+  margin-top: 10px;
+  padding: 0 12px;
+  min-height: 34px;
+  font-size: 14px;
+}
+#ebookToc input {
+  padding: 7px 10px;
+}
 #ebookToc ol {
   list-style: none;
   margin: 10px 0 0;
   padding: 0;
+  border: 0;
   max-height: 46vh;
   overflow: auto;
   font-size: 14px;
@@ -1293,8 +1308,8 @@ textarea {
 }
 #ebookToc li {
   display: block;
-  padding: 5px 0;
-  border-top: 1px solid #eef1ee;
+  padding: 3px;
+  border: 0;
 }
 #ebookCatalog {
   display: grid;

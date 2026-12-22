@@ -7,6 +7,13 @@ import { zip } from "./zip.test-helper.mjs";
 import { mobi } from "./mobi.test-helper.mjs";
 import { kfx } from "./kfx.test-helper.mjs";
 const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">x</dc:identifier><dc:title>Old</dc:title><dc:creator>Анна Петрова</dc:creator><dc:language>ru</dc:language></metadata><manifest><item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c" href="c.jpg" media-type="image/jpeg" properties="cover-image"/></manifest><spine><itemref idref="n"/></spine></package>`;
+const numbered = zip([
+  ["mimetype", "application/epub+zip"],
+  ["META-INF/container.xml", `<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>`],
+  ["OPS/book.opf", opf],
+  ["OPS/nav.xhtml", `<html><body><nav epub:type="toc"><ol><li><a href="t.xhtml">1</a></li><li><a href="t.xhtml#b">2</a></li></ol></nav></body></html>`],
+  ["OPS/t.xhtml", `<html><body><h1>1</h1><h2>Гроза</h2><p>Он шёл.</p><p id="b">2</p><p>Снег.</p></body></html>`],
+]);
 const book = zip([
   ["mimetype", "application/epub+zip"],
   ["META-INF/container.xml", `<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>`],
@@ -14,6 +21,19 @@ const book = zip([
   ["OPS/nav.xhtml", `<html><body><nav epub:type="toc"><ol><li><a href="#">Глава 1</a></li></ol></nav></body></html>`],
   ["OPS/c.jpg", new Uint8Array([255, 216, 255, 1])],
 ]);
+
+test("edits the contents and offers headings from the text", async () => {
+  await load(readFileSync(new URL("../docs/epub.wasm", import.meta.url)));
+  const b = open(numbered, true);
+  assert.deepEqual(b.toc, [
+    { depth: 0, title: "1", heading: "1. Гроза" },
+    { depth: 0, title: "2" },
+  ]);
+  const out = save(b, null, "", true, ["1. Гроза & ветер", " "]);
+  assert.deepEqual(open(out, true).toc.map((t) => t.title), ["1. Гроза & ветер", "2"]);
+  open(numbered, true);
+  assert.throws(() => save(b, null, "", true, ["1"]), /повреждён/);
+});
 
 test("opens, edits and saves an EPUB through WebAssembly", async () => {
   await load(readFileSync(new URL("../docs/epub.wasm", import.meta.url)));
