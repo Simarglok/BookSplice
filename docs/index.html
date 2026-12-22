@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="072739dbba923f9a" lang="en">
+<html data-build="bd83881c8a46fffc" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -16,6 +16,7 @@
     <link rel="apple-touch-icon" href="icon.png" />
     <link rel="icon" href="icon.png" />
     <link rel="stylesheet" href="app.css" />
+    <script src="text.js"></script>
     <title>BookSplice</title>
   </head>
   <body>
@@ -225,7 +226,7 @@
       </div>
       <div id="notice" hidden role="status"></div>
       <section class="row summary">
-        <div><b id="duration">0:00:00</b><span id="mode"></span></div>
+        <div><b id="duration">0:00:00</b><span id="mode" data-t="automatic"></span></div>
         <div class="spacer"></div>
         <a class="primary" id="download" hidden
           ><svg><use href="#arrow" /></svg><span data-t="download"></span
@@ -379,7 +380,7 @@
         </div>
         <div id="ebookNotice" hidden role="status"></div>
         <section class="row summary">
-          <div><b id="ebookState"></b><span id="ebookChanges"></span></div>
+          <div><b id="ebookState" data-t="ebookNone"></b><span id="ebookChanges"></span></div>
           <div class="spacer"></div>
           <button id="ebookUndo" hidden data-t="ebookUndo"></button>
           <button class="primary" id="ebookSave" disabled>

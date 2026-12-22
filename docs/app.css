@@ -441,6 +441,12 @@ progress {
     flex-direction: column;
     margin: 20px 0 14px;
   }
+  /* The parts come later in the markup but sit on top. Leave main out until
+     the parser reaches the dialogs after it, or the fields jump down.
+     :last-child would not do: Chromium ignores it during parsing. */
+  main:not(:has(~ dialog)) {
+    display: none;
+  }
   .workspace {
     display: flex;
     flex-direction: column-reverse;
@@ -573,8 +579,10 @@ progress {
     flex: none;
     font-size: 20px;
   }
+  /* The label's border is part of the 44 px target. */
   .lang select {
-    height: 42px;
+    height: 44px;
+    margin-block: -1px;
   }
   li {
     padding-block: 8px;
@@ -1487,4 +1495,45 @@ textarea {
   flex: 1 1 260px;
   min-width: 0;
 }
-
+/* Phones cannot pick a folder; ebook.js hides the button too, but later. */
+@media (pointer: coarse) {
+  #ebookFolder {
+    display: none;
+  }
+}
+/* 44 px touch targets. Last, so they win over the compact sizes above. */
+@media (max-width: 740px), (pointer: coarse) {
+  button,
+  input:not([type="checkbox"]),
+  dialog select,
+  .tabs button,
+  #updateApp,
+  #coverActions button,
+  #ebookView .coverActions button,
+  #ebookBook .row button,
+  #ebookToc button,
+  #ebookFound button,
+  #ebookTakeList label,
+  #about > summary,
+  #requestSettings > summary {
+    min-height: 44px;
+  }
+  footer a,
+  #asinBox > a,
+  #ebookLink {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* Taller targets reach into the gaps around them, so the spacing stays. */
+  #coverActions,
+  #ebookView .coverActions {
+    margin-block: -6px;
+  }
+  .titles summary,
+  #eMore summary,
+  #ebookToc summary {
+    padding-block: 13px;
+    margin-block: -7px;
+  }
+}

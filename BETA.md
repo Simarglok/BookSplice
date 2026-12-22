@@ -1,12 +1,13 @@
-## BookSplice 0.5.0 Beta 19
+## BookSplice 0.5.0 Beta 20
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **Replacing the original ebook.** The desktop app can now save an EPUB over the file you opened. macOS or Windows asks before replacing it. The new book is written and checked first, and the old file goes to the Trash (the Recycle Bin on Windows). If something fails, the old file stays.
-- "(BookSplice)" is no longer added to file names, in the desktop app or the web app.
-- MCP still never replaces a file.
+- **The web app opens without jumps.** The text, language and last used tab are in place from the first paint, so the page no longer shifts while it loads. It also appears sooner on phones.
+- **Easier to tap.** On phones and tablets, buttons, fields, ticks and links in the web app are at least 44 px high.
+- **Screen readers.** Buttons, fields, lists and tabs in the desktop app now have names for VoiceOver on macOS and Narrator on Windows. The names were checked by automatic tests and in the macOS accessibility tree, not by ear and not with Narrator. Please report anything that is silent or read wrongly.
 
 Also in the 0.5.0 betas:
+- replacing the original ebook, with the old file moved to the Trash (Beta 19);
 - ebooks chosen in the **Audiobooks** tab open in the **Ebooks** tab (Beta 18);
 - the series and number from Audible and Wikidata (Beta 17);
 - details for Russian books from FantLab (Beta 16);
@@ -33,13 +34,14 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Замена исходной книги.** Приложение для компьютера теперь может сохранить EPUB поверх открытого файла. Перед заменой macOS или Windows спросит подтверждение. Сначала записывается и проверяется новая книга, а прежний файл попадает в Корзину. При ошибке прежний файл остаётся на месте.
+**PWA открывается без скачков.** Тексты, язык и последняя вкладка на месте с первой отрисовки, поэтому страница больше не сдвигается при загрузке. На телефонах она и появляется быстрее.
 
-Пометка «(BookSplice)» больше не добавляется к имени файла ни в приложении, ни в PWA.
+**Легче попасть пальцем.** На телефонах и планшетах кнопки, поля, галочки и ссылки в PWA не ниже 44 px.
 
-MCP по-прежнему никогда не заменяет файлы.
+**Экранный диктор.** Кнопки, поля, списки и вкладки приложения для компьютера получили имена для VoiceOver на macOS и Экранного диктора Windows. Имена проверены автоматическими тестами и по дереву доступности macOS, но не на слух и не с диктором Windows. Сообщите, если что-то молчит или читается неверно.
 
 Из прошлых бет 0.5.0:
+- замена исходной книги, прежний файл попадает в Корзину (Beta 19);
 - электронные книги, выбранные на вкладке аудиокниг, открываются на своей вкладке (Beta 18);
 - серия и номер в ней с Audible и Wikidata (Beta 17);
 - данные о русских книгах с FantLab (Beta 16);
