@@ -242,9 +242,9 @@ export function ebooks({ gallery }) {
     if (!on) return;
     const { busy, failed, results, pick } = find;
     $("ebookFindState").textContent = busy
-      ? say("Searching Open Library…", "Ищем в Open Library…")
+      ? say("Searching the catalogs…", "Ищем в каталогах…")
       : failed
-        ? say("Open Library did not answer. Check the internet connection and try again.", "Open Library не ответил. Проверьте интернет и попробуйте ещё раз.")
+        ? say("The catalogs did not answer. Check the internet connection and try again.", "Каталоги не ответили. Проверьте интернет и попробуйте ещё раз.")
         : results.length
           ? ""
           : say("Nothing found. Correct the title and author or enter the ISBN, then try again.", "Ничего не нашлось. Уточните название и автора или впишите ISBN и попробуйте снова.");
@@ -397,7 +397,7 @@ export function ebooks({ gallery }) {
       names.unshift(say("cover", "обложка"));
     }
     note(
-      say("Filled in from Open Library: ", "Подставлено из Open Library: ") +
+      say("Filled in from ", "Подставлено из ") + f.results[f.pick].source + ": " +
         names.join(", ") +
         say(". Check them and save a new EPUB.", ". Проверьте и сохраните новый EPUB."),
       "ok",

@@ -1,6 +1,6 @@
-// Book details from Open Library for the Ebooks tab. The desktop app also
-// asks LitRes (src/catalog.rs); LitRes sends no CORS headers, so a web page
-// cannot. The rules here follow src/catalog.rs.
+// Book details from catalogs for the Ebooks tab: Open Library and, for Russian
+// books, FantLab. The desktop app also asks LitRes (src/catalog.rs); LitRes
+// sends no CORS headers, so a web page cannot. The rules follow src/catalog.rs.
 
 const tidy = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 const strs = (v) => (Array.isArray(v) ? v.map(tidy).filter(Boolean) : []);
@@ -130,13 +130,113 @@ async function work(key, fetcher) {
   }
 }
 
-/** Results for a book; throws when Open Library does not answer. */
-export async function search(q, fetcher = fetch) {
-  q = { ...q, isbn: isbnOk(q.isbn || "") ? tidy(q.isbn) : "" };
-  if (!q.isbn && !tidy(q.title)) return [];
+const FANTLAB = "https://api.fantlab.ru";
+const plainKey = (s) =>
+  tidy(s).toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const digits = (s) => String(s ?? "").replace(/[^0-9Xx]/g, "").toUpperCase();
+const cyrillic = (s) => /[\u0400-\u04ff]/.test(s);
+export const russian = (q) =>
+  /^ru/i.test(tidy(q.language)) || cyrillic((q.title || "") + (q.author || ""));
+// "[pub=14]Азбука[/pub]" and "<b>x</b>" without the markup.
+const unmark = (s) => String(s ?? "").replace(/\[\/?[a-z]+(=[^\]]*)?\]|<[^>]*>/gi, "");
+const ofType = (list, id) => (Array.isArray(list) ? list : []).filter((x) => x?.work_type_id === id);
+
+/** Search results that are the book asked for, by title and author. */
+export function flMatches(list, q) {
+  const title = plainKey(q.title),
+    author = plainKey(q.author).split(" ").at(-1) || "";
+  return (Array.isArray(list) ? list : [])
+    .filter((w) => {
+      const names = [w.rusname, w.name, ...String(w.altname ?? "").split(";")].map(plainKey);
+      return (
+        Number.isSafeInteger(w.work_id) &&
+        w.work_type_id !== 4 &&
+        names.includes(title) &&
+        (!author || plainKey(w.all_autor_rusname + " " + w.all_autor_name).split(" ").includes(author))
+      );
+    })
+    .slice(0, 3);
+}
+/** The series a work belongs to: the innermost cycle. */
+export const flSeries = (d) => ofType(d?.parents?.cycles?.[0], 4).at(-1) || null;
+/** The number among the main books of a series; stories do not count. */
+export function flNumber(series, id) {
+  const books = (Array.isArray(series?.children) ? series.children : []).filter(
+    (c) => c.deep === 1 && !c.plus && ["роман", "сборник"].includes(c.work_type),
+  );
+  return books.findIndex((c) => c.work_id === id) + 1;
+}
+/** A FantLab work. An edition's own data is taken only if the edition is known. */
+export function flFound(d, series, q) {
+  const title = tidy(d?.work_name);
+  if (!title) return null;
+  const editions = Object.values(d.editions_blocks || {})
+    .flatMap((b) => (["paper", "digital"].includes(b?.block) ? b.list || [] : []))
+    .filter((e) => e.lang_code === "ru" && plainKey(e.name) === plainKey(title));
+  const isbns = (e) => String(e.isbn ?? "").split(",").map(tidy).filter(isbnOk);
+  const digital = editions.filter((e) => e.ebook);
+  const only = digital.length === 1 ? digital[0] : editions.length === 1 ? editions[0] : null;
+  const e = q.isbn ? editions.find((x) => isbns(x).some((i) => digits(i) === digits(q.isbn))) : only;
+  const saga = flSeries(d);
+  const n = saga ? flNumber(series, d.work_id) : 0;
+  const labels = ((d.classificatory?.genre_group || []).find((g) => g.genre_group_id === 1)?.genre || [])
+    .filter((g) => g.percent >= 0.5)
+    .flatMap((g) => [g, ...(g.genre || []).filter((x) => x.percent >= 0.5)])
+    .map((g) => tidy(g.label));
+  return {
+    source: "FantLab",
+    link: "https://fantlab.ru/work" + d.work_id,
+    cover: "",
+    meta: {
+      title,
+      authors: strs((d.authors || []).filter((a) => a.type === "autor").map((a) => a.name)),
+      series: tidy(saga?.work_name),
+      series_index: n ? String(n) : "",
+      language: "ru",
+      publisher: tidy(unmark(e?.publisher)).split(", ")[0],
+      date: e?.year > 0 ? String(e.year) : "",
+      isbn: e ? bestIsbn(isbns(e).map(digits)) : "",
+      subjects: genres(labels),
+      description: paragraphs(unmark(d.work_description).replace(/\r\n|\n/g, "\n\n")),
+    },
+  };
+}
+async function fantlab(q, fetcher) {
+  if (!tidy(q.title)) return [];
+  const u = new URL(FANTLAB + "/search-works");
+  const surname = tidy(q.author).split(" ").at(-1);
+  u.searchParams.set("q", tidy(q.title + " " + surname));
+  u.searchParams.set("page", "1");
+  u.searchParams.set("onlymatches", "1");
+  const work = (id) => json(`${FANTLAB}/work/${+id}/extended`, fetcher);
+  const list = await Promise.all(
+    flMatches(await json(u, fetcher), q).map(async (w) => {
+      try {
+        const d = await work(w.work_id);
+        const saga = flSeries(d);
+        return flFound(d, saga && (await work(saga.work_id).catch(() => null)), q);
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return list.filter(Boolean);
+}
+
+async function library(q, fetcher) {
   let list = await openLibrary(q, fetcher);
   if (!list.length && q.isbn && tidy(q.title)) list = await openLibrary({ ...q, isbn: "" }, fetcher);
   const notes = await Promise.all(list.slice(0, 3).map((f) => work(f.work, fetcher)));
   notes.forEach((d, i) => (list[i].meta.description = d));
   return list;
+}
+/** Results for a book, the catalog for its language first; throws when no
+ * catalog answers. */
+export async function search(q, fetcher = fetch) {
+  q = { ...q, isbn: isbnOk(q.isbn || "") ? tidy(q.isbn) : "" };
+  if (!q.isbn && !tidy(q.title)) return [];
+  const all = await Promise.allSettled([...(russian(q) ? [fantlab(q, fetcher)] : []), library(q, fetcher)]);
+  const good = all.filter((r) => r.status === "fulfilled");
+  if (!good.length) throw all[0].reason;
+  return good.flatMap((r) => r.value);
 }
