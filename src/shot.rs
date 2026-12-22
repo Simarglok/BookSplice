@@ -180,7 +180,8 @@ fn shots() {
     // The narrow window also shows an available update, the widest header.
     for (name, size, update) in [
         ("wide", vec2(1060., 840.), false),
-        ("narrow", vec2(770., 672.), true),
+        ("middle", vec2(952., 856.), false),
+        ("narrow", MIN_SIZE.into(), true),
     ] {
         let mut app = App {
             updater: Some(update::Updater::fixed(if update {
@@ -207,6 +208,14 @@ fn shots() {
             &mut textures,
             size,
             &dir.join(format!("desk-audio-{name}.png")),
+        );
+        demo_audio(&mut app, &demo_png());
+        shoot(
+            &mut app,
+            &ctx,
+            &mut textures,
+            size,
+            &dir.join(format!("desk-audio-full-{name}.png")),
         );
         app.ebooks = true;
         shoot(
@@ -237,6 +246,7 @@ fn shots() {
                 &dir.join(format!("desk-ebook-{name}.png")),
             );
             app.books.demo_edit();
+            app.books.set_cover(&demo_png());
             shoot(
                 &mut app,
                 &ctx,
@@ -281,4 +291,139 @@ fn shots() {
             }
         }
     }
+}
+
+fn demo_audio(app: &mut App, png: &[u8]) {
+    app.book.title = "A rather long title of an audiobook".into();
+    app.book.cover = png.to_vec();
+    app.book.tracks = (1..9)
+        .map(|i| {
+            let mut t = Track::default();
+            t.path = format!("/books/{i}.mp3").into();
+            t.title = format!("Chapter {i}: a long name that has to be cut somewhere");
+            t.codec = "mp3".into();
+            t.seconds = 5000.;
+            t
+        })
+        .collect();
+}
+fn demo_png() -> Vec<u8> {
+    let mut png = vec![];
+    image::DynamicImage::new_rgb8(320, 500)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    png
+}
+/// Every card holds its contents at any window size the app allows, in both
+/// languages. The language is global, so each one runs in its own process.
+#[test]
+fn cards_hold_their_contents() {
+    let runs = ["en", "ru"].map(|l| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shot::layout", "--ignored", "--nocapture"])
+            .env("BOOKSPLICE_LAYOUT", l)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    });
+    for r in runs {
+        let o = r.wait_with_output().unwrap();
+        let text = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{text}");
+    }
+}
+#[test]
+#[ignore]
+fn layout() {
+    let Some(lang) = std::env::var_os("BOOKSPLICE_LAYOUT") else {
+        return;
+    };
+    let ru = lang == "ru";
+    language::force(if ru {
+        language::Language::Russian
+    } else {
+        language::Language::English
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let book = dir.path().join("A book with quite a long file name.docx");
+    std::fs::write(&book, crate::office::tests::sample_docx()).unwrap();
+    let png = demo_png();
+    let mut bad = vec![];
+    for size in [
+        MIN_SIZE,
+        [820., 700.],
+        [880., MIN_SIZE[1]],
+        [952., 856.],
+        [1060., 840.],
+        [1400., 1000.],
+    ] {
+        for stage in [
+            "audio-empty",
+            "audio",
+            "audio-confirm",
+            "ebook-empty",
+            "ebook",
+            "ebook-edit",
+            "ebook-find",
+            "ebook-find-cover",
+            "batch",
+            "batch-done",
+        ] {
+            let ctx = Context::default();
+            configure(&ctx);
+            let mut app = App {
+                updater: Some(update::Updater::fixed(update::State::Current)),
+                ebooks: !stage.starts_with("audio"),
+                ..Default::default()
+            };
+            if stage.starts_with("audio-c") || stage == "audio" {
+                demo_audio(&mut app, &png);
+            }
+            if stage == "audio-confirm" {
+                app.confirm = true;
+                app.multiple_albums = true;
+                app.skipped = vec!["a long file name (DRM)".into(); 3];
+                app.msg = app.review_message();
+            }
+            if stage.starts_with("ebook-e") && stage != "ebook-empty"
+                || stage == "ebook"
+                || stage.starts_with("ebook-find")
+            {
+                app.books.request_open(book.clone());
+            }
+            match stage {
+                "ebook-edit" => {
+                    app.books.demo_edit();
+                    assert!(app.books.set_cover(&png));
+                }
+                "ebook-find" => app.books.demo_find(),
+                "ebook-find-cover" => {
+                    app.books.demo_edit();
+                    app.books.demo_find();
+                    app.books.demo_cover()
+                }
+                "batch" => app.books.demo_batch(false),
+                "batch-done" => app.books.demo_batch(true),
+                _ => {}
+            }
+            let mut textures = HashMap::new();
+            for _ in 0..6 {
+                app.spill.clear();
+                frame(&mut app, &ctx, size.into(), &mut textures, 1.);
+            }
+            assert_eq!(app.spill.len(), 3);
+            for (card, used, room) in &app.spill {
+                if !room.expand(1.).contains_rect(*used) {
+                    bad.push(format!(
+                        "{size:?} {stage} {card}: right {:.0}, bottom {:.0}, left {:.0}",
+                        used.right() - room.right(),
+                        used.bottom() - room.bottom(),
+                        room.left() - used.left()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "past the card (px):\n{}", bad.join("\n"));
 }

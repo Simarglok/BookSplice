@@ -874,7 +874,7 @@ impl Editor {
                     }
                 });
             ui.add_space(8.);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if running {
                     if btn(ui, tr!("Остановить", "Stop"), false).clicked() {
                         b.stop.store(true, Relaxed)
@@ -1063,8 +1063,7 @@ impl Editor {
         }
     }
     fn cover_file(&mut self, ctx: &Context) {
-        let d = rfd::FileDialog::new()
-            .add_filter(tr!("Обложка", "Cover"), &["jpg", "jpeg", "png"]);
+        let d = rfd::FileDialog::new().add_filter(tr!("Обложка", "Cover"), &["jpg", "jpeg", "png"]);
         self.ask_file(ctx, Want::Cover, || d.pick_file())
     }
     fn cover_bytes(&self) -> &[u8] {
@@ -1364,7 +1363,9 @@ impl Editor {
         } else {
             let w = ui.available_width();
             let list_h = if f.pick.is_some() {
-                (ui.available_height() * 0.38).max(70.)
+                let h = ui.available_height();
+                // Leaves room for the offered details and the button.
+                (h * 0.38).min(h - 260.).max(70.)
             } else {
                 ui.available_height()
             };
@@ -1478,7 +1479,8 @@ impl Editor {
                     ScrollArea::vertical()
                         .id_salt("ebook-take")
                         .scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysVisible)
-                        .max_height((ui.available_height() - 56.).max(60.))
+                        .min_scrolled_height(34.)
+                        .max_height((ui.available_height() - 70.).max(34.))
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             Grid::new("ebook-take-grid")
@@ -1609,11 +1611,8 @@ impl Editor {
             self.cover_file(ui.ctx())
         }
         ui.add_enabled_ui(has, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .small_button(tr!("Найти обложку", "Find cover"))
-                    .clicked()
-                {
+            chips(ui, |ui| {
+                if ui.button(tr!("Найти обложку", "Find cover")).clicked() {
                     let m = self.form.meta();
                     covers.open_book(
                         &m.title,
@@ -1621,10 +1620,10 @@ impl Editor {
                         &m.language,
                     );
                 }
-                if ui.small_button(tr!("Из файла", "From file")).clicked() {
+                if ui.button(tr!("Из файла", "From file")).clicked() {
                     self.cover_file(ui.ctx())
                 }
-                if self.replaced.is_some() && ui.small_button(tr!("Вернуть", "Restore")).clicked()
+                if self.replaced.is_some() && ui.button(tr!("Вернуть", "Restore")).clicked()
                 {
                     self.replaced = None;
                     self.texture = None;
@@ -1660,11 +1659,7 @@ impl Editor {
         );
         ui.add_space(4.);
         CollapsingHeader::new(
-            RichText::new(tr!(
-                "Язык, ISBN, аннотация…",
-                "Language, ISBN, description…"
-            ))
-            .color(MUTED),
+            RichText::new(tr!("Язык, ISBN и другое…", "Language, ISBN, more…")).color(MUTED),
         )
         .id_salt("ebook-more")
         .open(if self.more { Some(true) } else { None })
@@ -1711,13 +1706,21 @@ impl Editor {
         let mut other = false;
         let mut find = false;
         let mut folder = false;
+        let narrow = ui.available_width() < 470.;
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr!("Книга", "Book")).font(bold(19.)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 other = ui
                     .add_enabled(
                         !self.busy(),
-                        action(tr!("+ Другая книга", "+ Another book"), false),
+                        action(
+                            if narrow {
+                                tr!("+ Другая", "+ Another")
+                            } else {
+                                tr!("+ Другая книга", "+ Another book")
+                            },
+                            false,
+                        ),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .clicked();
@@ -1777,94 +1780,99 @@ impl Editor {
             Some([w, h]) if !self.cover_bytes().is_empty() => format!("{cover} · {w} × {h}"),
             _ => cover.to_string(),
         };
-        Grid::new("ebook-facts")
-            .num_columns(2)
-            .spacing([16., 7.])
-            .show(ui, |ui| {
-                let mut facts = vec![
-                    (tr!("Размер", "Size"), megabytes(l.data.len())),
-                    ("EPUB", l.book.version.clone()),
-                    (
-                        tr!("Файлов в порядке чтения", "Files in reading order"),
-                        l.book.chapters.to_string(),
-                    ),
-                    (tr!("Обложка", "Cover"), cover),
-                ];
-                if let Some(f) = l.from {
-                    facts.insert(
-                        0,
-                        (
-                            tr!("Исходный файл", "Source file"),
-                            trf!(
-                                "{}, сконвертирован в EPUB, ещё не сохранён",
-                                "{}, converted to EPUB, not saved yet",
-                                f
-                            ),
-                        ),
-                    );
-                }
-                for (k, v) in facts {
-                    ui.label(RichText::new(k).color(MUTED));
-                    ui.label(v);
-                    ui.end_row();
-                }
-            });
-        let mut warnings = vec![];
-        if !l.book.damaged.is_empty() {
-            warnings.push(trf!(
-                "Уже повреждено в этом файле и будет скопировано как есть: {}",
-                "Already damaged in this file and copied as is: {}",
-                l.book.damaged.join(", ")
-            ));
-        }
-        let isbn = self.form.isbn.trim();
-        if !isbn.is_empty() && epub::isbn(isbn).is_none() {
-            warnings.push(
-                tr!(
-                    "Контрольная цифра ISBN не сходится. Проверьте номер.",
-                    "The ISBN checksum does not match. Check the number."
-                )
-                .into(),
-            );
-        }
-        if self.size.is_some_and(|[w, h]| w.max(h) < 600) {
-            warnings.push(
-                tr!(
-                    "Обложка маленькая, в читалках она может выглядеть размытой.",
-                    "The cover is small; readers may show it blurred."
-                )
-                .into(),
-            );
-        }
-        let ru = crate::language::ru();
-        for i in &l.issues {
-            if i.kind == "cover" && self.replaced.is_some() {
-                continue;
-            }
-            warnings.push(i.text(ru).to_string());
-        }
-        if !warnings.is_empty() {
-            ui.add_space(10.);
-        }
-        for w in warnings {
-            ui.add(Label::new(RichText::new(w).color(Color32::from_rgb(146, 64, 0))).wrap());
-        }
-        ui.add_space(10.);
-        if l.book.toc.is_empty() {
-            return;
-        }
-        ui.label(
-            RichText::new(trf!(
-                "Оглавление · {}",
-                "Table of contents · {}",
-                l.book.toc.len()
-            ))
-            .font(bold(15.)),
-        );
-        ui.add_space(4.);
+        // Everything below the heading scrolls together, so facts and
+        // warnings never push the contents out of a low card.
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                Grid::new("ebook-facts")
+                    .num_columns(2)
+                    .spacing([16., 7.])
+                    .show(ui, |ui| {
+                        let mut facts = vec![
+                            (tr!("Размер", "Size"), megabytes(l.data.len())),
+                            ("EPUB", l.book.version.clone()),
+                            (
+                                tr!("Файлов в порядке чтения", "Files in reading order"),
+                                l.book.chapters.to_string(),
+                            ),
+                            (tr!("Обложка", "Cover"), cover),
+                        ];
+                        if let Some(f) = l.from {
+                            facts.insert(
+                                0,
+                                (
+                                    tr!("Исходный файл", "Source file"),
+                                    trf!(
+                                        "{}, сконвертирован в EPUB, ещё не сохранён",
+                                        "{}, converted to EPUB, not saved yet",
+                                        f
+                                    ),
+                                ),
+                            );
+                        }
+                        for (k, v) in facts {
+                            ui.label(RichText::new(k).color(MUTED));
+                            // A long value wraps instead of leaving the card.
+                            ui.add(Label::new(v).wrap());
+                            ui.end_row();
+                        }
+                    });
+                let mut warnings = vec![];
+                if !l.book.damaged.is_empty() {
+                    warnings.push(trf!(
+                        "Уже повреждено в этом файле и будет скопировано как есть: {}",
+                        "Already damaged in this file and copied as is: {}",
+                        l.book.damaged.join(", ")
+                    ));
+                }
+                let isbn = self.form.isbn.trim();
+                if !isbn.is_empty() && epub::isbn(isbn).is_none() {
+                    warnings.push(
+                        tr!(
+                            "Контрольная цифра ISBN не сходится. Проверьте номер.",
+                            "The ISBN checksum does not match. Check the number."
+                        )
+                        .into(),
+                    );
+                }
+                if self.size.is_some_and(|[w, h]| w.max(h) < 600) {
+                    warnings.push(
+                        tr!(
+                            "Обложка маленькая, в читалках она может выглядеть размытой.",
+                            "The cover is small; readers may show it blurred."
+                        )
+                        .into(),
+                    );
+                }
+                let ru = crate::language::ru();
+                for i in &l.issues {
+                    if i.kind == "cover" && self.replaced.is_some() {
+                        continue;
+                    }
+                    warnings.push(i.text(ru).to_string());
+                }
+                if !warnings.is_empty() {
+                    ui.add_space(10.);
+                }
+                for w in warnings {
+                    ui.add(
+                        Label::new(RichText::new(w).color(Color32::from_rgb(146, 64, 0))).wrap(),
+                    );
+                }
+                ui.add_space(10.);
+                if l.book.toc.is_empty() {
+                    return;
+                }
+                ui.label(
+                    RichText::new(trf!(
+                        "Оглавление · {}",
+                        "Table of contents · {}",
+                        l.book.toc.len()
+                    ))
+                    .font(bold(15.)),
+                );
+                ui.add_space(4.);
                 ui.spacing_mut().item_spacing.y = 5.;
                 for t in &l.book.toc {
                     ui.horizontal(|ui| {
@@ -1935,7 +1943,7 @@ impl Editor {
         p.galley(pos2(c.x, y + 20.), p.layout_job(job), MUTED);
         let mut b = child(
             ui,
-            Rect::from_center_size(pos2(c.x - 105., y + 76.), vec2(160., 42.)),
+            Rect::from_center_size(pos2(c.x - 105., y + 86.), vec2(160., 42.)),
             "ebook-choose",
         );
         if b.add_sized(
@@ -1949,7 +1957,7 @@ impl Editor {
         }
         let mut f = child(
             ui,
-            Rect::from_center_size(pos2(c.x + 95., y + 76.), vec2(200., 42.)),
+            Rect::from_center_size(pos2(c.x + 95., y + 86.), vec2(200., 42.)),
             "ebook-folder",
         );
         if f.add_sized(

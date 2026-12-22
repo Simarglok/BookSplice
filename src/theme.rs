@@ -114,6 +114,18 @@ pub fn btn(ui: &mut Ui, s: &str, primary: bool) -> Response {
     ui.add(action(s, primary))
         .on_hover_cursor(CursorIcon::PointingHand)
 }
+/// A row of small buttons that wraps in a narrow card; a wider row would
+/// widen the fields below it past the card.
+pub fn chips<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        let s = ui.spacing_mut();
+        s.item_spacing = vec2(6., 6.);
+        s.button_padding = vec2(10., 3.);
+        s.interact_size.y = 23.;
+        ui.horizontal_wrapped(add).inner
+    })
+    .inner
+}
 pub fn label(ui: &mut Ui, s: &str) {
     ui.add(Label::new(RichText::new(s).size(13.).color(MUTED)).truncate())
         .on_hover_text(s);

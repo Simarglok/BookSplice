@@ -1,10 +1,12 @@
-## BookSplice 0.5.0 Beta 11
+## BookSplice 0.5.0 Beta 12
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **Fixed a crash on macOS** when clicking in an open or save window, seen on macOS 27 while looking for an EPUB. The app closed because the system window ran inside its own drawing step. Every such window on the Mac now opens separately: choosing a book, folder, cover or audio files, and saving an EPUB, M4B or report.
+- **Fixed the desktop layout in smaller windows.** The buttons under the cover pushed the fields out of the left card and under the right one, from the smallest window up to the default size. The buttons now wrap. Also fixed in narrow windows: long facts, the report buttons after a folder conversion, the **Fill in selected** button and the book heading.
+- In the Ebooks tab, facts, warnings and contents now scroll together.
 
 Also in the 0.5.0 betas:
+- a fix for a macOS crash when clicking in an open or save window (Beta 11);
 - clear messages for files with DRM or a password, and tests on Windows (Beta 10);
 - folder to EPUB, the EPUB check and catalog covers (Beta 9);
 - DOCX, ODT, RTF, TXT, FB3, CBZ and KEPUB to EPUB (Beta 8);
@@ -23,9 +25,12 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Исправлено падение на macOS** при клике в окне выбора или сохранения файла; замечено на macOS 27 при поиске EPUB. Приложение закрывалось, потому что системное окно работало внутри его собственной отрисовки. Теперь все такие окна на Mac открываются отдельно: выбор книги, папки, обложки и аудиофайлов, сохранение EPUB, M4B и отчёта.
+**Исправлена вёрстка приложения в небольших окнах.** Кнопки под обложкой выталкивали поля из левой карточки под правую, от самого маленького окна до стандартного размера. Теперь кнопки переносятся. В узких окнах исправлены и длинные сведения о книге, кнопки отчёта после конвертации папки, кнопка **«Подставить выбранное»** и заголовок книги.
+
+На вкладке «Электронные книги» сведения, предупреждения и оглавление теперь прокручиваются вместе.
 
 Из прошлых бет 0.5.0:
+- исправление падения на macOS при клике в окне выбора или сохранения файла (Beta 11);
 - понятные сообщения о файлах с DRM или паролем и тесты на Windows (Beta 10);
 - папку в EPUB, проверка EPUB и обложки из каталогов (Beta 9);
 - DOCX, ODT, RTF, TXT, FB3, CBZ и KEPUB → EPUB (Beta 8);

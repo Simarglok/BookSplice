@@ -74,6 +74,9 @@ enum Want {
 }
 #[derive(Default)]
 struct App {
+    // Card contents drawn past their card, for the layout test.
+    #[cfg(test)]
+    spill: Vec<(&'static str, Rect, Rect)>,
     dialog: Option<dialog::Dialog<Want, Vec<PathBuf>>>,
     logo: Option<TextureHandle>,
     art: Option<TextureHandle>,
@@ -409,8 +412,8 @@ impl App {
         let h = (ui.available_height()
             - 230.
             - if self.book.tracks.is_empty() { 0. } else { 52. }
-            - 36.)
-            .clamp(70., 215.);
+            - 46.)
+            .clamp(60., 215.);
         // The box takes the cover's proportions; square until one is set.
         let ratio = self.cover.as_ref().map_or(1., |t| {
             let [w, th] = t.size();
@@ -444,9 +447,9 @@ impl App {
                 .add_filter(crate::tr!("Обложка", "Cover"), &["jpg", "jpeg", "png"]);
             self.ask(&ctx, Want::Parts, || d.pick_file().into_iter().collect())
         }
-        ui.horizontal(|ui| {
+        chips(ui, |ui| {
             if ui
-                .small_button(crate::tr!("Найти обложку", "Find cover"))
+                .button(crate::tr!("Найти обложку", "Find cover"))
                 .clicked()
             {
                 let language = self
@@ -458,11 +461,11 @@ impl App {
                 self.covers
                     .open(&self.book.title, &self.book.author, language);
             }
-            if self.cover.is_some() && ui.small_button(crate::tr!("Правка", "Edit")).clicked()
+            if self.cover.is_some() && ui.button(crate::tr!("Правка", "Edit")).clicked()
             {
                 self.covers.edit(&self.book.cover);
             }
-            if self.cover.is_some() && ui.small_button(crate::tr!("Убрать", "Remove")).clicked()
+            if self.cover.is_some() && ui.button(crate::tr!("Убрать", "Remove")).clicked()
             {
                 self.cover = None;
                 self.book.cover.clear();
@@ -1188,22 +1191,25 @@ impl eframe::App for App {
                         r.shrink(if compact { 14. } else { 19. }),
                         if left { "sidebar" } else { "parts" },
                     );
-                    if self.ebooks {
-                        if left {
-                            self.books.sidebar(&mut area, &mut self.book_covers)
-                        } else {
-                            self.books.book(&mut area, self.art.as_ref().unwrap())
-                        }
-                        continue;
-                    }
-                    if busy {
+                    #[cfg(test)]
+                    let room = area.max_rect();
+                    if busy && !self.ebooks {
                         area.disable()
                     }
-                    if left {
-                        self.sidebar(&mut area)
-                    } else {
-                        self.tracks(&mut area)
+                    match (self.ebooks, left) {
+                        (true, true) => self.books.sidebar(&mut area, &mut self.book_covers),
+                        (true, false) => {
+                            self.books.book(&mut area, self.art.as_ref().unwrap())
+                        }
+                        (false, true) => self.sidebar(&mut area),
+                        (false, false) => self.tracks(&mut area),
                     }
+                    #[cfg(test)]
+                    self.spill.push((
+                        if left { "sidebar" } else { "main" },
+                        area.min_rect(),
+                        room,
+                    ));
                 }
                 let r = Rect::from_min_size(pos2(x, bottom + gap), vec2(width, foot));
                 card(ui, r);
@@ -1212,11 +1218,15 @@ impl eframe::App for App {
                     r.shrink2(vec2(20., if foot > 100. { 10. } else { 15. })),
                     "bottom",
                 );
+                #[cfg(test)]
+                let room = area.max_rect();
                 if self.ebooks {
                     self.books.bottom(&mut area)
                 } else {
                     self.bottom(&mut area)
                 }
+                #[cfg(test)]
+                self.spill.push(("bottom", area.min_rect(), room));
             });
         if let Some(pic) = self.covers.show(ctx) {
             self.book.cover = pic;
@@ -1290,6 +1300,8 @@ fn tabs(ui: &mut Ui, area: Rect, ebooks: bool, short: bool) -> Option<bool> {
     }
     out
 }
+/// The smallest window the layout is made for; checked in shot.rs.
+const MIN_SIZE: [f32; 2] = [770., 672.];
 fn main() -> eframe::Result {
     language::init();
     // `BookSplice --mcp` serves agents over stdio instead of opening a window.
@@ -1302,7 +1314,7 @@ fn main() -> eframe::Result {
     }
     let mut viewport = ViewportBuilder::default()
         .with_inner_size([1060., 840.])
-        .with_min_inner_size([770., 672.]);
+        .with_min_inner_size(MIN_SIZE);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icon.png")) {
         viewport = viewport.with_icon(icon)
     }
