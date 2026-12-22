@@ -11,156 +11,8 @@ if (location.search === "?migrate=web4") {
 }
 
 const $ = (id) => document.getElementById(id);
-const dict = {
-  tabAudio: ["Audiobooks", "Аудиокниги"],
-  tabEbook: ["Ebooks", "Электронные книги"],
-  ebookHeading: ["Edit an ebook", "Оформить электронную книгу"],
-  authors: ["Authors", "Авторы"],
-  authorsHint: ["Separate several with &", "Нескольких разделяйте знаком &"],
-  series: ["Series", "Серия"],
-  seriesIndex: ["No.", "№"],
-  moreFields: ["Language, publisher, ISBN, description", "Язык, издательство, ISBN, аннотация"],
-  language: ["Language", "Язык"],
-  publisher: ["Publisher", "Издательство"],
-  published: ["Published", "Дата издания"],
-  subjects: ["Genres", "Жанры"],
-  subjectsHint: ["Separated by commas", "Через запятую"],
-  description: ["Description", "Аннотация"],
-  ebookBook: ["Book", "Книга"],
-  ebookOther: ["Another book", "Другая книга"],
-  ebookDrop: ["Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT and more", "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT и другие"],
-  ebookHint: [
-    "Edit title, authors, series and cover. The original file stays unchanged.",
-    "Правьте название, авторов, серию и обложку. Исходный файл не меняется.",
-  ],
-  ebookChoose: ["Choose book", "Выбрать книгу"],
-  ebookFolder: ["Folder to EPUB…", "Папку в EPUB…"],
-  batchTitle: ["Books to EPUB", "Книги в EPUB"],
-  batchSave: ["Save ZIP with EPUBs", "Сохранить ZIP с EPUB"],
-  batchStop: ["Stop", "Остановить"],
-  ebookUndo: ["Undo changes", "Отменить правки"],
-  tocFile: ["Restore from the file", "Вернуть как в файле"],
-  tocAuto: ["Improve automatically", "Исправить автоматически"],
-  catalogFind: ["Find details", "Найти данные"],
-  catalogTitle: ["Details from catalogs", "Данные из каталогов"],
-  catalogClose: ["Close", "Закрыть"],
-  catalogAgain: ["Search again", "Искать снова"],
-  catalogTake: ["What to fill in", "Что подставить"],
-  catalogApply: ["Fill in selected", "Подставить выбранное"],
-  catalogPage: ["Book page", "Страница книги"],
-  ebookSave: ["Save EPUB", "Сохранить EPUB"],
-  updateApp: ["Check for updates", "Проверить обновления"],
-  editCover: ["Edit", "Правка"],
-  allFormats: ["All editions", "Все издания"],
-  audioOnly: ["Audiobooks", "Аудиокниги"],
-  printOnly: ["Print", "Печатные"],
-  moreCovers: ["Show more", "Показать ещё"],
-  originalCover: ["Original proportions", "Исходные пропорции"],
-  blurCover: ["Square · soft background", "Квадрат · размытый фон"],
-  cropCover: ["Square · crop", "Квадрат · обрезка"],
-  positionCover: ["Crop position", "Положение кадра"],
-  backCover: ["Back", "Назад"],
-  applyImage: ["Apply", "Применить"],
-  previewCover: ["Cover preview", "Предпросмотр обложки"],
-  findCover: ["Find cover", "Найти обложку"],
-  coverInfo: [
-    "Open Library and Apple Books receive your search text. Images may load from Internet Archive. Check the edition.",
-    "Текст поиска получат Open Library и Apple Books. Обложки могут загружаться из Internet Archive. Проверьте издание.",
-  ],
-  coverHint: ["Title and author", "Название и автор"],
-  search: ["Search", "Найти"],
-  searching: ["Searching…", "Идёт поиск…"],
-  noCovers: [
-    "No covers found. Try a shorter query.",
-    "Обложек нет. Попробуйте сократить запрос.",
-  ],
-  coverError: [
-    "Could not load covers. Try again.",
-    "Не удалось загрузить обложки. Повторите поиск.",
-  ],
-  applyCover: ["Use cover", "Выбрать"],
-  new: ["New book", "Новая книга"],
-  heading: ["Create an audiobook", "Создать аудиокнигу"],
-  private: ["Your files stay on this device", "Файлы остаются на устройстве"],
-  cover: ["Add cover", "Добавить обложку"],
-  removeCover: ["Remove cover", "Убрать обложку"],
-  title: ["Title", "Название"],
-  titleHint: ["Book title", "Название книги"],
-  author: ["Author", "Автор"],
-  narrator: ["Narrator", "Чтец"],
-  parts: ["Book parts", "Части книги"],
-  add: ["Add", "Добавить"],
-  drop: ["Drop files or a folder here", "Перетащите файлы или папку"],
-  hint: [
-    "All parts will become one M4B audiobook.",
-    "Все части станут одной аудиокнигой в M4B.",
-  ],
-  files: ["Choose files", "Выбрать файлы"],
-  folder: ["Folder", "Папка"],
-  cancel: ["Cancel", "Отменить"],
-  create: ["Create M4B", "Создать M4B"],
-  download: ["Save M4B", "Сохранить M4B"],
-  native: ["Desktop version", "Для компьютера"],
-  automatic: [
-    "Automatic format detection",
-    "Формат определяется автоматически",
-  ],
-  copy: ["AAC · Original quality", "AAC · Без перекодирования"],
-  encode: ["AAC · High quality", "AAC · Высокое качество"],
-  scan: ["Reading files", "Чтение файлов"],
-  run: ["Creating M4B", "Создание M4B"],
-  working: ["Working", "Обработка"],
-  up: ["Move up", "Выше"],
-  down: ["Move down", "Ниже"],
-  remove: ["Remove", "Удалить"],
-  chapters: ["Chapters", "Глав"],
-  titles: ["Chapter titles", "Названия глав"],
-  renamed: ["renamed", "переименовано"],
-  was: ["Was", "Было"],
-  failed: ["Could not finish", "Не удалось завершить"],
-  saved: ["M4B saved", "M4B сохранён"],
-  ready: [
-    "Ready. Save the book before leaving this page.",
-    "Готово. Сохраните книгу перед закрытием страницы.",
-  ],
-  skip: ["Skipped files", "Пропущено файлов"],
-  mixed: [
-    "Multiple albums. Review the list before creating one book.",
-    "Несколько альбомов. Проверьте состав книги перед объединением.",
-  ],
-  confirm: ["Use these parts", "Состав верный"],
-  duplicate: ["Already added", "Уже добавлено"],
-  reset: ["Clear the current book?", "Очистить текущую книгу?"],
-  image: [
-    "Choose a JPEG or PNG under 12 MB.",
-    "Выберите JPEG или PNG до 12 МБ.",
-  ],
-  stay: [
-    "Keep this tab open until the file is ready.",
-    "Оставьте вкладку открытой до окончания сборки.",
-  ],
-  unsupported: [
-    "This browser cannot write the file locally. Try the desktop version or a recent Chrome or Safari in a regular window.",
-    "Браузер не может записать файл локально. Используйте приложение или обычное окно новой версии Chrome или Safari.",
-  ],
-  quota: [
-    "Not enough temporary storage. Try a regular Chrome window or the desktop version.",
-    "Не хватает временного места. Попробуйте обычное окно Chrome или приложение.",
-  ],
-  saveFirst: [
-    "Save the finished book before changing the project. Continue?",
-    "Сохраните готовую книгу перед изменениями. Продолжить?",
-  ],
-  unavailable: [
-    "No supported audio found.",
-    "Не найдено подходящих аудиофайлов.",
-  ],
-  untitled: ["Enter a book title", "Введите название книги"],
-  newName: [
-    "Choose a new file name. Existing files are protected.",
-    "Выберите новое имя. Существующие файлы защищены.",
-  ],
-};
+// text.js runs in the head, before the first paint, and owns the strings.
+const { dict, storage, tabKey } = window.bookspliceText;
 let ru = false,
   tracks = [],
   cover = null,
@@ -181,13 +33,8 @@ const lossless = () =>
   tracks.length &&
   tracks[0].copy &&
   tracks.every((t) => t.copy === tracks[0].copy);
-const storage = "beta-booksplice-language";
-try {
-  $("language").value = localStorage.getItem(storage) || "";
-} catch {}
 // Show the language in use: the saved choice, otherwise the system one.
-if (!["en", "ru"].includes($("language").value))
-  $("language").value = /^ru\b/i.test(navigator.language) ? "ru" : "en";
+$("language").value = document.documentElement.lang;
 function language() {
   ru = $("language").value === "ru";
   document.documentElement.lang = ru ? "ru" : "en";
@@ -206,7 +53,6 @@ $("language").onchange = () => {
   language();
 };
 // Audiobooks and Ebooks keep their own work; the tab is remembered.
-const tabKey = storage.replace("language", "tab");
 function tab(name) {
   const ebook = name === "ebook";
   $("audioView").hidden = ebook;
