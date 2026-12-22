@@ -42,7 +42,7 @@ const dict = {
   tocFile: ["Restore from the file", "Вернуть как в файле"],
   tocAuto: ["Improve automatically", "Исправить автоматически"],
   catalogFind: ["Find details", "Найти данные"],
-  catalogTitle: ["Details from Open Library", "Данные из Open Library"],
+  catalogTitle: ["Details from catalogs", "Данные из каталогов"],
   catalogClose: ["Close", "Закрыть"],
   catalogAgain: ["Search again", "Искать снова"],
   catalogTake: ["What to fill in", "Что подставить"],
