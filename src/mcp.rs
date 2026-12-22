@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 const AUDIO: &[&str] = &[
     "mp3", "m4a", "m4b", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "mka",
-    "mp4",
+    "mp4", "m4p", "aax", "aaxc",
 ];
 const BOOK_LIMIT: usize = 5000;
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { entry, payload, finish, inspect } from "./mp4.js";
+import { entry, payload, finish, inspect, protectedAudio } from "./mp4.js";
 function book(count, size, edits, chapters) {
   const sizes = new DataView(new ArrayBuffer(count * 4));
   for (let i = 0; i < count; i++) sizes.setUint32(i * 4, size);
@@ -75,4 +75,16 @@ test("reject missing or duplicate chapter boundaries", () => {
       ],
     ),
   );
+});
+
+test("recognises FairPlay and Audible sample entries", async () => {
+  const { head, body, moov } = book(257, 21, [[2112, 200000]], [{ name: "I", start: 0 }]);
+  const file = (m) => new Blob([head, new Uint8Array(257 * 21), body, m]);
+  assert.equal(await protectedAudio(file(moov)), false);
+  for (const tag of ["drms", "aavd"]) {
+    const m = moov.slice(),
+      at = Buffer.from(m).indexOf("mp4a");
+    m.set(Buffer.from(tag), at);
+    assert.equal(await protectedAudio(file(m)), true);
+  }
 });

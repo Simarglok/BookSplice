@@ -180,7 +180,7 @@ try {
       accepted.every(
         (t) =>
           /^audio\/(mpeg|aac|x-m4a|flac|wav|ogg)$/.test(t) ||
-          /^\.(mp3|m4a|m4b|aac|flac|wav|ogg|oga|opus|aif|aiff|caf)$/.test(t),
+          /^\.(mp3|m4a|m4b|aac|flac|wav|ogg|oga|opus|aif|aiff|caf|m4p|aax|aaxc)$/.test(t),
       ),
     );
   }

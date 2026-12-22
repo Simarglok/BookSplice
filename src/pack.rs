@@ -233,6 +233,8 @@ pub fn source_kind(d: &[u8], name: &str) -> Option<&'static str> {
     }
     if crate::fb2::is_fb2(d) {
         Some("FB2")
+    } else if crate::office::is_locked_word(d) {
+        Some("DOCX")
     } else if crate::kfx::is_kfx(d) {
         Some("KFX")
     } else if crate::mobi::is_mobi(d) || crate::mobi::is_topaz(d) {

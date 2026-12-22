@@ -47,7 +47,7 @@ Or: *“Scan ~/Books for ebooks without a cover or author. For each one, find th
 | Tool | What it does |
 | --- | --- |
 | `scan_library` | Finds books in a folder tree: each folder with audio files. Disc folders such as CD 1 and CD 2 are merged into their book. Reads only names and sizes, and reports existing .m4b files; `already_m4b` marks folders that hold only finished books. |
-| `open_book` | Reads files or folders as one book: tags, durations, embedded chapters and cover. Returns a `book_id` and the chapter list with ids. |
+| `open_book` | Reads files or folders as one book: tags, durations, embedded chapters and cover. Returns a `book_id` and the chapter list with ids. Audible AAX/AAXC and FairPlay-protected files are skipped as DRM. |
 | `get_book` | Shows the current metadata, chapters, cover and build state. |
 | `find_metadata` | Looks up the edition in Audible, by ASIN or by title, author and runtime, then in MusicBrainz. Matches chapter titles by duration. Returns suggestions only; `musicbrainz_busy` means MusicBrainz did not answer, so try again later. |
 | `update_book` | Sets the title, author, narrator, chapter titles by id and the cover, from a local file or an Open Library id. Every value is checked before anything changes. |

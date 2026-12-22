@@ -2,7 +2,7 @@ import { marks, overlay } from "./metadata.js";
 import { MPEGDecoder } from "mpg123-decoder";
 import { Input, BlobSource, ALL_FORMATS, AudioSampleSink } from "mediabunny";
 import { parseBlob } from "music-metadata";
-import { inspect, finish, payload, entry } from "./mp4.js";
+import { inspect, finish, payload, entry, protectedAudio } from "./mp4.js";
 let ru = false,
   wasm,
   stop = false;
@@ -39,7 +39,20 @@ async function roles(tags, isMP4) {
     .decode(new Uint8Array(wasm.memory.buffer, ptr, len))
     .split("\0");
 }
+const drm = () =>
+  Error(
+    say(
+      "Protected by DRM (Audible or Apple). BookSplice does not remove protection",
+      "Защищено DRM (Audible или Apple). BookSplice не снимает защиту",
+    ),
+  );
 async function probe(file, needCover) {
+  if (/\.aaxc?$/i.test(file.name)) throw drm();
+  const head = String.fromCharCode(
+    ...new Uint8Array(await file.slice(4, 8).arrayBuffer()),
+  );
+  if (head === "ftyp" && (await protectedAudio(file).catch(() => false)))
+    throw drm();
   const input = source(file);
   try {
     const track = await input.getPrimaryAudioTrack();

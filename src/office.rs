@@ -3117,8 +3117,35 @@ fn odt(zip: &Zip, modified: Option<&str>, ru: bool) -> Result<(Meta, Vec<u8>), E
 
 // ---------------------------------------------------------------- API
 
+/// A Word document saved with a password: an OLE compound file holding an
+/// EncryptedPackage stream instead of a ZIP.
+pub fn is_locked_word(d: &[u8]) -> bool {
+    let name: Vec<u8> = "EncryptedPackage"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    d.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        && d.windows(name.len()).any(|w| w == name.as_slice())
+}
+fn locked(ru: bool) -> Error {
+    broken(
+        ru,
+        "the document is protected by a password. BookSplice does not remove protection: open it in Word or LibreOffice, remove the password and save a copy",
+        "документ защищён паролем. BookSplice не снимает защиту: откройте его в Word или LibreOffice, уберите пароль и сохраните копию",
+    )
+}
 fn read(d: &[u8], modified: Option<&str>, ru: bool) -> Result<(Meta, Vec<u8>), Error> {
+    if is_locked_word(d) {
+        return Err(locked(ru));
+    }
     let zip = Zip::open(d, ru)?;
+    // OpenDocument with a password: the parts are encrypted (manifest.xml says so).
+    if zip
+        .get("META-INF/manifest.xml")
+        .is_some_and(|m| m.windows(15).any(|w| w == b"encryption-data"))
+    {
+        return Err(locked(ru));
+    }
     let mime = zip.get("mimetype").unwrap_or_default();
     if mime.starts_with(b"application/vnd.oasis.opendocument.text")
         || (zip.has("content.xml") && !zip.has("word/document.xml"))
@@ -3364,6 +3391,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn refuses_password_documents() {
+        let mut ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".to_vec();
+        ole.resize(1024, 0);
+        ole.extend("EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(crate::pack::source_kind(&ole, "x.docx"), Some("DOCX"));
+        let e = crate::pack::to_epub(&ole, "x.docx", "", true)
+            .unwrap()
+            .unwrap_err();
+        assert!(e.contains("защищён паролем"), "{e}");
+        let mut plain = ole.clone();
+        plain.truncate(1024);
+        assert_eq!(crate::pack::source_kind(&plain, "x.doc"), None);
+
+        let odt = sample_odt();
+        let entries = crate::epub::entries(&odt).unwrap();
+        let mut files: Vec<(String, Vec<u8>)> = entries
+            .iter()
+            .filter(|e| !e.name.ends_with('/') && e.name != "META-INF/manifest.xml")
+            .map(|e| (e.name.clone(), crate::epub::read(&odt, e).unwrap()))
+            .collect();
+        files.push((
+            "META-INF/manifest.xml".into(),
+            b"<manifest:manifest><manifest:file-entry manifest:full-path=\"content.xml\"><manifest:encryption-data/></manifest:file-entry></manifest:manifest>".to_vec(),
+        ));
+        let refs: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(n, b)| (n.as_str(), b.as_slice()))
+            .collect();
+        let locked = crate::epub::tests::zip(&refs);
+        let e = convert(&locked, "", false).unwrap_err().message(false);
+        assert!(e.contains("protected by a password"), "{e}");
+        assert!(convert(&odt, "", false).is_ok());
     }
 
     #[test]
