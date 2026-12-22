@@ -76,6 +76,18 @@ pub fn safe(s: &str) -> String {
         a.into()
     }
 }
+// Windows canonicalize gives \\?\C:\..., which users and ffmpeg see; keep the plain
+// form for ordinary drive paths that fit the classic limit.
+fn plain(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(s) = p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        if s.as_bytes().get(1) == Some(&b':') && s.len() < 260 {
+            return PathBuf::from(s);
+        }
+    }
+    p
+}
+
 fn cmd(exe: &Path) -> Command {
     let mut c = Command::new(exe);
     #[cfg(windows)]
@@ -372,7 +384,7 @@ pub fn scan(
                 }
             }
         } else if p.is_file() {
-            v.push(p.canonicalize().map_err(err)?)
+            v.push(plain(p.canonicalize().map_err(err)?))
         }
         Ok(())
     }
