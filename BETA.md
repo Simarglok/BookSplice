@@ -1,12 +1,12 @@
-## BookSplice 0.5.0 Beta 17
+## BookSplice 0.5.0 Beta 18
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **Series for books that are not in Russian.** **Find details** now fills in the series and the number in it. Before, these fields stayed empty, because Open Library does not give the series.
-- The desktop app and MCP take the series from Audible, for books in English, German, French, Spanish and Italian. The web app cannot ask Audible, so it uses [Wikidata](https://www.wikidata.org), which sometimes knows the series but not the number.
-- Audible or Wikidata receives the title; Audible also receives the author.
+- **Ebooks chosen in the Audiobooks tab.** An EPUB or another ebook picked with **Choose files** now opens in the **Ebooks** tab. Before, it gave the error "Invalid data found when processing input". Dropping a book on the window already worked.
+- If you choose audio and ebooks together, only the audio is added.
 
 Also in the 0.5.0 betas:
+- the series and number from Audible and Wikidata (Beta 17);
 - details for Russian books from FantLab (Beta 16);
 - automatic improvement of a poor table of contents (Beta 15);
 - editing the table of contents (Beta 14);
@@ -31,13 +31,12 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Серия для нерусских книг.** **«Найти данные»** теперь заполняет серию и номер в ней. Раньше эти поля оставались пустыми, потому что Open Library серию не отдаёт.
+**Электронная книга на вкладке аудиокниг.** Если выбрать EPUB или другую электронную книгу кнопкой **«Выбрать файлы»**, она откроется на вкладке **«Электронные книги»**. Раньше появлялась ошибка «Invalid data found when processing input». Перетаскивание книги в окно работало и раньше.
 
-Приложение для компьютера и MCP берут серию с Audible: для книг на английском, немецком, французском, испанском и итальянском. PWA не может обратиться к Audible, поэтому спрашивает [Wikidata](https://www.wikidata.org). Там иногда есть серия, но нет номера.
-
-Audible или Wikidata получает название книги, Audible ещё и автора.
+Если выбрать аудио и электронные книги вместе, добавится только аудио.
 
 Из прошлых бет 0.5.0:
+- серия и номер в ней с Audible и Wikidata (Beta 17);
 - данные о русских книгах с FantLab (Beta 16);
 - автоматическое исправление бедного оглавления (Beta 15);
 - правка оглавления (Beta 14);

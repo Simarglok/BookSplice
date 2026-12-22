@@ -215,6 +215,11 @@ try {
   await p.click("#ebookFindClose");
   assert.ok(await p.isVisible("#ebookInfo"));
   await p.click("#ebookUndo");
+  // A book chosen in the Audiobooks tab opens in the Ebooks tab.
+  await p.click("#tabAudio");
+  await p.setInputFiles("#files", { name: "chosen.epub", mimeType: "application/epub+zip", buffer: Buffer.from(book) });
+  await p.waitForFunction(() => /chosen/.test(document.querySelector("#ebookName")?.textContent || document.body.innerText));
+  assert.ok(await p.isVisible("#eTitle"));
   await p.setInputFiles("#ebookFile", { name: "x.epub", mimeType: "application/epub+zip", buffer: Buffer.from("not a zip") });
   await p.waitForFunction(() => /не является ZIP/.test(document.querySelector("#ebookNotice").textContent));
   // An FB2 is converted and saved as a new EPUB.

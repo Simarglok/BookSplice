@@ -498,11 +498,31 @@ for (const [src, dst] of [
   ["cover", "imageFile"],
 ])
   $(src).onclick = () => $(dst).click();
-for (const id of ["files", "folderFiles"])
-  $(id).onchange = (e) => {
-    add(e.target.files);
-    e.target.value = "";
-  };
+const isBook = (f) =>
+  /\.(epub|kepub|fb2|fb2\.zip|fb3|mobi|azw3?|prc|kfx|docx|odt|rtf|txt|cbz)$/i.test(f.name);
+// Several books are converted together; one opens in the Ebooks tab. False
+// when there are none.
+function toBooks(files) {
+  const several = files.filter((f) => BOOK.test(f.name));
+  const one = files.find(isBook);
+  if (!one) return false;
+  tab("ebook");
+  if (several.length > 1) books.batch(several);
+  else books.take(one);
+  return true;
+}
+$("folderFiles").onchange = (e) => {
+  add(e.target.files);
+  e.target.value = "";
+};
+$("files").onchange = (e) => {
+  const all = [...e.target.files];
+  e.target.value = "";
+  // Books next to audio are left out; books alone go to their own tab.
+  const audio = all.filter((f) => !isBook(f));
+  if (audio.length) add(audio);
+  else toBooks(all);
+};
 let coverReads = 0;
 $("imageFile").onchange = async (e) => {
   const f = e.target.files[0];
@@ -640,18 +660,7 @@ window.ondragleave = (e) => {
 window.ondrop = async (e) => {
   e.preventDefault();
   document.body.classList.remove("drag");
-  // Several books are converted together; one opens in the Ebooks tab;
-  // audio goes to the Audiobooks tab.
-  const several = [...e.dataTransfer.files].filter((f) => BOOK.test(f.name));
-  if (several.length > 1) {
-    tab("ebook");
-    return books.batch(several);
-  }
-  const epub = [...e.dataTransfer.files].find((f) => /\.(epub|kepub|fb2|fb2\.zip|fb3|mobi|azw3?|prc|kfx|docx|odt|rtf|txt|cbz)$/i.test(f.name));
-  if (epub) {
-    tab("ebook");
-    return books.take(epub);
-  }
+  if (toBooks([...e.dataTransfer.files])) return;
   const entries = [...e.dataTransfer.items]
     .map((x) => x.webkitGetAsEntry?.())
     .filter(Boolean);

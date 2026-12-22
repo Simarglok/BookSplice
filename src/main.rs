@@ -309,6 +309,54 @@ impl App {
             Ok(Event::Loaded(t, a, s))
         });
     }
+    /// Files chosen in the Audiobooks tab. Books alone go to the Ebooks tab;
+    /// next to audio they are left out.
+    fn chosen(&mut self, ctx: &Context, mut paths: Vec<PathBuf>) {
+        if paths.iter().any(|p| !is_epub(p)) {
+            paths.retain(|p| !is_epub(p))
+        }
+        self.route(ctx, paths)
+    }
+    /// Opens each file in the tab it belongs to.
+    fn route(&mut self, ctx: &Context, mut ready: Vec<PathBuf>) {
+        // Several books, or a folder dropped on the Ebooks tab, are
+        // converted to EPUB together.
+        let books = ready
+            .iter()
+            .filter(|p| crate::batch::format_of(p).is_some())
+            .count();
+        let shelves: Vec<PathBuf> = ready
+            .iter()
+            .filter(|p| {
+                self.ebooks
+                    && p.is_dir()
+                    && !crate::batch::collect(std::slice::from_ref(*p)).0.is_empty()
+            })
+            .cloned()
+            .collect();
+        if books >= 2 || !shelves.is_empty() {
+            let mut take = shelves;
+            take.extend(
+                ready
+                    .iter()
+                    .filter(|p| crate::batch::format_of(p).is_some())
+                    .cloned(),
+            );
+            ready.retain(|p| !take.contains(p) && !is_epub(p));
+            self.ebooks = true;
+            self.books.request_batch(take);
+        }
+        // An EPUB opens in the Ebooks tab; everything else is audio.
+        if let Some(i) = ready.iter().position(|p| is_epub(p)) {
+            let path = ready.swap_remove(i);
+            ready.retain(|p| !is_epub(p));
+            self.ebooks = true;
+            self.books.request_open(path);
+        } else if !ready.is_empty() {
+            self.ebooks = false;
+        }
+        self.import(ctx, ready)
+    }
     fn poll(&mut self, ctx: &Context) {
         while let Some(rx) = &self.rx {
             let e = match rx.try_recv() {
@@ -399,7 +447,7 @@ impl App {
     }
     fn answer(&mut self, ctx: &Context) {
         match dialog::take(&mut self.dialog) {
-            Some((Want::Parts, paths)) => self.import(ctx, paths),
+            Some((Want::Parts, paths)) => self.chosen(ctx, paths),
             Some((Want::Save(b), paths)) => {
                 if let Some(p) = paths.into_iter().next() {
                     self.save_to(ctx, b, p)
@@ -897,7 +945,7 @@ impl eframe::App for App {
         if let Some(picker) = &mut self.picker {
             if let Some(paths) = picker.show(ctx) {
                 self.picker = None;
-                self.import(ctx, paths)
+                self.chosen(ctx, paths)
             }
         }
         if !self.closing
@@ -916,49 +964,13 @@ impl eframe::App for App {
                         .collect(),
                 )
             });
-            let mut ready = self.drops.poll(now, paths, self.rx.is_some() || asking);
-            // Several books, or a folder dropped on the Ebooks tab, are
-            // converted to EPUB together.
-            let books = ready
-                .iter()
-                .filter(|p| crate::batch::format_of(p).is_some())
-                .count();
-            let shelves: Vec<PathBuf> = ready
-                .iter()
-                .filter(|p| {
-                    self.ebooks
-                        && p.is_dir()
-                        && !crate::batch::collect(std::slice::from_ref(*p)).0.is_empty()
-                })
-                .cloned()
-                .collect();
-            if books >= 2 || !shelves.is_empty() {
-                let mut take = shelves;
-                take.extend(
-                    ready
-                        .iter()
-                        .filter(|p| crate::batch::format_of(p).is_some())
-                        .cloned(),
-                );
-                ready.retain(|p| !take.contains(p) && !is_epub(p));
-                self.ebooks = true;
-                self.books.request_batch(take);
-            }
-            // An EPUB opens in the Ebooks tab; everything else is audio.
-            if let Some(i) = ready.iter().position(|p| is_epub(p)) {
-                let path = ready.swap_remove(i);
-                ready.retain(|p| !is_epub(p));
-                self.ebooks = true;
-                self.books.request_open(path);
-            } else if !ready.is_empty() {
-                self.ebooks = false;
-            }
+            let ready = self.drops.poll(now, paths, self.rx.is_some() || asking);
             if let Some(d) = self.drops.deadline {
                 if d > now {
                     ctx.request_repaint_after(std::time::Duration::from_secs_f64(d - now))
                 }
             }
-            self.import(ctx, ready);
+            self.route(ctx, ready);
         }
         let busy = self.rx.is_some();
         self.reset_dialog(ctx);
@@ -1340,6 +1352,16 @@ fn main() -> eframe::Result {
     )
 }
 
+#[test]
+fn chosen_books_open_in_the_ebooks_tab() {
+    let ctx = Context::default();
+    let mut app = App::default();
+    app.chosen(&ctx, vec!["/none/Edgedancer.epub".into()]);
+    assert!(app.ebooks && app.rx.is_none() && !app.error);
+    let mut app = App::default();
+    app.chosen(&ctx, vec!["/none/1.mp3".into(), "/none/notes.txt".into()]);
+    assert!(!app.ebooks && app.rx.is_some());
+}
 #[test]
 fn keeps_drop_events_across_frames() {
     let mut d = Drops::default();
