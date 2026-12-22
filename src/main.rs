@@ -412,7 +412,7 @@ impl App {
         let h = (ui.available_height()
             - 230.
             - if self.book.tracks.is_empty() { 0. } else { 52. }
-            - 46.)
+            - 62.)
             .clamp(60., 215.);
         // The box takes the cover's proportions; square until one is set.
         let ratio = self.cover.as_ref().map_or(1., |t| {
