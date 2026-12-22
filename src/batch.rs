@@ -415,7 +415,12 @@ mod tests {
         assert!(!cut);
         let names: Vec<_> = found
             .iter()
-            .map(|(_, f)| f.strip_prefix(&lib).unwrap().to_string_lossy().into_owned())
+            .map(|(_, f)| {
+                f.strip_prefix(&lib)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
             .collect();
         assert_eq!(
             names,
