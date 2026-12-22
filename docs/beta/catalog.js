@@ -1,6 +1,6 @@
 // Book details from catalogs for the Ebooks tab: Open Library and, for Russian
-// books, FantLab. The desktop app also asks LitRes (src/catalog.rs); LitRes
-// sends no CORS headers, so a web page cannot. The rules follow src/catalog.rs.
+// books, FantLab; the series of other books comes from Wikidata. The desktop app also asks LitRes and Audible
+// (src/catalog.rs); they send no CORS headers, so a web page cannot. The rules follow src/catalog.rs.
 
 const tidy = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 const strs = (v) => (Array.isArray(v) ? v.map(tidy).filter(Boolean) : []);
@@ -223,6 +223,110 @@ async function fantlab(q, fetcher) {
   return list.filter(Boolean);
 }
 
+/** How well a catalog title names the book: 0 is the same title, 1 the part
+ * after a colon, 2 the part before it, -1 another book. */
+export function titleRank(book, found) {
+  const bare = (s) => plainKey(tidy(s).split("(")[0]) || plainKey(s);
+  const f = bare(found);
+  if (!f) return -1;
+  if (f === bare(book)) return 0;
+  const i = tidy(book).indexOf(":");
+  if (i < 0) return -1;
+  if (f === bare(tidy(book).slice(i + 1))) return 1;
+  return f === bare(tidy(book).slice(0, i)) ? 2 : -1;
+}
+const surname = (s) => plainKey(s).split(" ").at(-1);
+/** The series and number of a book, from Wikidata; null when unknown. */
+export async function wikidata(q, fetcher) {
+  const lang = tidy(q.language).toLowerCase().split(/[-_]/)[0] || "en";
+  const title = tidy(q.title);
+  if (!title || !tidy(q.author) || !/^[a-z]{2,3}$/.test(lang)) return null;
+  const ask = (params) => {
+    const u = new URL("https://www.wikidata.org/w/api.php");
+    for (const [k, v] of Object.entries({ ...params, format: "json", formatversion: "2", origin: "*" }))
+      u.searchParams.set(k, v);
+    return json(u, fetcher);
+  };
+  // One request for books that have an author and a series: Wikidata limits
+  // how often an address may ask.
+  const find = async (name) => {
+    const v = await ask({
+      action: "query",
+      generator: "search",
+      gsrsearch: `inlabel:"${name.replace(/["\\]/g, " ")}" haswbstatement:P50 haswbstatement:P179`,
+      gsrlimit: "5",
+      prop: "revisions",
+      rvprop: "content",
+      rvslots: "main",
+    });
+    return (v.query?.pages || [])
+      .sort((a, b) => a.index - b.index)
+      .map((p) => {
+        const e = JSON.parse(p.revisions?.[0]?.slots?.main?.content || "{}");
+        const ranks = [lang, "en", "mul"]
+          .flatMap((l) => [e.labels?.[l], ...(e.aliases?.[l] || [])])
+          .map((x) => titleRank(title, x?.value))
+          .filter((r) => r >= 0);
+        return { claims: e.claims, rank: Math.min(...ranks) };
+      })
+      .filter((x) => x.rank < 3)
+      .sort((a, b) => a.rank - b.rank);
+  };
+  // "Mistborn: The Final Empire" may be listed under either part.
+  const i = title.indexOf(":");
+  const names = i < 0 ? [title] : [title.slice(i + 1), title.slice(0, i)];
+  let items = [];
+  for (const name of names) if (!items.length && plainKey(name)) items = await find(tidy(name));
+  const refs = (claims, p) =>
+    (claims?.[p] || [])
+      .filter((c) => c.rank !== "deprecated")
+      .map((c) => ({
+        id: c.mainsnak?.datavalue?.value?.id,
+        n: tidy(c.qualifiers?.P1545?.[0]?.datavalue?.value),
+      }))
+      .filter((c) => /^Q\d+$/.test(c.id));
+  const books = items.map(({ claims }) => ({ authors: refs(claims, "P50"), series: refs(claims, "P179") }));
+  const want = [...new Set(books.flatMap((b) => [...b.authors, ...b.series]).map((x) => x.id))].slice(0, 50);
+  if (!want.length) return null;
+  const found =
+    (await ask({ action: "wbgetentities", ids: want.join("|"), props: "labels", languages: [...new Set([lang, "en", "mul"])].join("|") }))
+      .entities || {};
+  const label = (id, l) => tidy(found[id]?.labels?.[l]?.value);
+  for (const b of books) {
+    if (!b.authors.some((a) => [lang, "en", "mul"].some((l) => surname(label(a.id, l)) === surname(q.author)))) continue;
+    const list = b.series
+      .map((s) => ({ series: label(s.id, lang) || label(s.id, "mul"), series_index: /^\d+(\.\d+)?$/.test(s.n) ? s.n : "" }))
+      .filter((s) => s.series);
+    const hit = list.find((s) => s.series_index) || (list.length === 1 ? list[0] : null);
+    if (hit) return hit;
+  }
+  return null;
+}
+/** Puts the series into the results that are this very book. */
+export function addSeries(list, q, saga) {
+  let put = false;
+  for (const f of list) {
+    const same =
+      titleRank(q.title, f.meta.title) >= 0 && f.meta.authors.some((a) => surname(a) === surname(q.author));
+    if (same && !f.meta.series) {
+      Object.assign(f.meta, saga);
+      f.source += " + Wikidata";
+    }
+    put ||= same;
+  }
+  if (!put)
+    list.unshift({
+      source: "Wikidata",
+      link: "https://www.wikidata.org/w/index.php?search=" + encodeURIComponent(tidy(q.title)),
+      cover: "",
+      meta: {
+        title: tidy(q.title), authors: [tidy(q.author)], ...saga, language: "", publisher: "", date: "",
+        isbn: "", subjects: [], description: "",
+      },
+    });
+  return list;
+}
+
 async function library(q, fetcher) {
   let list = await openLibrary(q, fetcher);
   if (!list.length && q.isbn && tidy(q.title)) list = await openLibrary({ ...q, isbn: "" }, fetcher);
@@ -235,8 +339,13 @@ async function library(q, fetcher) {
 export async function search(q, fetcher = fetch) {
   q = { ...q, isbn: isbnOk(q.isbn || "") ? tidy(q.isbn) : "" };
   if (!q.isbn && !tidy(q.title)) return [];
-  const all = await Promise.allSettled([...(russian(q) ? [fantlab(q, fetcher)] : []), library(q, fetcher)]);
+  const ru = russian(q);
+  // Open Library has no series; without Wikidata the rest still counts.
+  const series = ru ? null : wikidata(q, fetcher).catch(() => null);
+  const all = await Promise.allSettled([...(ru ? [fantlab(q, fetcher)] : []), library(q, fetcher)]);
+  const saga = await series;
   const good = all.filter((r) => r.status === "fulfilled");
-  if (!good.length) throw all[0].reason;
-  return good.flatMap((r) => r.value);
+  if (!good.length && !saga) throw all[0].reason;
+  const list = good.flatMap((r) => r.value);
+  return saga ? addSeries(list, q, saga) : list;
 }
