@@ -348,18 +348,25 @@ fn megabytes(n: usize) -> String {
 }
 
 // Two fields in one row; `share` is the first one's part of the width.
-fn pair(ui: &mut Ui, a: (&str, &mut String, &str), b: (&str, &mut String, &str), share: f32) {
+fn pair(
+    ui: &mut Ui,
+    a: (&str, &mut String, &str),
+    b: (&str, &mut String, &str),
+    share: f32,
+) -> [Response; 2] {
     let gap = 10.;
     let w = ui.available_width() - gap;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for ((title, value, hint), width) in [(a, w * share), (b, w * (1. - share))] {
+        [(a, w * share), (b, w * (1. - share))].map(|((title, value, hint), width)| {
             ui.allocate_ui_with_layout(vec2(width, 0.), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(width);
                 field(ui, title, value, hint)
-            });
-        }
-    });
+            })
+            .inner
+        })
+    })
+    .inner
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Tone {
@@ -553,6 +560,10 @@ fn contents(ui: &mut Ui, l: &Loaded, toc: &mut [String]) {
                 .id_salt(("ebook-toc", i))
                 .desired_width(f32::INFINITY)
                 .margin(Margin::symmetric(9, 6)),
+        );
+        name(
+            &edit,
+            &trf!("Глава {}: {}", "Chapter {}: {}", i + 1, t.title),
         );
         if edit.lost_focus() && epub::clean_title(title).is_empty() {
             title.clone_from(&t.title);
@@ -923,7 +934,10 @@ impl Editor {
                         total
                     ));
                 });
-                ui.add(ProgressBar::new(finished as f32 / total.max(1) as f32).desired_height(8.));
+                let bar = ui.add(
+                    ProgressBar::new(finished as f32 / total.max(1) as f32).desired_height(8.),
+                );
+                crate::theme::name(&bar, tr!("Ход конвертации", "Conversion progress"));
             } else {
                 let stopped = finished < total;
                 ui.label(
@@ -1651,17 +1665,16 @@ impl Editor {
                         job.wrap.max_rows = 2;
                         job.wrap.break_anywhere = true;
                         let sel = f.pick == Some(i);
-                        if ui
-                            .add(
-                                Button::new(job)
-                                    .min_size(vec2(w - 4., 0.))
-                                    .fill(if sel { PALE } else { WHITE })
-                                    .stroke(Stroke::new(1., if sel { TEAL } else { LINE }))
-                                    .corner_radius(10),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                        let text = format!("{}. {}", m.title, line.join(", "));
+                        let row = ui.add(
+                            Button::new(job)
+                                .min_size(vec2(w - 4., 0.))
+                                .fill(if sel { PALE } else { WHITE })
+                                .stroke(Stroke::new(1., if sel { TEAL } else { LINE }))
+                                .corner_radius(10),
+                        );
+                        name_option(ui, &row, &text, sel);
+                        if row.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                             chosen = Some(i)
                         }
                     }
@@ -1725,9 +1738,10 @@ impl Editor {
                                 .spacing([10., 6.])
                                 .show(ui, |ui| {
                                     for (k, value, tick) in f.take.iter_mut() {
-                                        ui.checkbox(tick, field_name(k));
+                                        let tick = ui.checkbox(tick, field_name(k));
                                         let current = form.slot(k).trim().to_string();
                                         let short: String = value.replace('\n', " ");
+                                        name(&tick, &format!("{}: {short}", field_name(k)));
                                         let r = ui.add(Label::new(short).truncate());
                                         if current.is_empty() {
                                             r.on_hover_text(value.as_str());
@@ -1821,6 +1835,18 @@ impl Editor {
         let (row, _) = ui.allocate_exact_size(vec2(full, w / ratio), Sense::hover());
         let r = Rect::from_center_size(row.center(), vec2(w, w / ratio));
         let response = ui.interact(r, ui.id().with("ebook-cover"), Sense::click());
+        ui.add_enabled_ui(has, |ui| {
+            describe(
+                ui,
+                &response,
+                WidgetType::Button,
+                if self.cover_bytes().is_empty() {
+                    tr!("Добавить обложку", "Add cover")
+                } else {
+                    tr!("Заменить обложку", "Replace cover")
+                },
+            )
+        });
         let p = ui.painter();
         p.rect_filled(r, 12., if self.texture.is_some() { INK } else { PALE });
         if let Some(tex) = &self.texture {
@@ -1888,12 +1914,13 @@ impl Editor {
             &mut f.authors,
             tr!("Нескольких разделяйте знаком &", "Separate several with &"),
         );
-        pair(
+        let [_, number] = pair(
             ui,
             (tr!("Серия", "Series"), &mut f.series, ""),
             ("№", &mut f.series_index, ""),
             0.74,
         );
+        name(&number, tr!("Номер в серии", "Number in the series"));
         ui.add_space(4.);
         CollapsingHeader::new(
             RichText::new(tr!("Язык, ISBN и другое…", "Language, ISBN, more…")).color(MUTED),
@@ -1915,14 +1942,15 @@ impl Editor {
                 &mut f.subjects,
                 tr!("Через запятую", "Separated by commas"),
             );
-            ui.label(RichText::new(tr!("Аннотация", "Description")).size(14.));
+            let label = ui.label(RichText::new(tr!("Аннотация", "Description")).size(14.));
             ui.add(
                 TextEdit::multiline(&mut f.description)
                     .desired_width(f32::INFINITY)
                     .desired_rows(5)
                     .margin(Margin::symmetric(11, 9))
                     .font(FontId::proportional(14.)),
-            );
+            )
+            .labelled_by(label.id);
         });
         self.more = false;
     }
@@ -2145,26 +2173,30 @@ impl Editor {
             "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT и другие",
             "Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT and more"
         );
-        p.text(
+        let rect = p.text(
             pos2(c.x, y),
             Align2::CENTER_CENTER,
             title,
             fit(title, &serif, (r.width() / 16.).clamp(20., 28.)),
             INK,
         );
+        readable(ui, rect, title);
         // The hint wraps to a second line in a narrow window.
+        let hint = tr!(
+            "Правьте данные и обложку; другие форматы превращаются в EPUB. Исходный файл не меняется, пока вы сами его не замените.",
+            "Edit details and cover; other formats become EPUB. The original file stays unchanged unless you replace it."
+        );
         let mut job = text::LayoutJob::simple(
-            tr!(
-                "Правьте данные и обложку; другие форматы превращаются в EPUB. Исходный файл не меняется, пока вы сами его не замените.",
-                "Edit details and cover; other formats become EPUB. The original file stays unchanged unless you replace it."
-            )
-            .into(),
+            hint.into(),
             FontId::proportional(14.),
             MUTED,
             r.width() - 48.,
         );
         job.halign = Align::Center;
-        p.galley(pos2(c.x, y + 20.), p.layout_job(job), MUTED);
+        let galley = p.layout_job(job);
+        let at = pos2(c.x, y + 20.);
+        readable(ui, galley.rect.translate(at.to_vec2()), hint);
+        p.galley(at, galley, MUTED);
         let mut b = child(
             ui,
             Rect::from_center_size(pos2(c.x - 105., y + 86.), vec2(160., 42.)),

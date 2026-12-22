@@ -588,7 +588,7 @@ impl Editor {
                 ui.ctx(),
             ));
         }
-        let (r, _) = ui.allocate_exact_size(
+        let (r, image) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
                 (ui.ctx().screen_rect().height() - 355.).clamp(120., 480.),
@@ -597,6 +597,12 @@ impl Editor {
         );
         ui.painter().rect_filled(r, 10., PALE);
         draw(ui.painter(), self.preview.as_ref().unwrap(), r.shrink(6.));
+        describe(
+            ui,
+            &image,
+            WidgetType::Image,
+            tr!("Предпросмотр обложки", "Cover preview"),
+        );
         let (w, h) = (self.im.width(), self.im.height());
         let s = if self.mode == Mode::Crop {
             w.min(h)
@@ -643,6 +649,29 @@ pub struct Search {
     free: bool,
 }
 impl Search {
+    /// Search results without the network.
+    #[cfg(test)]
+    pub fn sample(ctx: &Context) -> Self {
+        let book = |name: &str| Work {
+            name: name.into(),
+            ..Default::default()
+        };
+        Self {
+            visible: true,
+            books: vec![book("Sample"), book("Other")],
+            rows: vec![Edition {
+                id: 1,
+                title: "Sample".into(),
+                info: "2020".into(),
+                lang: String::new(),
+                kind: Kind::Audio,
+                url: Default::default(),
+            }],
+            images: vec![Cover::new(include_bytes!("../web/icon-192.png").to_vec(), ctx).unwrap()],
+            loaded: [(1, Some(0))].into(),
+            ..Default::default()
+        }
+    }
     pub fn open(&mut self, title: &str, author: &str, language: &str) {
         *self = Self {
             visible: true,
@@ -866,6 +895,7 @@ impl Search {
                     .margin(Margin::same(9))
                     .hint_text(tr!("Название и автор", "Title and author")),
             );
+            name(&field, tr!("Название и автор", "Title and author"));
             if field.changed() {
                 self.reset();
                 self.books.clear()
@@ -881,12 +911,13 @@ impl Search {
         });
         if self.books.len() > 1 {
             let old = self.work;
-            ComboBox::from_id_salt("work")
+            let combo = ComboBox::from_id_salt("work")
                 .width(ui.available_width())
                 .truncate()
                 .show_index(ui, &mut self.work, self.books.len(), |i| {
                     &self.books[i].name
                 });
+            name_choice(&combo, tr!("Книга", "Book"), &self.books[self.work].name);
             if old != self.work {
                 self.load_work(&ctx)
             }
@@ -897,7 +928,7 @@ impl Search {
                 for k in [Kind::All, Kind::Audio, Kind::Print] {
                     ui.selectable_value(&mut self.kind, k, k.label());
                 }
-                ComboBox::from_id_salt("book-lang")
+                let combo = ComboBox::from_id_salt("book-lang")
                     .selected_text(language_name(&self.lang))
                     .show_ui(ui, |ui| {
                         let mut langs = std::collections::BTreeSet::from([String::new()]);
@@ -906,6 +937,11 @@ impl Search {
                             ui.selectable_value(&mut self.lang, c.clone(), language_name(&c));
                         }
                     });
+                name_choice(
+                    &combo.response,
+                    tr!("Язык издания", "Edition language"),
+                    language_name(&self.lang),
+                );
             });
             if old != (self.kind, self.lang.clone()) {
                 self.rx = None;
@@ -913,7 +949,7 @@ impl Search {
             }
         }
         if self.rx.is_some() {
-            ui.spinner();
+            name(&ui.spinner(), tr!("Загрузка обложек", "Loading covers"));
         }
         if self.failed {
             ui.label(tr!(
@@ -965,6 +1001,15 @@ impl Search {
                                 );
                                 col.painter().rect_filled(r, 10., PALE);
                                 draw(col.painter(), &c.preview, r.shrink(6.));
+                                let label = format!(
+                                    "{}: {}, {}, {} × {}",
+                                    tr!("Просмотр обложки", "Preview cover"),
+                                    list[0].title,
+                                    list[0].info,
+                                    c.w,
+                                    c.h
+                                );
+                                describe(col, &response, WidgetType::Button, &label);
                                 col.add(
                                     Label::new(RichText::new(&list[0].title).strong()).truncate(),
                                 )
@@ -972,6 +1017,7 @@ impl Search {
                                 col.label(&list[0].info);
                                 col.small(format!("{} × {}", c.w, c.h));
                                 let button = btn(col, tr!("Просмотр", "Preview"), false);
+                                name(&button, &label);
                                 if response.on_hover_cursor(CursorIcon::PointingHand).clicked()
                                     || button.clicked()
                                 {
@@ -1024,7 +1070,9 @@ impl Search {
                     };
                     ui.label(RichText::new(title).font(serif(26.)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        close = ui.button("×").clicked();
+                        let button = ui.button("×");
+                        name(&button, tr!("Закрыть", "Close"));
+                        close = button.clicked();
                         if self.editor.is_some() && !self.local {
                             back = ui.button(tr!("Назад", "Back")).clicked();
                         }

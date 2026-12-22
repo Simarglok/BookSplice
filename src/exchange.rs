@@ -585,6 +585,36 @@ fn filename(b: &Book, s: &str) -> bool {
     })
 }
 impl Exchange {
+    /// One suggestion waiting for review, without the network.
+    #[cfg(test)]
+    pub fn sample(b: &Book) -> Self {
+        let mut this = Self::default();
+        this.start(b);
+        this.visible = true;
+        this.result = Some(Reply {
+            v: 1,
+            request: String::new(),
+            revision: String::new(),
+            batch: 1,
+            count: 2,
+            note: None,
+            asin: None,
+            changes: vec![Change {
+                id: "title".into(),
+                value: "New".into(),
+                reason: "Sample".into(),
+                source: "https://example.org/".into(),
+                position: None,
+                duration: None,
+                basis: None,
+                matched: false,
+                selected: true,
+                blocked: false,
+                delta: 0,
+            }],
+        });
+        this
+    }
     pub fn open(&mut self, b: &Book) {
         self.visible = true;
         self.installer.invalidate();
@@ -1115,7 +1145,9 @@ impl Exchange {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(tr!("Найти метаданные", "Find metadata")).font(serif(26.)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("×").clicked() {
+                    let button = ui.button("×");
+                    name(&button, tr!("Закрыть", "Close"));
+                    if button.clicked() {
                         open = false
                     }
                 });
@@ -1176,7 +1208,8 @@ impl Exchange {
                     } else {
                         crate::trf!("Вырезаю начало глав: {} из {}", "Cutting chapter openings: {} of {}", done, total)
                     };
-                    ui.add(ProgressBar::new(done as f32 / total as f32).text(text).animate(true));
+                    let bar = ui.add(ProgressBar::new(done as f32 / total as f32).text(&text).animate(true));
+                    name(&bar, &text);
                 } else {
                     ui.horizontal(|ui| {
                         ui.spinner();
@@ -1233,7 +1266,8 @@ impl Exchange {
                                 ui.label(RichText::new(preview).font(bold(15.)));
                             }
                             ui.collapsing(tr!("Данные запроса", "Request details"), |ui| {
-                                ui.add(TextEdit::multiline(&mut self.prompt.as_str()).desired_width(f32::INFINITY));
+                                let text = ui.add(TextEdit::multiline(&mut self.prompt.as_str()).desired_width(f32::INFINITY));
+                                name(&text, tr!("Текст запроса", "Request text"));
                             });
                         });
                         if self.pending.is_none() && ui.add_enabled(ready, action(tr!("Открыть в ChatGPT ↗", "Open in ChatGPT ↗"), true)).clicked() {
@@ -1258,7 +1292,8 @@ impl Exchange {
                                         ui.ctx().copy_text(crate::prompt::prompt(&self.request, crate::language::ru()));
                                     }
                                 });
-                                ui.add(TextEdit::multiline(&mut self.manual).hint_text(tr!("Ответ ChatGPT", "ChatGPT reply")).desired_rows(4).desired_width(f32::INFINITY));
+                                let reply = ui.add(TextEdit::multiline(&mut self.manual).hint_text(tr!("Ответ ChatGPT", "ChatGPT reply")).desired_rows(4).desired_width(f32::INFINITY));
+                                name(&reply, tr!("Ответ ChatGPT", "ChatGPT reply"));
                                 if ui.add_enabled(!self.manual.trim().is_empty() && self.pending.is_none(), Button::new(tr!("Сравнить", "Preview"))).clicked() {
                                     self.problem = None;
                                     self.chained = false;
@@ -1338,11 +1373,12 @@ impl Exchange {
                         ui.push_id(&c.id, |ui| {
                             crate::theme::columns(ui, 3, |cols| {
                                 cols[0].add_enabled_ui(allowed, |ui| {
-                                    ui.checkbox(&mut c.selected, RichText::new(label).font(bold(14.)));
+                                    ui.checkbox(&mut c.selected, RichText::new(&label).font(bold(14.)));
                                     ui.label(if old.is_empty() { "—" } else { old });
                                 });
                                 cols[1].add_enabled_ui(allowed, |ui| {
-                                    ui.add(TextEdit::multiline(&mut c.value).desired_rows(1).desired_width(f32::INFINITY).margin(Margin::same(8)).char_limit(250));
+                                    let value = ui.add(TextEdit::multiline(&mut c.value).desired_rows(1).desired_width(f32::INFINITY).margin(Margin::same(8)).char_limit(250));
+                                    name(&value, &format!("{}: {label}", tr!("Новое значение", "New value")));
                                     if c.selected && !valid(&c.value) {
                                         invalid = true;
                                         ui.colored_label(Color32::DARK_RED, tr!("Проверьте значение", "Check this value"));
@@ -1495,7 +1531,9 @@ impl Exchange {
                     }
                 }
                 if !changed && self.pending.is_none() && self.queue.is_empty() && page_count > 1 {
-                    if ui.add_enabled(self.batch > 0, Button::new("‹")).clicked() {
+                    let previous = ui.add_enabled(self.batch > 0, Button::new("‹"));
+                    name(&previous, tr!("Предыдущая часть", "Previous part"));
+                    if previous.clicked() {
                         self.batch -= 1;
                         self.build(b, false)
                     }

@@ -43,6 +43,7 @@ await build({
 fs.copyFileSync("../icon.png", out + "icon.png");
 const assets = [
   "index.html",
+  "text.js",
   "picker.js",
   "app.js",
   "covers.js",

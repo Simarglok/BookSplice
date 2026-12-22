@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="df648f807ce481cf" lang="en">
+<html data-build="561164fb738ae788" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -16,6 +16,7 @@
     <link rel="apple-touch-icon" href="icon.png" />
     <link rel="icon" href="icon.png" />
     <link rel="stylesheet" href="app.css" />
+    <script src="text.js"></script>
     <title>BookSplice Beta</title>
     <meta name="apple-mobile-web-app-title" content="BookSplice Beta" />
   </head>
@@ -226,7 +227,7 @@
       </div>
       <div id="notice" hidden role="status"></div>
       <section class="row summary">
-        <div><b id="duration">0:00:00</b><span id="mode"></span></div>
+        <div><b id="duration">0:00:00</b><span id="mode" data-t="automatic"></span></div>
         <div class="spacer"></div>
         <a class="primary" id="download" hidden
           ><svg><use href="#arrow" /></svg><span data-t="download"></span
@@ -380,7 +381,7 @@
         </div>
         <div id="ebookNotice" hidden role="status"></div>
         <section class="row summary">
-          <div><b id="ebookState"></b><span id="ebookChanges"></span></div>
+          <div><b id="ebookState" data-t="ebookNone"></b><span id="ebookChanges"></span></div>
           <div class="spacer"></div>
           <button id="ebookUndo" hidden data-t="ebookUndo"></button>
           <button class="primary" id="ebookSave" disabled>
@@ -389,9 +390,9 @@
         </section>
       </div>
       <footer>
-        <span>BookSplice 0.5.0-beta.19 · Web 49</span
+        <span>BookSplice 0.5.0-beta.20 · Web 50</span
         ><a
-          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.5.0-beta.19"
+          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.5.0-beta.20"
           data-t="native"
           target="_blank"
           rel="noopener"

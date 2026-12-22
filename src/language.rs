@@ -60,7 +60,16 @@ pub fn current() -> Language {
         _ => Language::System,
     }
 }
+#[cfg(test)]
+thread_local! {
+    /// Lets one test switch languages without touching parallel tests.
+    pub static TEST_RU: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
 pub fn ru() -> bool {
+    #[cfg(test)]
+    if let Some(ru) = TEST_RU.get() {
+        return ru;
+    }
     match current() {
         Language::English => false,
         Language::Russian => true,

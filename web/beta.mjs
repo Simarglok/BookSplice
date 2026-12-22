@@ -35,7 +35,7 @@ change(
 change(
   "index.html",
   "BookSplice 0.4.0 · Web 30",
-  "BookSplice " + version + " · Web 49",
+  "BookSplice " + version + " · Web 50",
 );
 change("index.html", "releases/tag/v0.4.0", "releases/tag/v" + version);
 fs.appendFileSync(
@@ -44,7 +44,7 @@ fs.appendFileSync(
 );
 change("notices.txt", "BookSplice 0.4.0 web", "BookSplice " + version + " web");
 change("notices.txt", "/tree/main/web", "/tree/v" + version + "/web");
-change("app.js", "booksplice-language", "beta-booksplice-language");
+change("text.js", "booksplice-language", "beta-booksplice-language");
 change("exchange.js", "booksplice-request-v1", "beta-booksplice-request-v1");
 change("worker.js", "booksplice-", "beta-booksplice-");
 channel(true, files);

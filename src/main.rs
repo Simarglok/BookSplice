@@ -1,4 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#[cfg(test)]
+mod a11y;
 mod batch;
 mod catalog;
 mod check;
@@ -474,6 +476,16 @@ impl App {
         let (row, _) = ui.allocate_exact_size(vec2(full, w / ratio), Sense::hover());
         let r = Rect::from_center_size(row.center(), vec2(w, w / ratio));
         let response = ui.interact(r, ui.id().with("cover"), Sense::click());
+        describe(
+            ui,
+            &response,
+            WidgetType::Button,
+            if self.cover.is_some() {
+                crate::tr!("Заменить обложку", "Replace cover")
+            } else {
+                crate::tr!("Добавить обложку", "Add cover")
+            },
+        );
         let p = ui.painter();
         p.rect_filled(r, 12., if self.cover.is_some() { INK } else { PALE });
         if let Some(tex) = &self.cover {
@@ -610,23 +622,27 @@ impl App {
                     vec2(215., (r.height() - 175.).clamp(64., 126.)),
                 ),
             );
-            p.text(
+            let drop = crate::tr!("Перетащите файлы или папку", "Drop files or a folder here");
+            let rect = p.text(
                 pos2(c.x, y),
                 Align2::CENTER_CENTER,
-                crate::tr!("Перетащите файлы или папку", "Drop files or a folder here"),
+                drop,
                 serif((r.width() / 16.).clamp(20., 28.)),
                 INK,
             );
-            p.text(
+            readable(ui, rect, drop);
+            let hint = crate::tr!(
+                "Все части станут одной аудиокнигой в M4B.",
+                "All parts will become one M4B audiobook."
+            );
+            let rect = p.text(
                 pos2(c.x, y + 29.),
                 Align2::CENTER_CENTER,
-                crate::tr!(
-                    "Все части станут одной аудиокнигой в M4B.",
-                    "All parts will become one M4B audiobook."
-                ),
+                hint,
                 FontId::proportional(14.),
                 MUTED,
             );
+            readable(ui, rect, hint);
             p.text(
                 pos2(c.x, y + 119.),
                 Align2::CENTER_CENTER,
@@ -676,6 +692,11 @@ impl App {
                         .iter()
                         .filter(|c| self.book.renames.get(&c.0).is_some_and(|n| *n != c.2))
                         .count();
+                    let title = if t.title.is_empty() {
+                        name(&t.path)
+                    } else {
+                        t.title.clone()
+                    };
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!("{:02}", i + 1))
@@ -688,15 +709,7 @@ impl App {
                             Layout::top_down(Align::Min),
                             |ui| {
                                 ui.add(
-                                    Label::new(
-                                        RichText::new(if t.title.is_empty() {
-                                            name(&t.path)
-                                        } else {
-                                            t.title.clone()
-                                        })
-                                        .font(bold(15.)),
-                                    )
-                                    .truncate(),
+                                    Label::new(RichText::new(&title).font(bold(15.))).truncate(),
                                 )
                                 .on_hover_text(t.path.display().to_string());
                                 let mut meta = crate::trf!(
@@ -736,6 +749,7 @@ impl App {
                                             .min_size(vec2(28., 28.)),
                                     )
                                     .on_hover_text(tip);
+                                theme::name(&response, &format!("{tip}: {title}"));
                                 if act != 0 {
                                     let c = response.rect.center();
                                     let dy = act as f32;
@@ -756,28 +770,33 @@ impl App {
                         });
                     });
                     // Preview of the chapter titles that go into the M4B.
-                    CollapsingHeader::new(
-                        RichText::new(crate::tr!("Названия глав", "Chapter titles")).color(MUTED),
-                    )
-                    .id_salt(("chapters", i, &t.path))
-                    .show(ui, |ui| {
-                        for (id, start, title) in &own {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(clock(*start)).monospace().color(MUTED));
-                                match self.book.renames.get(id).filter(|n| *n != title) {
-                                    Some(new) => {
-                                        ui.add(
-                                            Label::new(RichText::new(new).color(TEAL)).truncate(),
-                                        )
-                                        .on_hover_text(crate::trf!("Было: {}", "Was: {}", title));
+                    let chapters = crate::tr!("Названия глав", "Chapter titles");
+                    let header = CollapsingHeader::new(RichText::new(chapters).color(MUTED))
+                        .id_salt(("chapters", i, &t.path))
+                        .show(ui, |ui| {
+                            for (id, start, title) in &own {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(clock(*start)).monospace().color(MUTED));
+                                    match self.book.renames.get(id).filter(|n| *n != title) {
+                                        Some(new) => {
+                                            ui.add(
+                                                Label::new(RichText::new(new).color(TEAL))
+                                                    .truncate(),
+                                            )
+                                            .on_hover_text(crate::trf!(
+                                                "Было: {}",
+                                                "Was: {}",
+                                                title
+                                            ));
+                                        }
+                                        None => {
+                                            ui.add(Label::new(title.as_str()).truncate());
+                                        }
                                     }
-                                    None => {
-                                        ui.add(Label::new(title.as_str()).truncate());
-                                    }
-                                }
-                            });
-                        }
-                    });
+                                });
+                            }
+                        });
+                    theme::name(&header.header_response, &format!("{chapters}: {title}"));
                     ui.separator();
                 }
             });
@@ -823,11 +842,12 @@ impl App {
                 }
                 ui.add(Label::new(&self.msg).truncate());
             });
-            ui.add(
+            let bar = ui.add(
                 ProgressBar::new(self.progress)
                     .fill(TEAL)
                     .desired_height(6.),
             );
+            theme::name(&bar, crate::tr!("Ход обработки", "Progress"));
             return;
         }
         if !self.msg.is_empty() {
@@ -1035,17 +1055,23 @@ impl eframe::App for App {
                     ui.spacing_mut().interact_size.y = 34.;
                     ui.spacing_mut().button_padding.y = 8.;
                     ui.add_enabled_ui(!busy, |ui| {
-                        ComboBox::from_id_salt("ui-language")
+                        let current = if before == Language::Russian {
+                            "Русский"
+                        } else {
+                            "English"
+                        };
+                        let combo = ComboBox::from_id_salt("ui-language")
                             .width(110.)
-                            .selected_text(if before == Language::Russian {
-                                "Русский"
-                            } else {
-                                "English"
-                            })
+                            .selected_text(current)
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut value, Language::English, "English");
                                 ui.selectable_value(&mut value, Language::Russian, "Русский");
                             });
+                        name_choice(
+                            &combo.response,
+                            crate::tr!("Язык интерфейса", "Interface language"),
+                            current,
+                        );
                         let (r, _) = ui.allocate_exact_size(vec2(19., 20.), Sense::hover());
                         globe(ui.painter(), r.center());
                     });
@@ -1135,8 +1161,18 @@ impl eframe::App for App {
                         MUTED,
                     );
                     // The version links to its release notes.
-                    if ui
-                        .interact(version.expand(4.), Id::new("version"), Sense::click())
+                    let link = ui.interact(version.expand(4.), Id::new("version"), Sense::click());
+                    describe(
+                        ui,
+                        &link,
+                        WidgetType::Link,
+                        &crate::trf!(
+                            "BookSplice {}. Что нового в этой версии",
+                            "BookSplice {}. What's new in this version",
+                            update::label(update::CURRENT)
+                        ),
+                    );
+                    if link
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(crate::tr!(
                             "Что нового в этой версии",
@@ -1161,27 +1197,31 @@ impl eframe::App for App {
                 }
                 let top = header + if compact { 70. } else { 98. };
                 let mid = (header + top) / 2.;
-                p.text(
+                let heading = if self.ebooks {
+                    crate::tr!("Оформить электронную книгу", "Edit an ebook")
+                } else {
+                    crate::tr!("Создать аудиокнигу", "Create an audiobook")
+                };
+                let rect = p.text(
                     pos2(x, mid),
                     Align2::LEFT_CENTER,
-                    if self.ebooks {
-                        crate::tr!("Оформить электронную книгу", "Edit an ebook")
-                    } else {
-                        crate::tr!("Создать аудиокнигу", "Create an audiobook")
-                    },
+                    heading,
                     serif(if width < 820. { 34. } else { 43. }),
                     INK,
+                );
+                readable(ui, rect, heading);
+                let local = crate::tr!(
+                    "Файлы остаются на устройстве",
+                    "Your files stay on this device"
                 );
                 let privacy = p.text(
                     pos2(x + width, mid),
                     Align2::RIGHT_CENTER,
-                    crate::tr!(
-                        "Файлы остаются на устройстве",
-                        "Your files stay on this device"
-                    ),
+                    local,
                     FontId::proportional(14.),
                     MUTED,
                 );
+                readable(ui, privacy, local);
                 lock(&p, privacy.left_center() - vec2(16., 0.));
                 let gap = if compact { 12. } else { 18. };
                 let foot = if self.ebooks {
@@ -1261,13 +1301,14 @@ impl eframe::App for App {
 }
 /// The two tabs in the header. Returns the chosen tab when it changes.
 fn tabs(ui: &mut Ui, area: Rect, ebooks: bool, short: bool) -> Option<bool> {
+    let names = [
+        crate::tr!("Аудиокниги", "Audiobooks"),
+        crate::tr!("Электронные книги", "Ebooks"),
+    ];
     let labels = if short {
         [crate::tr!("Аудио", "Audio"), "EPUB"]
     } else {
-        [
-            crate::tr!("Аудиокниги", "Audiobooks"),
-            crate::tr!("Электронные книги", "Ebooks"),
-        ]
+        names
     };
     let font = bold(14.);
     let widths =
@@ -1288,6 +1329,8 @@ fn tabs(ui: &mut Ui, area: Rect, ebooks: bool, short: bool) -> Option<bool> {
         let response = ui
             .interact(b, Id::new(("tab", i)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
+        // The full name even when a narrow window shows a short one.
+        name_tab(ui, &response, names[i], on);
         let p = ui.painter();
         if on {
             p.rect_filled(b.translate(vec2(0., 1.)), 8., Color32::from_black_alpha(14));
