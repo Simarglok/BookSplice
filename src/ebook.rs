@@ -3,7 +3,7 @@
 // web app (src/epub.rs) does the reading and writing.
 use crate::batch::{self, Outcome};
 use crate::theme::*;
-use crate::{catalog, epub};
+use crate::{catalog, dialog, epub};
 use crate::{tr, trf};
 use eframe::egui::*;
 use std::{
@@ -436,8 +436,18 @@ impl Batch {
     }
 }
 
+/// What an open file dialog was asked for.
+enum Want {
+    Book,
+    Folder,
+    Dest,
+    Cover,
+    Save,
+    Report(String),
+}
 #[derive(Default)]
 pub struct Editor {
+    dialog: Option<dialog::Dialog<Want, Option<PathBuf>>>,
     loaded: Option<Loaded>,
     form: Form,
     replaced: Option<(Vec<u8>, String)>,
@@ -622,13 +632,51 @@ impl Editor {
             copied: false,
         });
     }
-    pub fn choose_folder(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .set_title(tr!("Папка с книгами", "Folder of books"))
-            .pick_folder()
-        {
-            self.request_batch(vec![p])
+    fn ask_file(
+        &mut self,
+        ctx: &Context,
+        want: Want,
+        run: impl FnOnce() -> Option<PathBuf> + 'static,
+    ) {
+        if self.dialog.is_none() {
+            self.dialog = Some(dialog::open(ctx, want, run))
         }
+    }
+    /// A file dialog is open.
+    pub fn asking(&self) -> bool {
+        self.dialog.is_some()
+    }
+    /// Acts on the file dialog once it is closed.
+    pub fn answer(&mut self, ctx: &Context) {
+        let Some((want, Some(p))) = dialog::take(&mut self.dialog) else {
+            return;
+        };
+        match want {
+            Want::Book => self.request_open(p),
+            Want::Folder => self.request_batch(vec![p]),
+            Want::Dest => {
+                if let Some(b) = &mut self.batch {
+                    b.dest = Some(p)
+                }
+            }
+            Want::Cover => match std::fs::read(&p) {
+                Ok(b) => {
+                    self.set_cover(&b);
+                }
+                Err(e) => {
+                    let e = e.to_string();
+                    self.say(e.clone(), e, Tone::Warn)
+                }
+            },
+            Want::Save => self.save_to(ctx, p),
+            Want::Report(text) => {
+                let _ = std::fs::write(p, text);
+            }
+        }
+    }
+    pub fn choose_folder(&mut self, ctx: &Context) {
+        let d = rfd::FileDialog::new().set_title(tr!("Папка с книгами", "Folder of books"));
+        self.ask_file(ctx, Want::Folder, || d.pick_folder())
     }
     fn start_batch(&mut self, ctx: &Context) {
         let Some(b) = &mut self.batch else { return };
@@ -659,6 +707,7 @@ impl Editor {
         let ru = crate::language::ru();
         let Some(b) = &mut self.batch else { return };
         let (mut start, mut close, mut pick) = (false, false, false);
+        let mut save = None;
         ui.label(RichText::new(tr!("Книги в EPUB", "Books to EPUB")).font(bold(19.)));
         ui.add_space(10.);
         if !b.started {
@@ -860,9 +909,7 @@ impl Editor {
                     {
                         d = d.set_directory(dir)
                     }
-                    if let Some(p) = d.save_file() {
-                        let _ = std::fs::write(p, report());
-                    }
+                    save = Some((d, report()));
                 }
                 let first = b
                     .jobs
@@ -878,12 +925,12 @@ impl Editor {
             });
         }
         if pick {
-            if let Some(d) = rfd::FileDialog::new()
-                .set_title(tr!("Куда сохранить EPUB", "Where to save the EPUBs"))
-                .pick_folder()
-            {
-                b.dest = Some(d)
-            }
+            let d = rfd::FileDialog::new()
+                .set_title(tr!("Куда сохранить EPUB", "Where to save the EPUBs"));
+            self.ask_file(ui.ctx(), Want::Dest, || d.pick_folder())
+        }
+        if let Some((d, text)) = save {
+            self.ask_file(ui.ctx(), Want::Report(text), || d.save_file())
         }
         if close {
             self.batch = None
@@ -988,19 +1035,15 @@ impl Editor {
             Err((ru, en)) => self.say(ru, en, Tone::Warn),
         }
     }
-    pub fn choose(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .add_filter(
-                tr!("Книги", "Books"),
-                &[
-                    "epub", "kepub", "fb2", "fb3", "zip", "mobi", "azw3", "azw", "prc", "kfx",
-                    "docx", "odt", "rtf", "txt", "cbz",
-                ],
-            )
-            .pick_file()
-        {
-            self.request_open(p)
-        }
+    pub fn choose(&mut self, ctx: &Context) {
+        let d = rfd::FileDialog::new().add_filter(
+            tr!("Книги", "Books"),
+            &[
+                "epub", "kepub", "fb2", "fb3", "zip", "mobi", "azw3", "azw", "prc", "kfx", "docx",
+                "odt", "rtf", "txt", "cbz",
+            ],
+        );
+        self.ask_file(ctx, Want::Book, || d.pick_file())
     }
     /// A new cover from the search window, a catalog or a file.
     pub fn set_cover(&mut self, bytes: &[u8]) -> bool {
@@ -1019,21 +1062,10 @@ impl Editor {
             }
         }
     }
-    fn cover_file(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .add_filter(tr!("Обложка", "Cover"), &["jpg", "jpeg", "png"])
-            .pick_file()
-        {
-            match std::fs::read(&p) {
-                Ok(b) => {
-                    self.set_cover(&b);
-                }
-                Err(e) => {
-                    let e = e.to_string();
-                    self.say(e.clone(), e, Tone::Warn)
-                }
-            }
-        }
+    fn cover_file(&mut self, ctx: &Context) {
+        let d = rfd::FileDialog::new()
+            .add_filter(tr!("Обложка", "Cover"), &["jpg", "jpeg", "png"]);
+        self.ask_file(ctx, Want::Cover, || d.pick_file())
     }
     fn cover_bytes(&self) -> &[u8] {
         match (&self.replaced, &self.loaded) {
@@ -1059,9 +1091,11 @@ impl Editor {
         if let Some(dir) = l.path.parent() {
             dialog = dialog.set_directory(dir)
         }
-        let Some(mut out) = dialog.save_file() else {
-            return;
-        };
+        self.ask_file(ctx, Want::Save, || dialog.save_file())
+    }
+    fn save_to(&mut self, ctx: &Context, mut out: PathBuf) {
+        let Some(l) = &self.loaded else { return };
+        let meta = self.form.meta();
         out.set_extension("epub");
         let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
             (Ok(a), Ok(b)) => a == b,
@@ -1572,7 +1606,7 @@ impl Editor {
                 .on_hover_text(tr!("Выбрать JPEG или PNG", "Choose a JPEG or PNG"))
                 .clicked()
         {
-            self.cover_file()
+            self.cover_file(ui.ctx())
         }
         ui.add_enabled_ui(has, |ui| {
             ui.horizontal(|ui| {
@@ -1588,7 +1622,7 @@ impl Editor {
                     );
                 }
                 if ui.small_button(tr!("Из файла", "From file")).clicked() {
-                    self.cover_file()
+                    self.cover_file(ui.ctx())
                 }
                 if self.replaced.is_some() && ui.small_button(tr!("Вернуть", "Restore")).clicked()
                 {
@@ -1719,10 +1753,10 @@ impl Editor {
             });
         });
         if other {
-            return self.choose();
+            return self.choose(ui.ctx());
         }
         if folder {
-            return self.choose_folder();
+            return self.choose_folder(ui.ctx());
         }
         if find {
             self.search(ui.ctx());
@@ -1911,7 +1945,7 @@ impl Editor {
         .on_hover_cursor(CursorIcon::PointingHand)
         .clicked()
         {
-            self.choose()
+            self.choose(ui.ctx())
         }
         let mut f = child(
             ui,
@@ -1929,7 +1963,7 @@ impl Editor {
         ))
         .clicked()
         {
-            self.choose_folder()
+            self.choose_folder(ui.ctx())
         }
     }
     /// Height the bottom card needs.

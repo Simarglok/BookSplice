@@ -5,6 +5,7 @@ mod check;
 mod comic;
 mod covers;
 mod desktop;
+mod dialog;
 mod ebook;
 mod epub;
 mod exchange;
@@ -66,8 +67,14 @@ enum Event {
     Done(PathBuf),
     Error(String),
 }
+/// What an open file dialog was asked for.
+enum Want {
+    Parts,
+    Save(Book),
+}
 #[derive(Default)]
 struct App {
+    dialog: Option<dialog::Dialog<Want, Vec<PathBuf>>>,
     logo: Option<TextureHandle>,
     art: Option<TextureHandle>,
     exchange: exchange::Exchange,
@@ -366,7 +373,7 @@ impl App {
     }
     fn choose(&mut self, ctx: &Context) {
         #[cfg(target_os = "macos")]
-        self.import(ctx, picker_mac::choose());
+        self.ask(ctx, Want::Parts, picker_mac::choose);
         #[cfg(not(target_os = "macos"))]
         {
             self.picker = Some(picker::Picker::new(
@@ -377,8 +384,24 @@ impl App {
     }
 
     fn folder(&mut self, ctx: &Context) {
-        if let Some(path) = rfd::FileDialog::new().pick_folder() {
-            self.import(ctx, vec![path])
+        self.ask(ctx, Want::Parts, || {
+            rfd::FileDialog::new().pick_folder().into_iter().collect()
+        })
+    }
+    fn ask(&mut self, ctx: &Context, want: Want, run: impl FnOnce() -> Vec<PathBuf> + 'static) {
+        if self.dialog.is_none() {
+            self.dialog = Some(dialog::open(ctx, want, run))
+        }
+    }
+    fn answer(&mut self, ctx: &Context) {
+        match dialog::take(&mut self.dialog) {
+            Some((Want::Parts, paths)) => self.import(ctx, paths),
+            Some((Want::Save(b), paths)) => {
+                if let Some(p) = paths.into_iter().next() {
+                    self.save_to(ctx, b, p)
+                }
+            }
+            None => {}
         }
     }
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -417,12 +440,9 @@ impl App {
             .on_hover_text(crate::tr!("Выбрать JPEG или PNG", "Choose a JPEG or PNG"))
             .clicked()
         {
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter(crate::tr!("Обложка", "Cover"), &["jpg", "jpeg", "png"])
-                .pick_file()
-            {
-                self.import(&ctx, vec![p])
-            }
+            let d = rfd::FileDialog::new()
+                .add_filter(crate::tr!("Обложка", "Cover"), &["jpg", "jpeg", "png"]);
+            self.ask(&ctx, Want::Parts, || d.pick_file().into_iter().collect())
         }
         ui.horizontal(|ui| {
             if ui
@@ -721,20 +741,21 @@ impl App {
     }
     fn save(&mut self, ctx: &Context) {
         let file = format!("{}.m4b", media::safe(&self.book.title));
-        if let Some(mut p) = rfd::FileDialog::new()
+        let d = rfd::FileDialog::new()
             .set_title(crate::tr!("Сохранить аудиокнигу", "Save audiobook"))
             .set_file_name(file)
-            .add_filter("M4B", &["m4b"])
-            .save_file()
-        {
-            p.set_extension("m4b");
-            self.converting = true;
-            let b = self.book.clone();
-            self.task(ctx, move |s, f| {
-                media::convert(&b, &p, &s, f)?;
-                Ok(Event::Done(p))
-            })
-        }
+            .add_filter("M4B", &["m4b"]);
+        self.ask(ctx, Want::Save(self.book.clone()), || {
+            d.save_file().into_iter().collect()
+        })
+    }
+    fn save_to(&mut self, ctx: &Context, b: Book, mut p: PathBuf) {
+        p.set_extension("m4b");
+        self.converting = true;
+        self.task(ctx, move |s, f| {
+            media::convert(&b, &p, &s, f)?;
+            Ok(Event::Done(p))
+        })
     }
     fn bottom(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -850,6 +871,11 @@ fn is_picture(path: &std::path::Path) -> bool {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.poll(ctx);
+        self.answer(ctx);
+        self.books.answer(ctx);
+        // The window keeps drawing behind an open file dialog; files dropped
+        // on it and an update restart wait for the answer.
+        let asking = self.dialog.is_some() || self.books.asking();
         if (self.rx.is_some() || self.books.busy()) && ctx.input(|i| i.viewport().close_requested())
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -883,7 +909,7 @@ impl eframe::App for App {
                         .collect(),
                 )
             });
-            let mut ready = self.drops.poll(now, paths, self.rx.is_some());
+            let mut ready = self.drops.poll(now, paths, self.rx.is_some() || asking);
             // Several books, or a folder dropped on the Ebooks tab, are
             // converted to EPUB together.
             let books = ready
@@ -933,7 +959,9 @@ impl eframe::App for App {
         if self.updater.is_none() {
             self.updater = Some(update::Updater::start(ctx.clone()));
         }
-        self.update_dialog(ctx, busy || self.books.busy());
+        if !asking {
+            self.update_dialog(ctx, busy || self.books.busy())
+        }
 
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
