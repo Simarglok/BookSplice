@@ -164,11 +164,12 @@ export function ebooks({ gallery }) {
   // An emptied title keeps the old one.
   const retitled = () =>
     book.toc.some((t, i) => oneLine(titles[i]) && oneLine(titles[i]) !== t.title);
-  // Headings from the text for entries the user has not edited.
-  const offered = () =>
-    book.toc.map((t, i) => [t.heading, i]).filter(([h, i]) => h && titles[i] === book.toc[i].title);
+  // The contents as BookSplice improves them, and whether they are used.
+  const better = () => book.toc.map((t) => t.heading || t.title);
+  const improvable = () => book.toc.some((t) => t.heading);
+  const automatic = () => improvable() && better().every((t, i) => t === titles[i]);
   // The fields for the contents. They stay in place while the user types, so
-  // only a new book, undo or headings from the text draw them again.
+  // only a new book, undo or the buttons above them draw them again.
   function drawToc() {
     titles = book.toc.map((t, i) => titles[i] ?? t.title);
     $("ebookToc").querySelector("ol").replaceChildren(
@@ -193,7 +194,9 @@ export function ebooks({ gallery }) {
   }
   // Changes that are not in a saved file yet.
   function unsaved() {
-    return changed().length > 0 && !(saved && saved.form === snapshot() && saved.cover === replaced);
+    // Automatic contents titles alone are not the user's work.
+    const own = changed().filter((k) => k !== "toc" || !automatic());
+    return own.length > 0 && !(saved && saved.form === snapshot() && saved.cover === replaced);
   }
   function changed() {
     if (!book) return [];
@@ -601,11 +604,18 @@ export function ebooks({ gallery }) {
       (book.toc.length || say("none", "нет"));
     toc.hidden = !book.toc.length;
     for (const i of toc.querySelectorAll("input")) i.disabled = saving;
-    const heads = offered();
-    $("ebookHeadings").hidden = !heads.length || saving;
-    $("ebookHeadings").textContent =
-      say("Use headings from the text", "Взять заголовки из текста") + " · " + heads.length;
-    $("ebookHeadings").title = heads.length ? titles[heads[0][1]] + " → " + heads[0][0] : "";
+    const auto = automatic(),
+      first = book.toc.find((t) => t.heading);
+    toc.querySelector("p").textContent = auto
+      ? say(
+          `Improved automatically: ${book.toc.filter((t) => t.heading).length}. For example: ${first.title} → ${first.heading}. Check before saving.`,
+          `Исправлено автоматически: ${book.toc.filter((t) => t.heading).length}. Например: ${first.title} → ${first.heading}. Проверьте перед сохранением.`,
+        )
+      : retitled()
+        ? say("The titles are changed. They go into the new EPUB when you save.", "Названия изменены. Они попадут в новый EPUB при сохранении.")
+        : say("The titles come from the book file. You can edit them.", "Названия взяты из файла книги. Их можно исправить.");
+    $("ebookTocFile").hidden = !retitled() || saving;
+    $("ebookTocAuto").hidden = !improvable() || auto || saving;
   }
   async function take(file) {
     if (saving || loading || batch?.busy) return;
@@ -633,10 +643,10 @@ export function ebooks({ gallery }) {
       find = null;
       current = b.cover ? coverBytes() : null;
       fill(b);
-      titles = [];
+      titles = better();
       drawToc();
-      // Headings to take are worth seeing at once.
-      $("ebookToc").open = offered().length > 0;
+      // Changed titles are worth seeing at once.
+      $("ebookToc").open = automatic();
       $("eMore").open = false;
       preview(current);
       if (b.from)
@@ -781,11 +791,13 @@ export function ebooks({ gallery }) {
     note("");
     render();
   };
-  $("ebookHeadings").onclick = () => {
-    for (const [h, i] of offered()) titles[i] = h;
+  const useTitles = (list) => {
+    titles = list;
     drawToc();
     render();
   };
+  $("ebookTocFile").onclick = () => useTitles([]);
+  $("ebookTocAuto").onclick = () => useTitles(better());
   $("ebookSave").onclick = store;
   $("ebookFind").onclick = $("ebookFindAgain").onclick = lookup;
   $("ebookFindClose").onclick = () => {
@@ -799,6 +811,6 @@ export function ebooks({ gallery }) {
     batch: runBatch,
     reset,
     render,
-    dirty: () => saving || loading || !!batch?.busy || changed().length > 0,
+    dirty: () => saving || loading || !!batch?.busy || (!!book && changed().some((k) => k !== "toc" || !automatic())),
   };
 }
