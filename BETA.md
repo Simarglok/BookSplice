@@ -1,12 +1,13 @@
-## BookSplice 0.5.0 Beta 16
+## BookSplice 0.5.0 Beta 17
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **Details for Russian books in the web app.** **Find details** now also searches [FantLab](https://fantlab.ru), which covers fantasy and much other fiction. It gives the description, genres, series and the number in the series. Before, the web app searched only Open Library, which has few Russian books.
-- The ISBN, publisher and year are filled in only when it is clear which edition you have.
-- The desktop app and MCP search FantLab too, next to LitRes. FantLab receives the title and the author's surname, only for Russian books. Its covers are too small, so they are not offered.
+- **Series for books that are not in Russian.** **Find details** now fills in the series and the number in it. Before, these fields stayed empty, because Open Library does not give the series.
+- The desktop app and MCP take the series from Audible, for books in English, German, French, Spanish and Italian. The web app cannot ask Audible, so it uses [Wikidata](https://www.wikidata.org), which sometimes knows the series but not the number.
+- Audible or Wikidata receives the title; Audible also receives the author.
 
 Also in the 0.5.0 betas:
+- details for Russian books from FantLab (Beta 16);
 - automatic improvement of a poor table of contents (Beta 15);
 - editing the table of contents (Beta 14);
 - more and larger covers from Apple Books, LitRes and Open Library (Beta 13);
@@ -30,13 +31,14 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Данные о русских книгах в PWA.** **«Найти данные»** теперь ищет и на [FantLab](https://fantlab.ru): там есть фантастика и много другой прозы. Оттуда берутся аннотация, жанры, серия и номер в серии. Раньше PWA искала только в Open Library, где русских книг мало.
+**Серия для нерусских книг.** **«Найти данные»** теперь заполняет серию и номер в ней. Раньше эти поля оставались пустыми, потому что Open Library серию не отдаёт.
 
-ISBN, издательство и год подставляются, только если понятно, какое у вас издание.
+Приложение для компьютера и MCP берут серию с Audible: для книг на английском, немецком, французском, испанском и итальянском. PWA не может обратиться к Audible, поэтому спрашивает [Wikidata](https://www.wikidata.org). Там иногда есть серия, но нет номера.
 
-Приложение для компьютера и MCP тоже ищут на FantLab, вместе с ЛитРес. FantLab получает название и фамилию автора, и только для русских книг. Обложки там слишком маленькие, поэтому они не предлагаются.
+Audible или Wikidata получает название книги, Audible ещё и автора.
 
 Из прошлых бет 0.5.0:
+- данные о русских книгах с FantLab (Beta 16);
 - автоматическое исправление бедного оглавления (Beta 15);
 - правка оглавления (Beta 14);
 - больше обложек, и они крупнее: Apple Books, ЛитРес и Open Library (Beta 13);

@@ -308,9 +308,16 @@ fn audible_host(region: &str) -> &'static str {
         _ => "api.audible.com",
     }
 }
-/// Chapter lists of the audiobook editions of a book, best match first. Only
-/// for languages with an Audible store.
-pub fn audio_titles(title: &str, author: &str, language: &str) -> Vec<Vec<String>> {
+/// Lower-case words only, for comparing names.
+pub fn plain(s: &str) -> String {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+/// Audiobooks by this author in the book's language, with the store's region.
+fn audiobooks(title: &str, author: &str, language: &str) -> Option<(&'static str, Vec<Value>)> {
     let lang = detect(language, title, author);
     let name = match lang.as_str() {
         "en" => "english",
@@ -318,10 +325,10 @@ pub fn audio_titles(title: &str, author: &str, language: &str) -> Vec<Vec<String
         "fr" => "french",
         "es" => "spanish",
         "it" => "italian",
-        _ => return vec![],
+        _ => return None,
     };
     if title.trim().is_empty() || author.trim().is_empty() {
-        return vec![];
+        return None;
     }
     let region = region(&lang);
     let url = search_url(
@@ -331,40 +338,101 @@ pub fn audio_titles(title: &str, author: &str, language: &str) -> Vec<Vec<String
             ("author", author),
             ("num_results", "10"),
             ("products_sort_by", "Relevance"),
-            ("response_groups", "product_attrs,contributors,product_desc"),
+            (
+                "response_groups",
+                "product_attrs,contributors,product_desc,series",
+            ),
         ],
     );
-    let Some(data) = get(&url) else {
+    let surname = plain(author.split_whitespace().last().unwrap_or(""));
+    let mut data = get(&url)?;
+    let mut list = std::mem::take(data["products"].as_array_mut()?);
+    list.retain(|p| {
+        p["language"].as_str() == Some(name)
+            && p["authors"].as_array().is_some_and(|a| {
+                a.iter()
+                    .any(|x| plain(x["name"].as_str().unwrap_or("")).ends_with(&surname))
+            })
+    });
+    Some((region, list))
+}
+/// Chapter lists of the audiobook editions of a book, best match first. Only
+/// for languages with an Audible store.
+pub fn audio_titles(title: &str, author: &str, language: &str) -> Vec<Vec<String>> {
+    let Some((region, list)) = audiobooks(title, author, language) else {
         return vec![];
-    };
-    let plain = |s: &str| {
-        s.to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
     };
     // "Mistborn: The Final Empire" and "Mistborn" name the same book.
     let main = |s: &str| plain(s.split([':', '(']).next().unwrap_or(s));
-    let surname = plain(author.split_whitespace().last().unwrap_or(""));
-    data["products"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| p["language"].as_str() == Some(name))
+    list.iter()
         .filter(|p| {
             let t = p["title"].as_str().unwrap_or("");
-            (plain(t) == plain(title) || main(t) == main(title))
-                && p["authors"].as_array().is_some_and(|a| {
-                    a.iter()
-                        .any(|x| plain(x["name"].as_str().unwrap_or("")).ends_with(&surname))
-                })
+            plain(t) == plain(title) || main(t) == main(title)
         })
         .filter_map(|p| p["asin"].as_str())
         .take(3)
         .filter_map(|asin| audible_chapters(asin, region))
         .map(|l| l.into_iter().map(|c| c.title).collect())
         .collect()
+}
+/// How well a catalog title names the book: 0 is the same title, 1 the part
+/// after a colon ("Mistborn: The Final Empire"), 2 the part before it.
+pub fn title_rank(book: &str, found: &str) -> Option<u8> {
+    let bare = |s: &str| {
+        let cut = s.split('(').next().unwrap_or(s);
+        plain(if plain(cut).is_empty() { s } else { cut })
+    };
+    let f = bare(found);
+    if f.is_empty() {
+        return None;
+    }
+    if f == bare(book) {
+        return Some(0);
+    }
+    let (before, after) = book.split_once(':')?;
+    if f == bare(after) {
+        Some(1)
+    } else {
+        (f == bare(before)).then_some(2)
+    }
+}
+/// The series and number most editions agree on. A book can be in several
+/// series; one that numbers it wins over one that does not.
+fn series_of(title: &str, list: &[Value]) -> Option<(String, String)> {
+    let ranked: Vec<(u8, &Value)> = list
+        .iter()
+        .filter_map(|p| Some((title_rank(title, p["title"].as_str()?)?, p)))
+        .collect();
+    let best = ranked.iter().map(|x| x.0).min()?;
+    let mut all: Vec<(String, String, usize)> = vec![];
+    for (_, p) in ranked.iter().filter(|x| x.0 == best) {
+        for s in p["series"].as_array().into_iter().flatten() {
+            // "Harry Potter (Narrated by Stephen Fry)"
+            let name = clean(s["title"].as_str().unwrap_or(""));
+            let name = name.split(" (").next().unwrap_or("").trim().to_string();
+            // "1-3" is a set of books, not a number.
+            let n = s["sequence"].as_str().unwrap_or("").trim();
+            let number = n.starts_with(|c: char| c.is_ascii_digit()) && n.parse::<f64>().is_ok();
+            let n = if number { n } else { "" };
+            if name.is_empty() {
+                continue;
+            }
+            match all.iter_mut().find(|x| x.0 == name && x.1 == n) {
+                Some(x) => x.2 += 1,
+                None => all.push((name, n.into(), 1)),
+            }
+        }
+    }
+    let top = all.iter().filter(|x| !x.1.is_empty()).map(|x| x.2).max();
+    let pick = match top {
+        Some(top) => all.iter().find(|x| !x.1.is_empty() && x.2 == top),
+        None => all.first().filter(|_| all.len() == 1),
+    };
+    pick.map(|x| (x.0.clone(), x.1.clone()))
+}
+/// The series of a book and its number there, from Audible.
+pub fn audio_series(title: &str, author: &str, language: &str) -> Option<(String, String)> {
+    series_of(title, &audiobooks(title, author, language)?.1)
 }
 // The catalog edition whose runtime matches the book, searched by title and
 // author. Runtime is rounded to minutes, so allow 1% or two minutes.
@@ -837,6 +905,68 @@ mod tests {
         );
         assert!(!audio_titles("Edgedancer", "Brandon Sanderson", "en").is_empty());
         assert!(audio_titles("Тёмный лес", "Лю Цысинь", "ru").is_empty());
+    }
+    #[test]
+    fn series_from_audiobooks() {
+        let p = |t: &str, s: &[(&str, &str)]| {
+            json!({"title": t, "series": s.iter()
+                .map(|(t, n)| json!({"title": t, "sequence": n})).collect::<Vec<_>>()})
+        };
+        let is = |t: &str, l: &[Value], want: Option<(&str, &str)>| {
+            assert_eq!(
+                series_of(t, l),
+                want.map(|(a, b)| (a.to_string(), b.to_string())),
+                "{t}"
+            )
+        };
+        let saga = "The Stormlight Archive";
+        is(
+            "Edgedancer",
+            &[p("Edgedancer", &[(saga, "2.5")])],
+            Some((saga, "2.5")),
+        );
+        let kings = [p("The Way of Kings", &[("The Cosmere", ""), (saga, "1")])];
+        is("The Way of Kings", &kings, Some((saga, "1")));
+        is(
+            "The Way of Kings: Book One of the Archive",
+            &kings,
+            Some((saga, "1")),
+        );
+        let dune = [
+            p("Dune Messiah", &[("Dune", "2")]),
+            p("Dune", &[("The Dune Sequence", "12"), ("Dune", "1")]),
+            p("Dune", &[("Dune", "1")]),
+            p("Dune: The Machine Crusade", &[("Legends of Dune", "2")]),
+        ];
+        is("Dune", &dune, Some(("Dune", "1")));
+        is(
+            "Dune: The Machine Crusade",
+            &dune,
+            Some(("Legends of Dune", "2")),
+        );
+        is("Children of Dune", &dune, None);
+        let potter = [p("Potter", &[("Harry Potter (Narrated by X)", "1")])];
+        is("Potter", &potter, Some(("Harry Potter", "1")));
+        is("Set", &[p("Set", &[("Saga", "1-3")])], Some(("Saga", "")));
+        is("Two", &[p("Two", &[("A", ""), ("B", "")])], None);
+        is("Alone", &[p("Alone", &[])], None);
+    }
+    #[test]
+    #[ignore = "live public catalogs"]
+    fn live_audio_series() {
+        for (t, a, s, n) in [
+            (
+                "Edgedancer",
+                "Brandon Sanderson",
+                "The Stormlight Archive",
+                "2.5",
+            ),
+            ("Leviathan Wakes", "James S. A. Corey", "The Expanse", "1"),
+            ("Dune", "Frank Herbert", "Dune", "1"),
+        ] {
+            assert_eq!(audio_series(t, a, "en"), Some((s.into(), n.into())), "{t}");
+        }
+        assert_eq!(audio_series("Project Hail Mary", "Andy Weir", "en"), None);
     }
     #[test]
     fn language_and_titles() {

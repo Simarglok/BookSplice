@@ -149,6 +149,18 @@ try {
       : { docs: [ed("Old Title", "9780765326362", "Tor", 42), ed("Old title, part two", "9781938570308", "Other")] };
     r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
   });
+  // The series comes from Wikidata.
+  let wiki = true;
+  await p.route("https://www.wikidata.org/**", (r) => {
+    const u = new URL(r.request().url()).searchParams;
+    const ref = (id, n) => ({ mainsnak: { datavalue: { value: { id } } }, qualifiers: { P1545: [{ datavalue: { value: n } }] } });
+    const label = (value) => ({ labels: { en: { value } } });
+    const item = { ...label("Old Title"), claims: { P50: [ref("Q2", "1")], P179: [ref("Q3", "2.5")] } };
+    const body = u.get("action") === "query"
+      ? wiki ? { query: { pages: [{ index: 1, revisions: [{ slots: { main: { content: JSON.stringify(item) } } }] }] } } : {}
+      : { entities: { Q2: label("Anna Smith"), Q3: label("Long Saga") } };
+    r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+  });
   // The edition's cover comes from Open Library's cover host.
   const coverAsked = [];
   await p.route("https://covers.openlibrary.org/**", (r) => {
@@ -170,6 +182,8 @@ try {
   const take = await p.$$eval("#ebookTakeList label", (ls) => ls.map((l) => [l.children[1].textContent, l.children[0].checked]));
   assert.deepEqual(take, [
     ["обложка", true],
+    ["серия", true],
+    ["номер в серии", true],
     ["издательство", true],
     ["дата издания", true],
     ["ISBN", true],
@@ -184,11 +198,13 @@ try {
   assert.equal(await p.inputValue("#ePublisher"), "Tor");
   assert.equal(await p.inputValue("#eDate"), "2014-03-04");
   assert.equal(await p.inputValue("#eDescription"), "A long story.");
-  assert.match(await p.innerText("#ebookNotice"), /Подставлено из Open Library: обложка, издательство, дата издания, ISBN, аннотация, жанры/);
+  assert.match(await p.innerText("#ebookNotice"), /Подставлено из Open Library \+ Wikidata: обложка, серия, номер в серии, издательство, дата издания, ISBN, аннотация, жанры/);
   assert.ok(await p.isVisible("#ebookInfo"));
   assert.match(await p.innerText("#ebookChanges"), /издательство, дата издания, ISBN, аннотация, жанры, обложка/);
   if (shots) await p.screenshot({ path: shots + "/ebook-filled" + (iphone ? "-iphone" : "") + ".png", fullPage: true });
+  assert.equal(await p.inputValue("#eSeries"), "Long Saga");
   // Nothing found offers another search.
+  wiki = false;
   await p.unroute("https://openlibrary.org/**");
   await p.route("https://openlibrary.org/**", (r) =>
     r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"docs":[]}' }),

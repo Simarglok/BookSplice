@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { date, olDescription, genres, olFound, flMatches, flFound, search } from "./catalog.js";
+import { date, olDescription, genres, olFound, flMatches, flFound, search, titleRank } from "./catalog.js";
 import { offer, betterCover } from "./ebook.js";
 
 test("dates, descriptions and genres follow the desktop rules", () => {
@@ -68,9 +68,9 @@ test("reads an Open Library result and its work description", async () => {
   // A broken ISBN is not used: the title is searched.
   const found = await search({ title: "Words of Radiance", author: "Sanderson", isbn: "978-0-7653-2636-0", language: "en" }, fetcher);
   assert.equal(found[0].meta.description, "Sequel.");
-  assert.match(asked[0], /title=Words\+of\+Radiance&author=Sanderson&lang=eng/);
+  assert.ok(asked.some((u) => /title=Words\+of\+Radiance&author=Sanderson&lang=eng/.test(u)));
   await search({ isbn: "978-0-7653-2636-2" }, fetcher);
-  assert.match(asked[2], /q=isbn%3A978-0-7653-2636-2/);
+  assert.ok(asked.some((u) => /q=isbn%3A978-0-7653-2636-2/.test(u)));
   await assert.rejects(search({ title: "x" }, async () => ({ ok: false, status: 503 })));
 });
 
@@ -141,4 +141,45 @@ test("reads a FantLab work with its series and edition", async () => {
   asked.length = 0;
   await assert.rejects(search({ title: "Words of Radiance", language: "en" }, fetcher));
   assert.ok(!asked.some((u) => u.includes("fantlab")));
+});
+
+test("takes the series from Wikidata for the same book only", async () => {
+  assert.equal(titleRank("Edgedancer", "Edgedancer (eBook)"), 0);
+  assert.equal(titleRank("Mistborn: The Final Empire", "The Final Empire"), 1);
+  assert.equal(titleRank("Dune", "Dune: The Machine Crusade"), -1);
+  const ref = (id, n) => ({
+    mainsnak: { datavalue: { value: { id } } },
+    ...(n && { qualifiers: { P1545: [{ datavalue: { value: n } }] } }),
+  });
+  const label = (value) => ({ labels: { en: { value } } });
+  let down = false;
+  const fetcher = async (u) => {
+    u = new URL(u);
+    const get = (k) => u.searchParams.get(k);
+    let body;
+    if (u.hostname === "openlibrary.org") {
+      if (down) return { ok: false, status: 503 };
+      body = u.pathname.startsWith("/works/") ? {} : { docs: [doc, { ...doc, title: "Notes", editions: {} }] };
+    } else if (get("action") === "query") {
+      assert.match(get("gsrsearch"), /^inlabel:"Words of Radiance" haswbstatement:P50/);
+      const page = (index, value, claims) => ({
+        index,
+        revisions: [{ slots: { main: { content: JSON.stringify({ labels: { en: { value } }, aliases: [], claims }) } } }],
+      });
+      body = { query: { pages: [
+        page(2, "Words of Radiance", { P50: [ref("Q5")], P179: [ref("Q6"), ref("Q7", "2")] }),
+        page(1, "Words of Radiance, a song", { P50: [ref("Q5")], P179: [ref("Q6", "9")] }),
+      ] } };
+    } else body = { entities: { Q5: label("Brandon Sanderson"), Q6: label("The Cosmere"), Q7: label("The Stormlight Archive") } };
+    return { ok: true, json: async () => body };
+  };
+  const q = { title: "Words of Radiance", author: "Brandon Sanderson", language: "en-US" };
+  const got = async (q) => (await search(q, fetcher)).map((f) => [f.source, f.meta.series, f.meta.series_index]);
+  assert.deepEqual(await got(q), [
+    ["Open Library + Wikidata", "The Stormlight Archive", "2"],
+    ["Open Library", "", ""],
+  ]);
+  assert.deepEqual(await got({ ...q, author: "Other Writer" }), [["Open Library", "", ""], ["Open Library", "", ""]]);
+  down = true;
+  assert.deepEqual(await got(q), [["Wikidata", "The Stormlight Archive", "2"]]);
 });

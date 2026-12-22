@@ -1952,8 +1952,8 @@ impl Editor {
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(tr!(
-                            "Поиск по ISBN или названию и автору в Open Library, ЛитРес и FantLab; названия глав ищутся на Audible",
-                            "Search Open Library, LitRes and FantLab by ISBN or title and author; chapter names come from Audible"
+                            "Поиск по ISBN или названию и автору в Open Library, ЛитРес и FantLab; серия и названия глав ищутся на Audible",
+                            "Search Open Library, LitRes and FantLab by ISBN or title and author; the series and chapter names come from Audible"
                         ))
                         .clicked();
                 }

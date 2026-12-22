@@ -1,8 +1,10 @@
 // Book details from catalogs for the Ebooks tab: Open Library for every
-// language, LitRes and FantLab for Russian books. LitRes has no CORS headers,
+// language, LitRes and FantLab for Russian books, and Audible for the series of
+// books in other languages. LitRes has no CORS headers,
 // so only the desktop app can ask it; the web app uses the others
 // (web/catalog.js).
 use crate::epub::{self, Meta};
+use crate::sources;
 use serde_json::Value;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -705,7 +707,10 @@ pub fn search(q: &Query) -> Option<Vec<Found>> {
         return Some(vec![]);
     }
     let ru = russian(&q);
-    let (ol, lr, fl) = std::thread::scope(|s| {
+    let (ol, lr, fl, saga) = std::thread::scope(|s| {
+        // Open Library has no series.
+        let saga =
+            (!ru).then(|| s.spawn(|| sources::audio_series(&q.title, &q.author, &q.language)));
         let fl = ru.then(|| s.spawn(|| fantlab(&q)));
         let lr = ru.then(|| s.spawn(|| litres(&q)));
         let ol = s.spawn(|| {
@@ -737,9 +742,10 @@ pub fn search(q: &Query) -> Option<Vec<Found>> {
             ol.join().ok().flatten(),
             lr.and_then(|h| h.join().ok().flatten()),
             fl.and_then(|h| h.join().ok().flatten()),
+            saga.and_then(|h| h.join().ok().flatten()),
         )
     });
-    if ol.is_none() && lr.is_none() && fl.is_none() {
+    if ol.is_none() && lr.is_none() && fl.is_none() && saga.is_none() {
         return None;
     }
     let [ol, lr, fl] = [ol, lr, fl].map(|x| x.unwrap_or_default());
@@ -750,13 +756,85 @@ pub fn search(q: &Query) -> Option<Vec<Found>> {
             out.push(f)
         }
     }
+    if let Some(saga) = saga {
+        add_series(&mut out, &q, saga)
+    }
     Some(out)
+}
+// Puts the series from Audible into the results that are this very book, or
+// into a result of its own when there are none.
+fn add_series(out: &mut Vec<Found>, q: &Query, (series, series_index): (String, String)) {
+    let surname = |s: &str| sources::plain(s.split_whitespace().last().unwrap_or(""));
+    let mut put = false;
+    for f in out.iter_mut() {
+        let m = &mut f.meta;
+        let same = sources::title_rank(&q.title, &m.title).is_some()
+            && m.authors.iter().any(|a| surname(a) == surname(&q.author));
+        if same && m.series.is_empty() {
+            m.series = series.clone();
+            m.series_index = series_index.clone();
+            f.source = "Open Library + Audible";
+        }
+        put |= same;
+    }
+    if !put {
+        out.insert(
+            0,
+            Found {
+                source: "Audible",
+                link: url(
+                    "https://www.audible.com/search",
+                    &[("title", &q.title), ("author_author", &q.author)],
+                ),
+                meta: Meta {
+                    title: tidy(&q.title),
+                    authors: vec![tidy(&q.author)],
+                    series,
+                    series_index,
+                    ..Default::default()
+                },
+                cover: String::new(),
+            },
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn series_joins_the_same_book() {
+        let f = |title: &str, author: &str| Found {
+            source: "Open Library",
+            meta: Meta {
+                title: title.into(),
+                authors: vec![author.into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let q = Query {
+            title: "Edgedancer".into(),
+            author: "Brandon Sanderson".into(),
+            ..Default::default()
+        };
+        let saga = ("The Stormlight Archive".to_string(), "2.5".to_string());
+        let mut l = vec![
+            f("Edgedancer (eBook)", "Brandon Sanderson"),
+            f("Oathbringer", "Brandon Sanderson"),
+            f("Edgedancer", "Other Writer"),
+        ];
+        add_series(&mut l, &q, saga.clone());
+        assert_eq!(l.len(), 3);
+        assert_eq!(l[0].source, "Open Library + Audible");
+        assert_eq!(l[0].meta.series_index, "2.5");
+        assert!(l[1].meta.series.is_empty() && l[2].meta.series.is_empty());
+        let mut l = vec![];
+        add_series(&mut l, &q, saga);
+        assert_eq!(l[0].source, "Audible");
+        assert_eq!(l[0].meta.series, "The Stormlight Archive");
+    }
     #[test]
     fn dates_and_text() {
         assert_eq!(date("2014"), "2014");
