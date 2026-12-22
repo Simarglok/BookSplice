@@ -2074,6 +2074,7 @@ pub(crate) mod tests {
                     )
                     .unwrap();
                     std::fs::write(format!("{dir}/{ok}.epub"), saved).unwrap();
+                    #[cfg(unix)]
                     std::os::unix::fs::symlink(f, format!("{dir}/{ok}.orig.epub")).ok();
                 }
             }
