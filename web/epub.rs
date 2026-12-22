@@ -147,9 +147,9 @@ pub extern "C" fn open(
                 r.push(("cover", c.media.clone()));
             }
             r.extend(b.toc.iter().map(|t| ("toc", format!("{} {}", t.depth, t.title))));
-            // Fuller titles from the text: the entry's place and the title.
+            // Better titles for the contents: the entry's place and the title.
             r.extend(
-                headings::headings(&data, &b)
+                headings::improve(&data, &b)
                     .into_iter()
                     .enumerate()
                     .filter_map(|(i, h)| Some(("heading", format!("{i} {}", h?)))),

@@ -1,13 +1,13 @@
-## BookSplice 0.5.0 Beta 14
+## BookSplice 0.5.0 Beta 15
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **Edit the table of contents.** Entries are now text fields: rename "1" to "Chapter 1" and save the new EPUB. Only the titles change; the order, levels and links stay. Books that carry two contents, for new and old readers, get the new titles in both.
-- **Headings from the text.** If the contents have only numbers but the chapters have full headings, **Use headings from the text** fills them in. It appears only when there is something to fill in, and you can correct or undo the result.
-- A contents page inside the text of the book does not change.
-- MCP: `update_ebook` sets contents titles, and `open_ebook` shows the headings found.
+- **A poor table of contents is improved when you open the book.** If the entries are only numbers or file names, BookSplice takes the headings from the chapters. Numbers that have no heading become "Chapter 1", "Chapter 2" in the language of the book.
+- Nothing is saved until you save a new EPUB. A note above the contents shows what changed, and **Restore from the file** brings the old titles back. You can also edit any title.
+- **Chapter names from Audible** (desktop and MCP). When the contents only number the chapters, **Find details** also looks for the audiobook in English, German, French, Spanish or Italian. The names are added only if both have the same last chapter number. The title and author are sent to Audible, and the audiobook's ID to audnex.us. Opening a book sends nothing.
 
 Also in the 0.5.0 betas:
+- editing the table of contents (Beta 14);
 - more and larger covers from Apple Books, LitRes and Open Library (Beta 13);
 - desktop layout fixes for smaller windows (Beta 12);
 - a fix for a macOS crash when clicking in an open or save window (Beta 11);
@@ -29,15 +29,14 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Правка оглавления.** Пункты оглавления теперь можно менять прямо в списке: исправьте «1» на «Глава 1» и сохраните новый EPUB. Меняются только названия; порядок, уровни и ссылки остаются прежними. Если в книге два оглавления, для новых и старых читалок, названия обновятся в обоих.
+**Бедное оглавление исправляется при открытии книги.** Если в нём только номера или имена файлов, BookSplice берёт заголовки из самих глав. Номера, для которых заголовка нет, становятся «Глава 1», «Глава 2» на языке книги.
 
-**Заголовки из текста.** Если в оглавлении одни номера, а в самих главах есть полные заголовки, их подставит кнопка **«Взять заголовки из текста»**. Она видна, только когда есть что подставить. Результат можно исправить или отменить.
+Ничего не записывается, пока вы не сохраните новый EPUB. Над оглавлением написано, что изменилось, а **«Вернуть как в файле»** возвращает прежние названия. Любое название можно исправить вручную.
 
-Страница с оглавлением внутри текста книги не меняется.
-
-MCP: `update_ebook` меняет названия в оглавлении, а `open_ebook` показывает найденные заголовки.
+**Названия глав с Audible** (приложение для компьютера и MCP). Если в оглавлении одни номера, **«Найти данные»** ищет и аудиокнигу на английском, немецком, французском, испанском или итальянском. Названия добавляются, только если номер последней главы совпадает. Название и автор отправляются в Audible, а номер аудиокниги в audnex.us. При открытии книги ничего не отправляется.
 
 Из прошлых бет 0.5.0:
+- правка оглавления (Beta 14);
 - больше обложек, и они крупнее: Apple Books, ЛитРес и Open Library (Beta 13);
 - исправления вёрстки приложения в небольших окнах (Beta 12);
 - исправление падения на macOS при клике в окне выбора или сохранения файла (Beta 11);

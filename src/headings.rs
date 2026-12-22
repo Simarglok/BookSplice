@@ -1,7 +1,8 @@
-// Chapter headings from the text, for a table of contents that has only
-// numbers ("1", "Chapter 2", "Глава III"). A heading is offered when it says
-// more than the entry. Body text is never taken. Shared by the desktop app,
-// the MCP server and epub.wasm.
+// Better titles for a poor table of contents: only numbers ("1", "Chapter 2",
+// "Глава III") or file names. A heading from the text is taken when it says
+// more than the entry; body text never is. Numbers left alone become
+// "Chapter 1" in the book's language. Shared by the desktop app, the MCP
+// server and epub.wasm.
 use crate::epub::{self, Book, El};
 use crate::html;
 use std::collections::HashMap;
@@ -465,9 +466,35 @@ fn choose(title: &str, n: u32, run: &[(String, bool)], book: &str) -> Option<(St
     (more && named(&s) && s.chars().count() <= 200).then_some((s, own))
 }
 
+// A title made from a file name: "chapter001", "part0005.xhtml".
+fn file_name(title: &str, file: &str) -> bool {
+    let t = title.trim().to_lowercase();
+    if [".html", ".xhtml", ".htm", ".xml"]
+        .iter()
+        .any(|x| t.ends_with(x))
+    {
+        return true;
+    }
+    let name = file.rsplit('/').next().unwrap_or("").to_lowercase();
+    let stem = name.rsplit_once('.').map_or(name.as_str(), |x| x.0);
+    t == stem && t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(char::is_alphabetic)
+}
+// The first heading at a place, whatever it says.
+fn first(run: &[(String, bool)], book: &str) -> Option<(String, bool)> {
+    let same = |a: &str| words(a).join(" ").to_lowercase() == words(book).join(" ").to_lowercase();
+    let i = run.iter().position(|(s, _)| !same(s))?;
+    let (s, _) = &run[i];
+    let s = match run.get(i + 1) {
+        Some((n, _)) if bare(s).is_some() && bare(n).is_none() => join(s, n),
+        Some((n, true)) => format!("{s} {n}"),
+        _ => s.clone(),
+    };
+    (s.chars().count() <= 200).then_some((s, false))
+}
+
 /// For each entry of the contents, a fuller title from the text, if the entry
-/// is only a number and the text has one.
-pub fn headings(d: &[u8], book: &Book) -> Vec<Option<String>> {
+/// is only a number or a file name and the text has one.
+fn headings(d: &[u8], book: &Book) -> Vec<Option<String>> {
     let mut pages: HashMap<&str, Option<Page>> = HashMap::new();
     let part = |i: usize| {
         let h = &book.toc.get(i)?.href;
@@ -479,8 +506,11 @@ pub fn headings(d: &[u8], book: &Book) -> Vec<Option<String>> {
     let mut found: Vec<Option<(String, bool)>> = vec![];
     for (i, t) in book.toc.iter().enumerate() {
         found.push((|| {
-            let n = bare(&t.title)?;
             let (file, anchor) = part(i)?;
+            let n = bare(&t.title);
+            if n.is_none() && !file_name(&t.title, file) {
+                return None;
+            }
             let page = pages
                 .entry(file)
                 .or_insert_with(|| {
@@ -490,7 +520,11 @@ pub fn headings(d: &[u8], book: &Book) -> Vec<Option<String>> {
                 })
                 .as_ref()?;
             let stop = part(i + 1).filter(|(f, _)| *f == file).and_then(|(_, a)| a);
-            choose(&t.title, n, &page.run(anchor, stop)?, &book.meta.title)
+            let run = page.run(anchor, stop)?;
+            match n {
+                Some(n) => choose(&t.title, n, &run, &book.meta.title),
+                None => first(&run, &book.meta.title),
+            }
         })());
     }
     // The same name over several chapters is a running title.
@@ -513,6 +547,209 @@ pub fn headings(d: &[u8], book: &Book) -> Vec<Option<String>> {
             (f.1 || seen[&name(f, i)] == 1).then(|| f.0.clone())
         })
         .collect()
+}
+
+// The word for a chapter in the book's language.
+fn chapter_word(book: &Book) -> Option<&'static str> {
+    let code = book.meta.language.to_lowercase();
+    let code = code.split(['-', '_']).next().unwrap_or("");
+    let mut text = book.meta.title.clone();
+    for t in &book.toc {
+        text.push_str(&t.title);
+    }
+    let cyrillic = text.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c));
+    Some(match code {
+        "uk" | "ukr" => "Розділ",
+        "ru" | "rus" => "Глава",
+        // The language is often wrong or missing; the letters are not.
+        "en" | "eng" | "" | "und" if cyrillic => "Глава",
+        "en" | "eng" => "Chapter",
+        "de" | "deu" | "ger" => "Kapitel",
+        "fr" | "fra" | "fre" => "Chapitre",
+        "es" | "spa" => "Capítulo",
+        "it" | "ita" => "Capitolo",
+        "pt" | "por" => "Capítulo",
+        "pl" | "pol" => "Rozdział",
+        "bg" | "bul" => "Глава",
+        _ => return None,
+    })
+}
+fn kind(s: &str) -> Option<String> {
+    let w = words(s);
+    let first = w.first()?.to_lowercase();
+    KINDS.contains(&first.as_str()).then_some(first)
+}
+// Whether the entry holds others, like "II" over "1" and "2", or belongs to a
+// chapter, like "1" under "Chapter 3": such numbers are not chapters.
+fn other_level(book: &Book, i: usize) -> bool {
+    let toc = &book.toc;
+    let depth = toc[i].depth;
+    let holds = toc.get(i + 1).is_some_and(|t| t.depth > depth);
+    let mut d = depth;
+    let under = toc[..i].iter().rev().any(|t| {
+        let parent = t.depth < d;
+        d = d.min(t.depth);
+        parent
+            && number(&words(&t.title)).is_some()
+            // A lone "II" over chapters is a part.
+            && kind(&t.title).map_or(bare(&t.title).is_none(), |k| !OUTER.contains(&k.as_str()))
+    });
+    holds || under
+}
+// Kinds that hold chapters.
+const OUTER: [&str; 13] = [
+    "part",
+    "book",
+    "volume",
+    "act",
+    "часть",
+    "книга",
+    "том",
+    "акт",
+    "частина",
+    "teil",
+    "partie",
+    "parte",
+    "section",
+];
+// The text after the first `n` words, without the punctuation between.
+fn after(s: &str, n: usize) -> &str {
+    let mut left = n;
+    let mut inside = false;
+    for (i, c) in s.char_indices() {
+        let word = c.is_alphanumeric() || c == '№';
+        if inside && !word {
+            left -= 1;
+            if left == 0 {
+                return s[i..]
+                    .trim_start_matches(|c: char| !(c.is_alphanumeric() || "«\"“'([".contains(c)));
+            }
+        }
+        inside = word;
+    }
+    ""
+}
+
+/// The contents as they should read, for the entries that need it: headings
+/// from the text and "Chapter 1" for lone numbers. None keeps the entry.
+pub fn improve(d: &[u8], book: &Book) -> Vec<Option<String>> {
+    let mut out = headings(d, book);
+    let now = |out: &[Option<String>], i: usize| {
+        out[i].clone().unwrap_or_else(|| book.toc[i].title.clone())
+    };
+    // Numbers without a word, and headings that begin with one.
+    let lone: Vec<(usize, u32)> = book
+        .toc
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let n = bare(&t.title)?;
+            let s = now(&out, i);
+            let w = words(&s);
+            let starts = number(&w).is_some_and(|x| x.0 == n) && kind(&s).is_none();
+            // "Первая глава" has its word already.
+            let has = w.iter().any(|w| KINDS.contains(&w.to_lowercase().as_str()));
+            (starts && !has && !other_level(book, i)).then_some((i, n))
+        })
+        .collect();
+    let mut last = 0;
+    let chapters = lone.len() >= 3
+        // In a collection of named works a few numbers may be anything.
+        && lone.len() * 3 >= book.toc.len()
+        && lone.iter().all(|&(_, n)| {
+            let ok = n == 1 || n > last;
+            last = n;
+            ok
+        })
+        && lone[0].1 <= 1
+        // With a heading everywhere the book's own style stays.
+        && lone.iter().any(|&(i, _)| bare(&now(&out, i)).is_some());
+    if let Some(word) = chapter_word(book).filter(|_| chapters) {
+        for (i, _) in lone {
+            let s = now(&out, i);
+            let s = if bare(&s).is_some() {
+                let s = s.trim_matches(|c: char| !c.is_alphanumeric());
+                let short = s.trim_start_matches('0');
+                if short.is_empty() { s } else { short }.to_string()
+            } else {
+                s
+            };
+            // "Глава первая", but "Chapter One" and "Глава IV".
+            let first = words(&s).into_iter().next().unwrap_or_default();
+            let spelled = first.chars().all(char::is_alphabetic) && roman(&first).is_none();
+            let s = if spelled && bare(&s).is_some() {
+                let s = s.to_lowercase();
+                if matches!(word, "Chapter" | "Kapitel") {
+                    let mut c = s.chars();
+                    c.next()
+                        .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+                } else {
+                    s
+                }
+            } else {
+                s
+            };
+            out[i] = Some(format!("{word} {s}"));
+        }
+    }
+    out
+}
+
+/// Chapters that may get names from an audiobook edition: entry and number.
+/// Empty when the numbers repeat or only a few entries are numbers.
+pub fn unnamed(book: &Book) -> Vec<(usize, u32)> {
+    let list: Vec<(usize, u32)> = book
+        .toc
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| {
+            !kind(&t.title).is_some_and(|k| OUTER.contains(&k.as_str())) && !other_level(book, *i)
+        })
+        .filter_map(|(i, t)| Some((i, bare(&t.title)?)))
+        .collect();
+    let mut n: Vec<u32> = list.iter().map(|x| x.1).collect();
+    n.sort();
+    n.dedup();
+    if n.len() < list.len() || n.len() < 3 {
+        return vec![];
+    }
+    list
+}
+/// Names from the chapter list of an audiobook ("Chapter One: A Place for
+/// Demons") for the entries that are still numbers. `now` are the titles
+/// from `improve`. Both must end with the same chapter number.
+pub fn from_audio(book: &Book, now: &[String], audio: &[String]) -> Vec<Option<String>> {
+    let none = vec![None; book.toc.len()];
+    let mut names: HashMap<u32, String> = HashMap::new();
+    for t in audio {
+        if kind(t).is_some_and(|k| OUTER.contains(&k.as_str())) {
+            continue;
+        }
+        let Some((n, used)) = number(&words(t)) else {
+            continue;
+        };
+        // A chapter in several pieces, or numbers that start over.
+        if names.insert(n, after(t, used).to_string()).is_some() {
+            return none;
+        }
+    }
+    let list = unnamed(book);
+    if list.is_empty() || list.iter().map(|x| x.1).max() != names.keys().copied().max() {
+        return none;
+    }
+    let mut out = none.clone();
+    for (i, n) in list {
+        let Some(name) = names.get(&n).filter(|s| s.chars().any(char::is_alphabetic)) else {
+            continue;
+        };
+        if bare(&now[i]).is_some() {
+            out[i] = Some(join(&now[i], name));
+        }
+    }
+    if out.iter().flatten().count() < 2 {
+        return none;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -662,6 +899,144 @@ pub(crate) mod tests {
         );
     }
 
+    fn improved(lang: &str, titles: &[&str]) -> Vec<String> {
+        let d = numbered(titles, &vec!["<p>x</p>"; titles.len()]);
+        let mut b = epub::open(&d).unwrap();
+        b.meta.language = lang.into();
+        improve(&d, &b)
+            .into_iter()
+            .zip(titles)
+            .map(|(n, t)| n.unwrap_or(t.to_string()))
+            .collect()
+    }
+    #[test]
+    fn numbers_become_chapters() {
+        assert_eq!(
+            improved("en-US", &["Edge", "1", "02", "3.", "POSTSCRIPT"]),
+            ["Edge", "Chapter 1", "Chapter 2", "Chapter 3", "POSTSCRIPT"]
+        );
+        assert_eq!(
+            improved("ru", &["I", "II", "III"]),
+            ["Глава I", "Глава II", "Глава III"]
+        );
+        assert_eq!(
+            improved("en", &["Пролог", "Первая", "Вторая", "Третья"]),
+            ["Пролог", "Глава первая", "Глава вторая", "Глава третья"]
+        );
+        assert_eq!(
+            improved("en", &["One", "TWO", "Three"]),
+            ["Chapter One", "Chapter Two", "Chapter Three"]
+        );
+        // Already named, too few, out of order, years, an unknown language.
+        for (lang, t) in [
+            ("en", ["Chapter 1", "Chapter 2", "Chapter 3"]),
+            ("ru", ["Первая глава", "Вторая глава", "Третья глава"]),
+            ("en", ["1", "2", "Notes"]),
+            ("en", ["7", "3", "5"]),
+            ("en", ["1", "9", "4"]),
+            ("en", ["1923", "1924", "1925"]),
+            ("fi", ["1", "2", "3"]),
+        ] {
+            assert_eq!(improved(lang, &t), t);
+        }
+        let mixed = ["A", "B", "C", "D", "E", "F", "G", "I", "II", "III"];
+        assert_eq!(improved("en", &mixed), mixed);
+    }
+    #[test]
+    fn levels_and_styles() {
+        let d = numbered(&["x"], &["<p>x</p>"]);
+        let mut b = epub::open(&d).unwrap();
+        let put = |b: &mut Book, l: &[(&str, usize)]| {
+            b.toc = l
+                .iter()
+                .map(|(t, depth)| epub::Toc {
+                    title: t.to_string(),
+                    depth: *depth,
+                    href: "".into(),
+                })
+                .collect();
+            improve(&d, b).iter().filter(|x| x.is_some()).count()
+        };
+        // Parts over chapters keep their numbers; numbers may start over.
+        assert_eq!(
+            put(
+                &mut b,
+                &[("I", 0), ("1", 1), ("2", 1), ("II", 0), ("1", 1), ("2", 1)]
+            ),
+            4
+        );
+        // Sections of a chapter.
+        assert_eq!(
+            put(&mut b, &[("Chapter 1. A", 0), ("1", 1), ("2", 1), ("3", 1)]),
+            0
+        );
+        assert_eq!(
+            put(&mut b, &[("Part One", 0), ("1", 1), ("2", 1), ("3", 1)]),
+            3
+        );
+        // A heading in every chapter keeps the book's style; else all agree.
+        let full = |b: [&str; 3]| {
+            let d = numbered(&["1", "2", "3"], &b);
+            improve(&d, &epub::open(&d).unwrap())
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            full(["<h1>1. A</h1>", "<h1>2. B</h1>", "<h1>3. C</h1>"]),
+            ["1. A", "2. B", "3. C"]
+        );
+        assert_eq!(
+            full(["<h1>1. A</h1>", "<h1>2</h1>", "<h1>3. C</h1>"]),
+            ["Chapter 1. A", "Chapter 2", "Chapter 3. C"]
+        );
+    }
+    #[test]
+    fn file_names() {
+        let r = found(
+            &["c0", "c1.xhtml", "c2"],
+            &[
+                "<h1>Chapter 1</h1><h2>Rain</h2>",
+                "<h1>Snow</h1>",
+                "<p>x</p>",
+            ],
+        );
+        assert_eq!(
+            r,
+            [Some("Chapter 1. Rain".into()), Some("Snow".into()), None]
+        );
+    }
+    #[test]
+    fn audiobook_names() {
+        let d = numbered(&["Prologue", "1", "2", "3"], &["<p>x</p>"; 4]);
+        let b = epub::open(&d).unwrap();
+        let now: Vec<String> = ["Prologue", "Chapter 1", "Chapter 2", "Chapter 3. Own"]
+            .map(String::from)
+            .into();
+        let get = |a: &[&str]| {
+            let a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+            from_audio(&b, &now, &a)
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            get(&[
+                "Opening Credits",
+                "Prologue: X",
+                "Part One: Y",
+                "Chapter One - The Riddle House",
+                "2. \"Strangers\"",
+                "Chapter 3: Z"
+            ]),
+            ["Chapter 1. The Riddle House", "Chapter 2. \"Strangers\""]
+        );
+        // No names, another number of chapters, a chapter in pieces.
+        assert!(get(&["Chapter 1", "Chapter 2", "Chapter 3"]).is_empty());
+        assert!(get(&["1. A", "2. B", "3. C", "4. D"]).is_empty());
+        assert!(get(&["1. A", "2. B", "2. C", "3. D"]).is_empty());
+    }
+
     // BOOKSPLICE_EPUB_LIST=<file with paths> cargo test headings_corpus -- --ignored --nocapture
     // Prints what would be offered. Reads only.
     #[test]
@@ -671,7 +1046,7 @@ pub(crate) mod tests {
         for f in list.lines() {
             let Ok(d) = std::fs::read(f) else { continue };
             let Ok(b) = epub::open(&d) else { continue };
-            let h = headings(&d, &b);
+            let h = improve(&d, &b);
             let bares = b.toc.iter().filter(|t| bare(&t.title).is_some()).count();
             let n = h.iter().flatten().count();
             println!(

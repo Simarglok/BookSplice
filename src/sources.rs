@@ -308,6 +308,64 @@ fn audible_host(region: &str) -> &'static str {
         _ => "api.audible.com",
     }
 }
+/// Chapter lists of the audiobook editions of a book, best match first. Only
+/// for languages with an Audible store.
+pub fn audio_titles(title: &str, author: &str, language: &str) -> Vec<Vec<String>> {
+    let lang = detect(language, title, author);
+    let name = match lang.as_str() {
+        "en" => "english",
+        "de" => "german",
+        "fr" => "french",
+        "es" => "spanish",
+        "it" => "italian",
+        _ => return vec![],
+    };
+    if title.trim().is_empty() || author.trim().is_empty() {
+        return vec![];
+    }
+    let region = region(&lang);
+    let url = search_url(
+        &format!("https://{}/1.0/catalog/products", audible_host(region)),
+        &[
+            ("title", title),
+            ("author", author),
+            ("num_results", "10"),
+            ("products_sort_by", "Relevance"),
+            ("response_groups", "product_attrs,contributors,product_desc"),
+        ],
+    );
+    let Some(data) = get(&url) else {
+        return vec![];
+    };
+    let plain = |s: &str| {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // "Mistborn: The Final Empire" and "Mistborn" name the same book.
+    let main = |s: &str| plain(s.split([':', '(']).next().unwrap_or(s));
+    let surname = plain(author.split_whitespace().last().unwrap_or(""));
+    data["products"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["language"].as_str() == Some(name))
+        .filter(|p| {
+            let t = p["title"].as_str().unwrap_or("");
+            (plain(t) == plain(title) || main(t) == main(title))
+                && p["authors"].as_array().is_some_and(|a| {
+                    a.iter()
+                        .any(|x| plain(x["name"].as_str().unwrap_or("")).ends_with(&surname))
+                })
+        })
+        .filter_map(|p| p["asin"].as_str())
+        .take(3)
+        .filter_map(|asin| audible_chapters(asin, region))
+        .map(|l| l.into_iter().map(|c| c.title).collect())
+        .collect()
+}
 // The catalog edition whose runtime matches the book, searched by title and
 // author. Runtime is rounded to minutes, so allow 1% or two minutes.
 pub fn find_asin(title: &str, author: &str, seconds: f64, region: &str) -> Option<String> {
@@ -768,6 +826,17 @@ mod tests {
             "{}",
             litres("Мастер и Маргарита", "Михаил Булгаков", &secs[1..])
         );
+    }
+    #[test]
+    #[ignore = "live public catalogs"]
+    fn live_audio_titles() {
+        let l = audio_titles("The Name of the Wind", "Patrick Rothfuss", "en");
+        assert!(
+            l.iter().flatten().any(|t| t.contains("A Place for Demons")),
+            "{l:?}"
+        );
+        assert!(!audio_titles("Edgedancer", "Brandon Sanderson", "en").is_empty());
+        assert!(audio_titles("Тёмный лес", "Лю Цысинь", "ru").is_empty());
     }
     #[test]
     fn language_and_titles() {

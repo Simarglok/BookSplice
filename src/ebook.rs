@@ -413,8 +413,11 @@ struct Loaded {
     cover: Vec<u8>,
     // What the quick check found in the book.
     issues: Vec<crate::check::Issue>,
-    // Fuller titles from the text for contents entries that are numbers.
-    headings: Vec<Option<String>>,
+    // The contents as BookSplice improved them; the same as the file's when
+    // there is nothing to improve.
+    better: Vec<String>,
+    // Some titles come from Audible.
+    audible: bool,
 }
 fn titles(book: &epub::Book) -> Vec<String> {
     book.toc.iter().map(|t| t.title.clone()).collect()
@@ -463,42 +466,74 @@ fn contents(ui: &mut Ui, l: &Loaded, toc: &mut [String]) {
     ui.label(
         RichText::new(trf!("Оглавление · {}", "Table of contents · {}", toc.len())).font(bold(15.)),
     );
+    let count = |a: &[String]| {
+        a.iter()
+            .zip(&l.book.toc)
+            .filter(|(a, t)| **a != t.title)
+            .count()
+    };
+    let improved = l
+        .better
+        .iter()
+        .zip(&l.book.toc)
+        .find(|(b, t)| **b != t.title);
+    let auto = improved.is_some() && *toc == l.better[..];
     ui.add(
         Label::new(
-            RichText::new(tr!(
-                "Названия взяты из файла книги. Их можно исправить.",
-                "The titles come from the book file. You can edit them."
-            ))
+            RichText::new(match improved {
+                Some((b, t)) if auto => {
+                    let (from, to) = (&t.title, b);
+                    let n = count(toc);
+                    if l.audible {
+                        trf!(
+                            "Исправлено автоматически, названия глав с Audible: {}. Например: {} → {}. Проверьте перед сохранением.",
+                            "Improved automatically, with chapter names from Audible: {}. For example: {} → {}. Check before saving.",
+                            n, from, to
+                        )
+                    } else {
+                        trf!(
+                            "Исправлено автоматически: {}. Например: {} → {}. Проверьте перед сохранением.",
+                            "Improved automatically: {}. For example: {} → {}. Check before saving.",
+                            n, from, to
+                        )
+                    }
+                }
+                _ if count(toc) > 0 => tr!(
+                    "Названия изменены. Они попадут в новый EPUB при сохранении.",
+                    "The titles are changed. They go into the new EPUB when you save."
+                )
+                .into(),
+                _ => tr!(
+                    "Названия взяты из файла книги. Их можно исправить.",
+                    "The titles come from the book file. You can edit them."
+                )
+                .into(),
+            })
             .size(13.)
             .color(MUTED),
         )
         .wrap(),
     );
-    // Headings for the entries the user has not edited.
-    let offers: Vec<(usize, &String)> = l
-        .headings
-        .iter()
-        .enumerate()
-        .filter_map(|(i, h)| Some((i, h.as_ref()?)))
-        .filter(|(i, _)| toc[*i] == l.book.toc[*i].title)
-        .collect();
-    if let Some((i, first)) = offers.first() {
+    let changed = count(toc) > 0;
+    if changed || (improved.is_some() && !auto) {
         ui.add_space(4.);
-        let clicked = chips(ui, |ui| {
-            ui.button(trf!(
-                "Взять заголовки из текста · {}",
-                "Use headings from the text · {}",
-                offers.len()
-            ))
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(format!("{} → {first}", toc[*i]))
-            .clicked()
-        });
-        if clicked {
-            for (i, h) in &offers {
-                toc[*i] = h.to_string();
+        chips(ui, |ui| {
+            if changed
+                && ui
+                    .button(tr!("Вернуть как в файле", "Restore from the file"))
+                    .clicked()
+            {
+                toc.clone_from_slice(&titles(&l.book));
             }
-        }
+            if improved.is_some()
+                && !auto
+                && ui
+                    .button(tr!("Исправить автоматически", "Improve automatically"))
+                    .clicked()
+            {
+                toc.clone_from_slice(&l.better);
+            }
+        });
     }
     ui.add_space(6.);
     ui.spacing_mut().item_spacing.y = 4.;
@@ -542,6 +577,8 @@ pub struct Editor {
     // The details last saved; a new cover or catalog data clears `saved`.
     saved_meta: Option<epub::Meta>,
     saved_toc: Vec<String>,
+    // Chapter lists of audiobook editions, for contents of numbers.
+    audio: Option<mpsc::Receiver<Vec<Vec<String>>>>,
     more: bool,
     find: Option<Find>,
     batch: Option<Batch>,
@@ -555,8 +592,8 @@ impl Editor {
         self.form.series_index = "3".into();
         self.form.isbn = "978-0-7653-2636-0".into();
         self.more = true;
-        if let Some(h) = self.loaded.as_mut().and_then(|l| l.headings.last_mut()) {
-            *h = Some("A long heading taken from the text of the chapter".into());
+        if let Some(h) = self.loaded.as_mut().and_then(|l| l.better.last_mut()) {
+            *h = "A long heading taken from the text of the chapter".into();
         }
         if let Some(t) = self.toc.first_mut() {
             *t = "Chapter 1. A new title that is longer than the narrow card has room for".into();
@@ -1056,7 +1093,9 @@ impl Editor {
         let saved = self.saved.is_some()
             && self.saved_meta.as_ref() == Some(&self.form.meta())
             && self.saved_toc == self.toc;
-        !saved && !self.list().is_empty()
+        // Automatic titles alone are not the user's work.
+        let auto = self.loaded.as_ref().is_some_and(|l| l.better == self.toc);
+        !saved && self.list().iter().any(|k| *k != "toc" || !auto)
     }
     pub fn request_open(&mut self, path: PathBuf) {
         if self.busy() {
@@ -1097,9 +1136,13 @@ impl Editor {
             Ok((data, book, from)) => {
                 let cover = cover_of(&data, &book);
                 let issues = crate::check::check(&data, &book);
-                let headings = crate::headings::headings(&data, &book);
+                let better: Vec<String> = crate::headings::improve(&data, &book)
+                    .into_iter()
+                    .zip(titles(&book))
+                    .map(|(n, t)| n.unwrap_or(t))
+                    .collect();
                 *self = Self {
-                    toc: titles(&book),
+                    toc: better.clone(),
                     form: Form::from(&book.meta),
                     loaded: Some(Loaded {
                         path,
@@ -1108,7 +1151,8 @@ impl Editor {
                         book,
                         cover,
                         issues,
-                        headings,
+                        better,
+                        audible: false,
                     }),
                     ..Default::default()
                 };
@@ -1227,7 +1271,46 @@ impl Editor {
             ctx.request_repaint();
         });
     }
+    /// Chapter names from an audiobook. Titles the user edited stay.
+    fn take_audio(&mut self, lists: &[Vec<String>]) {
+        let Some(l) = &mut self.loaded else { return };
+        let Some(names) = lists
+            .iter()
+            .map(|a| crate::headings::from_audio(&l.book, &l.better, a))
+            .find(|n| n.iter().any(|x| x.is_some()))
+        else {
+            return;
+        };
+        let mut n = 0;
+        for (i, name) in names.into_iter().enumerate() {
+            let Some(name) = name else { continue };
+            if self.toc[i] == l.better[i] || self.toc[i] == l.book.toc[i].title {
+                self.toc[i].clone_from(&name);
+                n += 1;
+            }
+            l.better[i] = name;
+        }
+        l.audible = true;
+        if n > 0 {
+            self.saved = None;
+            self.say(
+                format!("В оглавление добавлены названия глав с Audible: {n}. Проверьте их."),
+                format!("Chapter names from Audible added to the contents: {n}. Check them."),
+                Tone::Ok,
+            );
+        }
+    }
     fn poll(&mut self, ctx: &Context) {
+        if self.saving.is_none() {
+            match self.audio.as_ref().map(|rx| rx.try_recv()) {
+                Some(Ok(lists)) => {
+                    self.audio = None;
+                    self.take_audio(&lists);
+                }
+                Some(Err(mpsc::TryRecvError::Disconnected)) => self.audio = None,
+                _ => {}
+            }
+        }
         if let Some(f) = &mut self.find {
             if let Some(rx) = &f.rx {
                 match rx.try_recv() {
@@ -1358,6 +1441,24 @@ impl Editor {
             isbn: m.isbn,
             language: m.language,
         };
+        self.audio = None;
+        if self
+            .loaded
+            .as_ref()
+            .is_some_and(|l| !l.audible && !crate::headings::unnamed(&l.book).is_empty())
+        {
+            let (tx, rx) = mpsc::channel();
+            let (ctx, q) = (ctx.clone(), q.clone());
+            thread::spawn(move || {
+                let _ = tx.send(crate::sources::audio_titles(
+                    &q.title,
+                    &q.author,
+                    &q.language,
+                ));
+                ctx.request_repaint();
+            });
+            self.audio = Some(rx);
+        }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
@@ -1851,8 +1952,8 @@ impl Editor {
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(tr!(
-                            "Поиск по ISBN или названию и автору в Open Library и ЛитРес",
-                            "Search Open Library and LitRes by ISBN or title and author"
+                            "Поиск по ISBN или названию и автору в Open Library и ЛитРес; названия глав ищутся на Audible",
+                            "Search Open Library and LitRes by ISBN or title and author; chapter names come from Audible"
                         ))
                         .clicked();
                 }
@@ -2282,17 +2383,14 @@ mod tests {
         let src = dir.path().join("book.epub");
         let bytes = crate::headings::tests::numbered(
             &["1", "2"],
-            &[
-                "<h1>1</h1><h2>Rain</h2><p>x</p>",
-                "<p>2</p><p>Snow fell.</p>",
-            ],
+            &["<p>1</p>", "<p>2</p><p>Snow fell.</p>"],
         );
         std::fs::write(&src, &bytes).unwrap();
         let mut e = Editor::default();
         e.open(src);
         assert_eq!(e.toc, ["1", "2"]);
         let l = e.loaded.as_ref().unwrap();
-        assert_eq!(l.headings, [Some("1. Rain".to_string()), None]);
+        assert_eq!(l.better, ["1", "2"]);
         assert!(e.list().is_empty());
         // Emptied or respaced titles are no change.
         e.toc = vec!["".into(), " 2 ".into()];
@@ -2320,6 +2418,26 @@ mod tests {
         assert!(!e.unsaved());
         e.toc[0].push('!');
         assert!(e.unsaved());
+    }
+    #[test]
+    fn improves_the_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("book.epub");
+        let bytes = crate::headings::tests::numbered(&["1", "2", "3"], &["<p>x</p>"; 3]);
+        std::fs::write(&src, &bytes).unwrap();
+        let mut e = Editor::default();
+        e.open(src);
+        // Done at once, listed as a change, and not the user's work to lose.
+        assert_eq!(e.toc, ["Chapter 1", "Chapter 2", "Chapter 3"]);
+        assert_eq!(e.list(), ["toc"]);
+        assert!(!e.unsaved());
+        e.toc[1] = "Mine".into();
+        assert!(e.unsaved());
+        // Names from Audible leave the user's title alone.
+        let audio = ["Credits", "1. Rain", "2. Snow", "3. Wind"].map(String::from);
+        e.take_audio(&[vec!["Chapter 1".into()], audio.into()]);
+        assert_eq!(e.toc, ["Chapter 1. Rain", "Mine", "Chapter 3. Wind"]);
+        assert!(e.note.as_ref().unwrap().en.contains(": 2."));
     }
     #[test]
     fn writes_a_checked_copy() {

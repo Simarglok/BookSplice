@@ -45,7 +45,7 @@ struct Ebook {
     cover: Option<(Vec<u8>, String)>,
     saved: Option<PathBuf>,
     issues: Vec<crate::check::Issue>,
-    // Contents titles as edited, and fuller ones found in the text.
+    // Contents titles as edited, and better ones to offer.
     toc: Vec<String>,
     headings: Vec<Option<String>>,
 }
@@ -239,7 +239,7 @@ impl Server {
         let meta = book.meta.clone();
         let issues = crate::check::check(&data, &book);
         let toc = book.toc.iter().map(|t| t.title.clone()).collect();
-        let headings = crate::headings::headings(&data, &book);
+        let headings = crate::headings::improve(&data, &book);
         self.ebooks.insert(
             id.clone(),
             Ebook {
@@ -935,6 +935,27 @@ fn find_ebook_details(e: &Ebook, a: &Value) -> Result<Value, String> {
         isbn: pick("isbn", &e.meta.isbn),
         language: e.meta.language.clone(),
     };
+    // Names for chapters that the contents only number.
+    let now: Vec<String> = e
+        .toc
+        .iter()
+        .zip(&e.headings)
+        .map(|(t, h)| h.as_ref().unwrap_or(t).clone())
+        .collect();
+    let names = if crate::headings::unnamed(&e.book).is_empty() {
+        vec![]
+    } else {
+        crate::sources::audio_titles(&q.title, &q.author, &q.language)
+            .iter()
+            .map(|a| crate::headings::from_audio(&e.book, &now, a))
+            .find(|n| n.iter().any(|x| x.is_some()))
+            .unwrap_or_default()
+    };
+    let toc: Vec<Value> = names
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, n)| Some(json!({"index": i, "title": n?})))
+        .collect();
     let found = crate::catalog::search(&q)
         .ok_or("Open Library and LitRes did not answer. Try again later.")?;
     Ok(json!({
@@ -945,7 +966,8 @@ fn find_ebook_details(e: &Ebook, a: &Value) -> Result<Value, String> {
             }
             r
         }).collect::<Vec<_>>(),
-        "hint": "Results are suggestions for this edition or a similar one. Copy only the fields you trust into update_ebook; check ISBN and series against the book itself. A cover_url can go to update_ebook when the book has no cover or a small one."
+        "toc": toc,
+        "hint": "toc has chapter names from the Audible edition for update_ebook, when the contents only number them. Results are suggestions for this edition or a similar one. Copy only the fields you trust into update_ebook; check ISBN and series against the book itself. A cover_url can go to update_ebook when the book has no cover or a small one."
     }))
 }
 
@@ -1341,7 +1363,7 @@ fn tools() -> Value {
             "isbn": {"type": "string", "description": "ISBN-10 or ISBN-13 with a valid check digit"},
             "subjects": {"type": "array", "items": {"type": "string"}, "description": "Genres"},
             "description": {"type": "string", "description": "Plain text; paragraphs separated by blank lines"},
-            "toc": {"type": "array", "description": "New titles for entries of the table of contents. Take the index from toc of open_ebook or get_ebook. An entry that is only a number may have a heading there: the fuller title found in the text of its chapter.",
+            "toc": {"type": "array", "description": "New titles for entries of the table of contents. Take the index from toc of open_ebook or get_ebook. An entry that is only a number may have a heading there: a better title, from the text of its chapter or like Chapter 1.",
               "items": {"type": "object", "properties": {"index": {"type": "integer", "minimum": 0}, "title": {"type": "string"}}, "required": ["index", "title"]}},
             "cover_path": {"type": "string", "description": "Absolute path of a JPEG or PNG; converted to the format of the book's cover"},
             "cover_openlibrary_id": {"type": "integer", "description": "Cover id from find_covers"},

@@ -38,7 +38,7 @@ function parse(bytes) {
     isbn: "",
     description: "",
     subjects: [],
-    toc: [], // { depth, title, heading }: heading is a fuller title from the text
+    toc: [], // { depth, title, heading }: heading is a better title
     damaged: [],
     issues: [], // { kind, ru, en } from the quick check
     cover: "",

@@ -35,6 +35,19 @@ test("edits the contents and offers headings from the text", async () => {
   assert.throws(() => save(b, null, "", true, ["1"]), /повреждён/);
 });
 
+test("numbers become chapters", async () => {
+  const nav = `<html><body><nav epub:type="toc"><ol>${[1, 2, 3].map((n) => `<li><a href="t.xhtml#a${n}">${n}</a></li>`).join("")}</ol></nav></body></html>`;
+  const b = open(
+    zip([
+      ["mimetype", "application/epub+zip"],
+      ["META-INF/container.xml", `<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>`],
+      ["OPS/book.opf", opf],
+      ["OPS/nav.xhtml", nav],
+    ]),
+  );
+  assert.deepEqual(b.toc.map((t) => t.heading), ["Глава 1", "Глава 2", "Глава 3"]);
+});
+
 test("opens, edits and saves an EPUB through WebAssembly", async () => {
   await load(readFileSync(new URL("../docs/epub.wasm", import.meta.url)));
   const b = open(book, true);
