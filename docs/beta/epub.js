@@ -38,7 +38,7 @@ function parse(bytes) {
     isbn: "",
     description: "",
     subjects: [],
-    toc: [],
+    toc: [], // { depth, title, heading }: heading is a fuller title from the text
     damaged: [],
     issues: [], // { kind, ru, en } from the quick check
     cover: "",
@@ -56,6 +56,9 @@ function parse(bytes) {
     else if (k === "toc") {
       const s = v.indexOf(" ");
       b.toc.push({ depth: +v.slice(0, s), title: v.slice(s + 1) });
+    } else if (k === "heading") {
+      const s = v.indexOf(" ");
+      b.toc[+v.slice(0, s)].heading = v.slice(s + 1);
     } else if (k === "issue") {
       const [kind, ru, en] = v.split("\x1d");
       b.issues.push({ kind, ru, en });
@@ -94,7 +97,8 @@ export function cover() {
   return result();
 }
 // meta: the FIELDS above. image: new cover bytes with media, or null.
-export function save(meta, image = null, media = "", ru = false) {
+// titles: new titles for every entry of the contents, or null.
+export function save(meta, image = null, media = "", ru = false, titles = null) {
   const parts = [];
   const add = (k, v) => parts.push(k + "\x1f" + String(v ?? "") + "\x1e");
   for (const k of FIELDS) {
@@ -103,6 +107,7 @@ export function save(meta, image = null, media = "", ru = false) {
     else add(k, meta[k]);
   }
   if (image) add("cover", media);
+  for (const t of titles || []) add("toc", t);
   const m = enc.encode(parts.join(""));
   const mp = put(m);
   const cp = image?.length ? put(image) : 0;
