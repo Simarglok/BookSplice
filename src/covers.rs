@@ -940,7 +940,7 @@ impl Search {
                 name_choice(
                     &combo.response,
                     tr!("Язык издания", "Edition language"),
-                    &language_name(&self.lang),
+                    language_name(&self.lang),
                 );
             });
             if old != (self.kind, self.lang.clone()) {
