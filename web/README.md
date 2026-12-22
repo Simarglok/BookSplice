@@ -36,5 +36,6 @@ The checks generate short audio locally, switch languages, reload offline, impor
 - `credits.rs` uses the same Rust role resolver as the desktop application.
 - `worker.js` probes selected files, decodes MP3 with gapless support, measures AAC encoder delay and writes the output in chunks. The worker uses WebCodecs for AAC encoding and relies on browser codec support for other formats.
 - `mp4.js` handles AAC samples, MP4 edit lists, 64-bit chunk offsets, metadata and QuickTime chapter tracks. Sample tables grow with duration. The complete audio is never held in one JavaScript array.
+- `text.js` holds the interface strings in both languages and fills the page while it is parsed, before the first paint.
 - `app.js` handles file selection, ordering, editing, progress and cancellation. A browser without a direct save picker uses origin-private file storage. The next conversion cleans up abandoned temporary books when Web Locks is available.
 - `npm run build` compiles the Rust module, bundles dependencies, copies the app and updates the cache version. The browser downloads these assets once and checks for service worker updates on subsequent online visits.

@@ -441,6 +441,12 @@ progress {
     flex-direction: column;
     margin: 20px 0 14px;
   }
+  /* The parts come later in the markup but sit on top. Leave main out until
+     the parser reaches the dialogs after it, or the fields jump down.
+     :last-child would not do: Chromium ignores it during parsing. */
+  main:not(:has(~ dialog)) {
+    display: none;
+  }
   .workspace {
     display: flex;
     flex-direction: column-reverse;
@@ -1487,4 +1493,9 @@ textarea {
   flex: 1 1 260px;
   min-width: 0;
 }
-
+/* Phones cannot pick a folder; ebook.js hides the button too, but later. */
+@media (pointer: coarse) {
+  #ebookFolder {
+    display: none;
+  }
+}
