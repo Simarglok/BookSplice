@@ -89,7 +89,7 @@ function fileName(meta, original) {
     author = pick(meta.authors[0] || "");
   if (title)
     return (author ? author + " - " : "") + title + ".epub";
-  return original.replace(/\.epub$/i, "") + " (BookSplice).epub";
+  return original.replace(/\.epub$/i, "") + ".epub";
 }
 const megabytes = (n) =>
   n < 1048576

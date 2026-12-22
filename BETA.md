@@ -1,11 +1,13 @@
-## BookSplice 0.5.0 Beta 18
+## BookSplice 0.5.0 Beta 19
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **Ebooks chosen in the Audiobooks tab.** An EPUB or another ebook picked with **Choose files** now opens in the **Ebooks** tab. Before, it gave the error "Invalid data found when processing input". Dropping a book on the window already worked.
-- If you choose audio and ebooks together, only the audio is added.
+- **Replacing the original ebook.** The desktop app can now save an EPUB over the file you opened. macOS or Windows asks before replacing it. The new book is written and checked first, and the old file goes to the Trash (the Recycle Bin on Windows). If something fails, the old file stays.
+- "(BookSplice)" is no longer added to file names, in the desktop app or the web app.
+- MCP still never replaces a file.
 
 Also in the 0.5.0 betas:
+- ebooks chosen in the **Audiobooks** tab open in the **Ebooks** tab (Beta 18);
 - the series and number from Audible and Wikidata (Beta 17);
 - details for Russian books from FantLab (Beta 16);
 - automatic improvement of a poor table of contents (Beta 15);
@@ -31,11 +33,14 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**Электронная книга на вкладке аудиокниг.** Если выбрать EPUB или другую электронную книгу кнопкой **«Выбрать файлы»**, она откроется на вкладке **«Электронные книги»**. Раньше появлялась ошибка «Invalid data found when processing input». Перетаскивание книги в окно работало и раньше.
+**Замена исходной книги.** Приложение для компьютера теперь может сохранить EPUB поверх открытого файла. Перед заменой macOS или Windows спросит подтверждение. Сначала записывается и проверяется новая книга, а прежний файл попадает в Корзину. При ошибке прежний файл остаётся на месте.
 
-Если выбрать аудио и электронные книги вместе, добавится только аудио.
+Пометка «(BookSplice)» больше не добавляется к имени файла ни в приложении, ни в PWA.
+
+MCP по-прежнему никогда не заменяет файлы.
 
 Из прошлых бет 0.5.0:
+- электронные книги, выбранные на вкладке аудиокниг, открываются на своей вкладке (Beta 18);
 - серия и номер в ней с Audible и Wikidata (Beta 17);
 - данные о русских книгах с FantLab (Beta 16);
 - автоматическое исправление бедного оглавления (Beta 15);

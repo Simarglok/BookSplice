@@ -1,5 +1,5 @@
 // The Ebooks tab: open an EPUB, edit its metadata and cover, and save a new
-// EPUB next to it. The original file is never changed. The same core as the
+// EPUB, next to it or in its place; a replaced file goes to the Trash. The same core as the
 // web app (src/epub.rs) does the reading and writing.
 use crate::batch::{self, Outcome};
 use crate::theme::*;
@@ -189,21 +189,12 @@ pub fn file_name(meta: &epub::Meta, original: &Path) -> String {
     let stem = original
         .file_stem()
         .map_or(String::new(), |s| s.to_string_lossy().into_owned());
-    let name = if title.is_empty() {
-        format!("{stem} (BookSplice).epub")
+    if title.is_empty() {
+        format!("{stem}.epub")
     } else if author.is_empty() {
         format!("{title}.epub")
     } else {
         format!("{author} - {title}.epub")
-    };
-    // Never suggest the name of the file being edited.
-    if original
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&name))
-    {
-        format!("{} (BookSplice).epub", name.trim_end_matches(".epub"))
-    } else {
-        name
     }
 }
 fn media_of(bytes: &[u8]) -> Option<&'static str> {
@@ -268,7 +259,7 @@ pub(crate) fn cover_for(bytes: &[u8], current: Option<&str>) -> Result<(Vec<u8>,
 }
 // The new EPUB, checked by reading it back, written to `out`. A temporary
 // file next to it is renamed at the end, so a failed save never leaves half a
-// book under the chosen name.
+// book under the chosen name. A file already there goes to the Trash.
 pub(crate) fn write(
     data: &[u8],
     book: &epub::Book,
@@ -286,10 +277,21 @@ pub(crate) fn write(
     let bytes = epub::save_checked(data, book, &change).map_err(|e| e.message(ru))?;
     let tmp = out.with_extension("epub.part");
     std::fs::write(&tmp, &bytes)
-        .and_then(|_| std::fs::rename(&tmp, out))
-        .map_err(|e| {
+        .map_err(|e| e.to_string())
+        .and_then(|_| {
+            let moved = |p: &Path| {
+                crate::trash::trash(p).map_err(|e| {
+                    if ru {
+                        format!("прежний файл не удалось переместить в Корзину, он остался на месте ({e})")
+                    } else {
+                        format!("the old file could not be moved to the Trash and was left in place ({e})")
+                    }
+                })
+            };
+            crate::trash::replace(&tmp, out, moved)
+        })
+        .inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
-            e.to_string()
         })
 }
 pub(crate) type ReadBook = (Vec<u8>, epub::Book, Option<&'static str>);
@@ -573,6 +575,8 @@ pub struct Editor {
     note: Option<Note>,
     ask: Option<Ask>,
     saving: Option<mpsc::Receiver<Result<PathBuf, String>>>,
+    /// The file being written takes the place of another.
+    replaces: bool,
     saved: Option<PathBuf>,
     // The details last saved; a new cover or catalog data clears `saved`.
     saved_meta: Option<epub::Meta>,
@@ -1233,21 +1237,32 @@ impl Editor {
         }
         self.ask_file(ctx, Want::Save, || dialog.save_file())
     }
+    fn is_open(&self, p: &Path) -> bool {
+        self.loaded
+            .as_ref()
+            .is_some_and(|l| match (p.canonicalize(), l.path.canonicalize()) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => p == l.path,
+            })
+    }
     fn save_to(&mut self, ctx: &Context, mut out: PathBuf) {
         let Some(l) = &self.loaded else { return };
         let meta = self.form.meta();
-        out.set_extension("epub");
-        let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => a == b,
-        };
-        if same(&out, &l.path) {
-            return self.say(
-                "Выберите другое имя: исходный файл BookSplice не меняет.",
-                "Choose another name: BookSplice does not change the original file.",
-                Tone::Warn,
-            );
+        if !out
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+        {
+            out.as_mut_os_string().push(".epub");
+            // The dialog asked about replacing a file with another name.
+            if out.exists() {
+                return self.say(
+                    "Файл с таким именем уже есть. Выберите другое имя.",
+                    "A file with this name already exists. Choose another name.",
+                    Tone::Warn,
+                );
+            }
         }
+        self.replaces = out.exists();
         let (data, book, cover) = (l.data.clone(), l.book.clone(), self.replaced.clone());
         let toc = retitled(&l.book, &self.toc).then(|| self.toc.clone());
         let ru = crate::language::ru();
@@ -1399,11 +1414,24 @@ impl Editor {
                     let name = p
                         .file_name()
                         .map_or(String::new(), |n| n.to_string_lossy().into());
-                    self.say(
-                        format!("Сохранено и проверено: {name}"),
-                        format!("Saved and checked: {name}"),
-                        Tone::Ok,
-                    );
+                    // The open book was replaced: go on from the new file.
+                    let replaced = std::mem::take(&mut self.replaces);
+                    if replaced && self.is_open(&p) {
+                        self.open(p.clone())
+                    }
+                    if replaced {
+                        self.say(
+                            format!("Сохранено и проверено: {name}. Прежний файл в Корзине."),
+                            format!("Saved and checked: {name}. The old file is in the Trash."),
+                            Tone::Ok,
+                        )
+                    } else {
+                        self.say(
+                            format!("Сохранено и проверено: {name}"),
+                            format!("Saved and checked: {name}"),
+                            Tone::Ok,
+                        )
+                    }
                     self.saved = Some(p);
                     self.saved_meta = Some(self.form.meta());
                     self.saved_toc = self.toc.clone();
@@ -2127,8 +2155,8 @@ impl Editor {
         // The hint wraps to a second line in a narrow window.
         let mut job = text::LayoutJob::simple(
             tr!(
-                "Правьте данные и обложку; другие форматы превращаются в EPUB. Исходный файл не меняется.",
-                "Edit details and cover; other formats become EPUB. The original file stays unchanged."
+                "Правьте данные и обложку; другие форматы превращаются в EPUB. Исходный файл не меняется, пока вы сами его не замените.",
+                "Edit details and cover; other formats become EPUB. The original file stays unchanged unless you replace it."
             )
             .into(),
             FontId::proportional(14.),
@@ -2230,8 +2258,8 @@ impl Editor {
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(tr!(
-                        "Новый файл рядом с исходным. Исходный не меняется.",
-                        "A new file next to the original. The original is not changed."
+                        "Новый файл или замена исходного. Заменённый файл попадёт в Корзину.",
+                        "A new file, or a replacement of the original. A replaced file goes to the Trash."
                     ))
                     .clicked()
                 {
@@ -2288,13 +2316,10 @@ mod tests {
         );
         assert_eq!(
             file_name(&m, Path::new("/x/A, B - Old title.epub")),
-            "A, B - Old title (BookSplice).epub"
+            "A, B - Old title.epub"
         );
         let empty = epub::Meta::default();
-        assert_eq!(
-            file_name(&empty, Path::new("/x/old.epub")),
-            "old (BookSplice).epub"
-        );
+        assert_eq!(file_name(&empty, Path::new("/x/old.epub")), "old.epub");
         let bad = epub::Meta {
             title: "a/b: c?".into(),
             ..Default::default()
@@ -2460,6 +2485,45 @@ mod tests {
         // A target that cannot be written leaves nothing behind.
         let bad = dir.path().join("missing/new.epub");
         assert!(write(&data, &book, &form.meta(), None, None, &bad, false).is_err());
+    }
+    #[test]
+    #[cfg_attr(not(windows), ignore = "puts a file in the real Trash")]
+    fn replaces_the_open_book() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("book.epub");
+        std::fs::write(&src, epub::tests::book3()).unwrap();
+        let ctx = Context::default();
+        let mut e = Editor::default();
+        e.open(src.clone());
+        e.form.series = "Saga".into();
+        assert_eq!(e.list(), ["series"]);
+        e.save_to(&ctx, src.clone());
+        for _ in 0..200 {
+            e.poll(&ctx);
+            if !e.busy() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let note = &e.note.as_ref().unwrap().en;
+        assert!(note.contains("in the Trash"), "{note}");
+        // Editing goes on from the new file.
+        assert!(e.list().is_empty() && !e.unsaved());
+        assert_eq!(e.saved.as_ref(), Some(&src));
+        let back = epub::open(&std::fs::read(&src).unwrap()).unwrap();
+        assert_eq!(back.meta.series, "Saga");
+    }
+    #[test]
+    fn asks_for_another_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("Vol. 1.epub");
+        std::fs::write(&src, epub::tests::book3()).unwrap();
+        let mut e = Editor::default();
+        e.open(src);
+        // The dialog did not ask about "Vol. 1.epub".
+        e.save_to(&Context::default(), dir.path().join("Vol. 1"));
+        assert!(!e.busy());
+        assert!(e.note.as_ref().unwrap().en.contains("already exists"));
     }
     #[test]
     fn catalog_cover() {

@@ -59,6 +59,7 @@ use std::{
     thread,
 };
 mod theme;
+mod trash;
 mod txt;
 use theme::*;
 enum Event {
