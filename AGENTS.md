@@ -99,6 +99,40 @@ Do not clean `target/` or `dist/` there. If an input is missing, stop and say so
 - Unpack an older app into a scratch folder, run `BookSplice --update` there, then check the version and the signature.
 - Open both live pages: `/BookSplice/` must show the stable version and `/BookSplice/beta/` the beta version.
 
+## Where things live
+
+This describes the owner's Mac as of 24 December 2026. Check that a path still exists before relying on it.
+
+| What | Where |
+| --- | --- |
+| Main checkout | `~/Git/BookSplice` |
+| Build inputs | see [Packages](#packages) |
+| Archives of stable releases | `dist/release-<version>` in the main checkout; the next Windows folder takes FFmpeg, `libunwind.dll` and `Licenses/` from the latest one |
+| Reusable test scripts | `target/scratch` in the main checkout: `win/` (Windows build under CrossOver), `nested/` (file panel crash), `live-catalog.mjs` |
+| Installed apps | `/Applications/BookSplice.app` (`local.booksplice.app`) and `/Applications/BookSplice Beta.app` (`local.booksplice.beta`) |
+| App settings | `~/Library/Application Support/BookSplice` |
+| ChatGPT plugin, installed copy | `~/.codex/plugins/cache/booksplice-local` |
+| ChatGPT plugin, registration | `~/.codex/config.toml`, sections `plugins."booksplice@booksplice-local"` and `marketplaces.booksplice-local` |
+| ChatGPT plugin, source catalog | `Contents/Resources/BookSplice-Local` inside the app it was installed from; normally `/Applications/BookSplice.app` |
+| Plugin sockets | `~/.booksplice-local` |
+| Windows test bottle | `~/Library/Application Support/CrossOver/Bottles/BookSpliceTest` |
+
+- The owner uses the metadata search through ChatGPT, so the plugin must keep working, even though the project itself is not developed in Codex.
+- Install the plugin only from an app in `/Applications`, never from `dist/`, `target/` or a worktree: Codex keeps pointing at that folder. For tests, use a temporary `CODEX_HOME`.
+- `target/`, `dist/` and `node_modules` are not in git. Removing a worktree deletes its copies for good.
+
+### Before deleting files outside git
+
+Lesson from 24 December 2026: an old beta app was deleted from `dist/`, but the ChatGPT plugin was still registered from inside it, and the plugin had to be reinstalled.
+
+1. List what will be deleted and look inside. Anything that is not a build result, such as a settings backup, needs a separate decision.
+2. Check that nothing points at it. Search for the path in `~/.codex/config.toml`, `~/.claude.json`, `~/.claude/settings.json` and `target/scratch`, and check for running processes. Print only the matching lines: these files may hold secrets.
+3. If something does, move it to the installed app first, or tell the owner what will break and ask.
+4. Copy what is still needed to the main checkout and compare the copies.
+5. After deleting, repeat the search from step 2.
+
+To repair the plugin: in the installed app, open **Find metadata**, then **Ask ChatGPT (experimental)**, and press **Reinstall**. **Diagnostics** there must show the catalog inside `/Applications/BookSplice.app`.
+
 ## UI/UX
 
 - **Web app (`web/`):** consult the `modern-web-guidance` plugin before changing HTML, CSS or browser JavaScript. Use `frontend-design` only for new screens or a redesign, and keep the existing look otherwise.
