@@ -4,8 +4,8 @@ BookSplice is a Rust/egui desktop app (macOS, Windows), a web app in `web/` that
 
 ## Who decides
 
-- **Beta:** publish without asking once every check below passes. Then report what changed and what was not verified.
-- **Stable:** only when the owner explicitly asks for it. A finished beta is not permission. A stable release reaches every user and replaces the stable web app.
+- **Beta:** agents decide. Commit, push, merge, tag and publish without asking once every check below passes. Then report what changed and what was not verified.
+- **Stable:** only with the owner's explicit approval of that release. A finished beta is not permission, and neither is approval of an earlier release. Until then, stop at the published beta and say what the owner should check by hand. A stable release reaches every user and replaces the stable web app.
 - Never change the stable web app (`docs/` outside `docs/beta/`) on `main` for a beta.
 
 ## Branches and versions
@@ -14,7 +14,24 @@ BookSplice is a Rust/egui desktop app (macOS, Windows), a web app in `web/` that
 - Betas are `X.Y.Z-beta.N` with tag `vX.Y.Z-beta.N`. A stable release is `X.Y.Z` with tag `vX.Y.Z`. After a stable release the next beta starts a new version.
 - The web number ("Web 51") and `CFBundleVersion` grow by one with each release, beta or stable, and never go back.
 
-Change these in every release:
+## Pull requests and merging
+
+Agents open and merge their own pull requests. What may be merged depends on the target:
+
+| Target | What | Who decides |
+| --- | --- | --- |
+| Feature branch | Code, tests, notes for the next beta | Agent, after the checks pass |
+| `main` | Only `docs/beta/` of a published beta | Agent |
+| `main` | Only instructions for agents, such as `AGENTS.md` | Agent, when the owner asked for the change |
+| `main` | Anything else: app code, `docs/` outside `docs/beta/`, `README.md`, `RELEASE.md` | Owner: this is a stable release |
+
+- Before merging, check the file list of the pull request against this table, and wait for its Windows workflow if it changes code.
+- Merge with a merge commit (`gh pr merge --merge`). Never force-push `main` or a shared feature branch.
+- Workers branch from the feature branch and open pull requests into it, not into `main`. One agent at a time prepares and publishes a release.
+- Before starting a new beta, merge `origin/main` into the feature branch.
+- After merging, delete your own short-lived branch. Keep the feature branch and other agents' branches.
+
+## Files to change in a release
 
 | File | Beta | Stable |
 | --- | --- | --- |
@@ -34,6 +51,18 @@ Change these in every release:
 `beta.mjs` refuses a stable version. For a stable release run only `build.mjs`, so `docs/beta/` stays at the last beta.
 
 ## Packages
+
+Build inputs are not in git. On the owner's Mac they are in the main checkout, not in worktrees:
+
+| Input | Path |
+| --- | --- |
+| Static FFmpeg | `target/media/mac`, `target/media/win` |
+| Windows toolchain (LLVM-MinGW) | `target/tools/llvm-mingw-*` |
+| Dependency notices | `target/notices` |
+| Node modules | `web/node_modules`, `scripts/runtime/node_modules` |
+| FFmpeg and zlib source archives | `dist/` |
+
+Do not clean `target/` or `dist/` there. If an input is missing, stop and say so instead of packing without it.
 
 - **macOS:** `scripts/mac.py` with the static FFmpeg (`target/media/mac`) first on `PATH` and `BOOKSPLICE_NOTICES` set to the folder of dependency notices. Otherwise it silently packs Homebrew's FFmpeg and leaves out the licenses. The last line must end in `2`, and `Resources/Licenses` must have the FFmpeg, zlib and Rust notices plus everything in `notices/`. Verify with `codesign --verify --deep --strict`.
 - **Windows:** the folder `BookSplice-Beta` or `BookSplice-Windows` with the exe, `ffmpeg.exe`, `ffprobe.exe`, `libunwind.dll`, `LLVM-LICENSE.txt`, `Licenses/`, `MCP.md`, `README.md` (`BETA.md` for a beta), `BookSplice-Local` (`node web/plugin/package.mjs`) and `BookSplice-Runtime` (`node scripts/runtime/bundle.cjs <folder>`). Regenerate both of these for every release: old copies keep working files out of date without any error. `BookSplice-Runtime` must equal the one inside the macOS app.
