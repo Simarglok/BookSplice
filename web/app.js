@@ -2,6 +2,8 @@ import { gallery } from "./covers.js";
 import { updates } from "./updates.js";
 import { exchange } from "./exchange.js";
 import { timeline } from "./metadata.js";
+import { ebooks } from "./ebook.js";
+import { BOOK } from "./batch.js";
 // Old installations may have cached the former root-to-app redirect.
 // The migration entry bypasses that HTTP cache once.
 if (location.search === "?migrate=web4") {
@@ -9,119 +11,8 @@ if (location.search === "?migrate=web4") {
 }
 
 const $ = (id) => document.getElementById(id);
-const dict = {
-  updateApp: ["Check for updates", "Проверить обновления"],
-  editCover: ["Edit", "Правка"],
-  allFormats: ["All editions", "Все издания"],
-  audioOnly: ["Audiobooks", "Аудиокниги"],
-  printOnly: ["Print", "Печатные"],
-  moreCovers: ["Show more", "Показать ещё"],
-  originalCover: ["Original proportions", "Исходные пропорции"],
-  blurCover: ["Square · soft background", "Квадрат · размытый фон"],
-  cropCover: ["Square · crop", "Квадрат · обрезка"],
-  positionCover: ["Crop position", "Положение кадра"],
-  backCover: ["Back", "Назад"],
-  applyImage: ["Apply", "Применить"],
-  previewCover: ["Cover preview", "Предпросмотр обложки"],
-  findCover: ["Find cover", "Найти обложку"],
-  coverInfo: [
-    "Open Library receives your search text. Images may load from Internet Archive. Check the edition.",
-    "Open Library получит текст поиска. Обложки могут загружаться из Internet Archive. Проверьте издание.",
-  ],
-  coverHint: ["Title and author", "Название и автор"],
-  search: ["Search", "Найти"],
-  searching: ["Searching…", "Идёт поиск…"],
-  noCovers: [
-    "No covers found. Try a shorter query.",
-    "Обложек нет. Попробуйте сократить запрос.",
-  ],
-  coverError: [
-    "Could not load covers. Try again.",
-    "Не удалось загрузить обложки. Повторите поиск.",
-  ],
-  applyCover: ["Use cover", "Выбрать"],
-  new: ["New book", "Новая книга"],
-  heading: ["Create an audiobook", "Создать аудиокнигу"],
-  private: ["Your files stay on this device", "Файлы остаются на устройстве"],
-  cover: ["Add cover", "Добавить обложку"],
-  removeCover: ["Remove cover", "Убрать обложку"],
-  title: ["Title", "Название"],
-  titleHint: ["Book title", "Название книги"],
-  author: ["Author", "Автор"],
-  narrator: ["Narrator", "Чтец"],
-  parts: ["Book parts", "Части книги"],
-  add: ["Add", "Добавить"],
-  drop: ["Drop files or a folder here", "Перетащите файлы или папку"],
-  hint: [
-    "All parts will become one M4B audiobook.",
-    "Все части станут одной аудиокнигой в M4B.",
-  ],
-  files: ["Choose files", "Выбрать файлы"],
-  folder: ["Folder", "Папка"],
-  cancel: ["Cancel", "Отменить"],
-  create: ["Create M4B", "Создать M4B"],
-  download: ["Save M4B", "Сохранить M4B"],
-  native: ["Desktop version", "Для компьютера"],
-  automatic: [
-    "Automatic format detection",
-    "Формат определяется автоматически",
-  ],
-  copy: ["AAC · Original quality", "AAC · Без перекодирования"],
-  encode: ["AAC · High quality", "AAC · Высокое качество"],
-  scan: ["Reading files", "Чтение файлов"],
-  run: ["Creating M4B", "Создание M4B"],
-  working: ["Working", "Обработка"],
-  up: ["Move up", "Выше"],
-  down: ["Move down", "Ниже"],
-  remove: ["Remove", "Удалить"],
-  chapters: ["Chapters", "Глав"],
-  titles: ["Chapter titles", "Названия глав"],
-  renamed: ["renamed", "переименовано"],
-  was: ["Was", "Было"],
-  failed: ["Could not finish", "Не удалось завершить"],
-  saved: ["M4B saved", "M4B сохранён"],
-  ready: [
-    "Ready. Save the book before leaving this page.",
-    "Готово. Сохраните книгу перед закрытием страницы.",
-  ],
-  skip: ["Skipped files", "Пропущено файлов"],
-  mixed: [
-    "Multiple albums. Review the list before creating one book.",
-    "Несколько альбомов. Проверьте состав книги перед объединением.",
-  ],
-  confirm: ["Use these parts", "Состав верный"],
-  duplicate: ["Already added", "Уже добавлено"],
-  reset: ["Clear the current book?", "Очистить текущую книгу?"],
-  image: [
-    "Choose a JPEG or PNG under 12 MB.",
-    "Выберите JPEG или PNG до 12 МБ.",
-  ],
-  stay: [
-    "Keep this tab open until the file is ready.",
-    "Оставьте вкладку открытой до окончания сборки.",
-  ],
-  unsupported: [
-    "This browser cannot write the file locally. Try the desktop version or a recent Chrome or Safari in a regular window.",
-    "Браузер не может записать файл локально. Используйте приложение или обычное окно новой версии Chrome или Safari.",
-  ],
-  quota: [
-    "Not enough temporary storage. Try a regular Chrome window or the desktop version.",
-    "Не хватает временного места. Попробуйте обычное окно Chrome или приложение.",
-  ],
-  saveFirst: [
-    "Save the finished book before changing the project. Continue?",
-    "Сохраните готовую книгу перед изменениями. Продолжить?",
-  ],
-  unavailable: [
-    "No supported audio found.",
-    "Не найдено подходящих аудиофайлов.",
-  ],
-  untitled: ["Enter a book title", "Введите название книги"],
-  newName: [
-    "Choose a new file name. Existing files are protected.",
-    "Выберите новое имя. Существующие файлы защищены.",
-  ],
-};
+// text.js runs in the head, before the first paint, and owns the strings.
+const { dict, storage, tabKey } = window.bookspliceText;
 let ru = false,
   tracks = [],
   cover = null,
@@ -142,13 +33,8 @@ const lossless = () =>
   tracks.length &&
   tracks[0].copy &&
   tracks.every((t) => t.copy === tracks[0].copy);
-const storage = "booksplice-language";
-try {
-  $("language").value = localStorage.getItem(storage) || "";
-} catch {}
 // Show the language in use: the saved choice, otherwise the system one.
-if (!["en", "ru"].includes($("language").value))
-  $("language").value = /^ru\b/i.test(navigator.language) ? "ru" : "en";
+$("language").value = document.documentElement.lang;
 function language() {
   ru = $("language").value === "ru";
   document.documentElement.lang = ru ? "ru" : "en";
@@ -158,6 +44,7 @@ function language() {
     x.placeholder = tr(x.dataset.ph);
   $("cover").setAttribute("aria-label", tr("cover"));
   render();
+  books?.render();
 }
 $("language").onchange = () => {
   try {
@@ -165,6 +52,20 @@ $("language").onchange = () => {
   } catch {}
   language();
 };
+// Audiobooks and Ebooks keep their own work; the tab is remembered.
+function tab(name) {
+  const ebook = name === "ebook";
+  $("audioView").hidden = ebook;
+  $("ebookView").hidden = !ebook;
+  $("tabAudio").setAttribute("aria-selected", !ebook);
+  $("tabEbook").setAttribute("aria-selected", ebook);
+  try {
+    localStorage.setItem(tabKey, ebook ? "ebook" : "audio");
+  } catch {}
+}
+const onEbooks = () => !$("ebookView").hidden;
+$("tabAudio").onclick = () => tab("audio");
+$("tabEbook").onclick = () => tab("ebook");
 function message(code = "", what = "", error = false) {
   notice = code;
   detail = what;
@@ -443,11 +344,31 @@ for (const [src, dst] of [
   ["cover", "imageFile"],
 ])
   $(src).onclick = () => $(dst).click();
-for (const id of ["files", "folderFiles"])
-  $(id).onchange = (e) => {
-    add(e.target.files);
-    e.target.value = "";
-  };
+const isBook = (f) =>
+  /\.(epub|kepub|fb2|fb2\.zip|fb3|mobi|azw3?|prc|kfx|docx|odt|rtf|txt|cbz)$/i.test(f.name);
+// Several books are converted together; one opens in the Ebooks tab. False
+// when there are none.
+function toBooks(files) {
+  const several = files.filter((f) => BOOK.test(f.name));
+  const one = files.find(isBook);
+  if (!one) return false;
+  tab("ebook");
+  if (several.length > 1) books.batch(several);
+  else books.take(one);
+  return true;
+}
+$("folderFiles").onchange = (e) => {
+  add(e.target.files);
+  e.target.value = "";
+};
+$("files").onchange = (e) => {
+  const all = [...e.target.files];
+  e.target.value = "";
+  // Books next to audio are left out; books alone go to their own tab.
+  const audio = all.filter((f) => !isBook(f));
+  if (audio.length) add(audio);
+  else toBooks(all);
+};
 let coverReads = 0;
 $("imageFile").onchange = async (e) => {
   const f = e.target.files[0];
@@ -478,6 +399,7 @@ $("clearCover").onclick = () => {
   }
 };
 $("reset").onclick = () => {
+  if (onEbooks()) return void books.reset();
   if (
     (tracks.length || cover || fields.some((id) => $(id).value)) &&
     !confirm(tr(download ? "saveFirst" : "reset"))
@@ -584,10 +506,21 @@ window.ondragleave = (e) => {
 window.ondrop = async (e) => {
   e.preventDefault();
   document.body.classList.remove("drag");
-  if (busy) return;
+  if (toBooks([...e.dataTransfer.files])) return;
   const entries = [...e.dataTransfer.items]
     .map((x) => x.webkitGetAsEntry?.())
     .filter(Boolean);
+  // A folder of books dropped on the Ebooks tab is converted.
+  if (onEbooks() && entries.some((x) => x.isDirectory)) {
+    const arr = [];
+    try {
+      for (const entry of entries) await collect(entry, arr);
+    } catch {}
+    const found = arr.filter((f) => BOOK.test(f.name) && !(/\.txt$/i.test(f.name) && f.size < 16384));
+    if (found.length) return books.batch(found);
+  }
+  if (onEbooks()) tab("audio");
+  if (busy) return;
   if (!entries.length) return add(e.dataTransfer.files);
   try {
     const arr = [];
@@ -606,11 +539,28 @@ window.onbeforeunload = (e) => {
 window.addEventListener("pagehide", (e) => {
   if (!e.persisted) worker?.postMessage({ type: "clean" });
 });
+const gallerySearch = gallery({
+  tr,
+  language: () => tracks.find((t) => t.hints?.language)?.hints.language,
+  current: () => cover,
+  apply: (bytes) => {
+    if (!editable()) return false;
+    setCover(bytes);
+    message();
+    render();
+    return true;
+  },
+});
+const books = ebooks({ gallery: gallerySearch });
+try {
+  tab(localStorage.getItem(tabKey) === "ebook" ? "ebook" : "audio");
+} catch {}
 language();
 updates(
   () =>
     !!(
       busy ||
+      books.dirty() ||
       coverReads ||
       tracks.length ||
       cover ||
@@ -624,15 +574,3 @@ updates(
     ),
 );
 
-gallery({
-  tr,
-  language: () => tracks.find((t) => t.hints?.language)?.hints.language,
-  current: () => cover,
-  apply: (bytes) => {
-    if (!editable()) return false;
-    setCover(bytes);
-    message();
-    render();
-    return true;
-  },
-});

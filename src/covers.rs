@@ -60,18 +60,26 @@ fn image_host(u: &url::Url) -> bool {
         && u.port().is_none()
         && (host == "covers.openlibrary.org"
             || host == "archive.org"
-            || host.ends_with(".archive.org"))
+            || host.ends_with(".archive.org")
+            || host.ends_with(".mzstatic.com")
+            || host == "cdn.litres.ru")
 }
+/// An Open Library cover as it was uploaded; "-L" copies end at 500 pixels.
 pub(crate) fn image_bytes(id: u64) -> Option<Vec<u8>> {
-    let mut url = url::Url::parse(&format!(
-        "https://covers.openlibrary.org/b/id/{id}-L.jpg?default=false"
-    ))
-    .ok()?;
+    picture(&open_library(id, ""))
+        .filter(|d| decode(d).is_some())
+        .or_else(|| picture(&open_library(id, "-L")))
+}
+fn open_library(id: u64, size: &str) -> String {
+    format!("https://covers.openlibrary.org/b/id/{id}{size}.jpg?default=false")
+}
+fn picture(address: &str) -> Option<Vec<u8>> {
+    let mut url = url::Url::parse(address).ok()?;
     for _ in 0..4 {
         if !image_host(&url) {
             return None;
         }
-        let (data, next) = request(url.as_str(), 5 * 1024 * 1024)?;
+        let (data, next) = request(url.as_str(), 8 * 1024 * 1024)?;
         if next.is_empty() {
             return data.starts_with(&[255, 216, 255]).then_some(data);
         }
@@ -90,7 +98,7 @@ fn json(url: &str) -> Option<Value> {
 fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").chars().take(140).collect()
 }
-fn code(s: &str) -> String {
+pub(crate) fn code(s: &str) -> String {
     let s = s
         .split(['-', '_'])
         .next()
@@ -211,9 +219,11 @@ impl Kind {
         }
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Edition {
     id: u64,
+    // The picture's address outside Open Library.
+    url: String,
     title: String,
     info: String,
     lang: String,
@@ -267,6 +277,7 @@ fn editions(work: &Work, entries: &[Value], prefer: &str) -> Vec<Edition> {
                 info: info.clone(),
                 lang: lang.clone(),
                 kind,
+                ..Default::default()
             })
         }
     }
@@ -287,6 +298,136 @@ fn editions(work: &Work, entries: &[Value], prefer: &str) -> Vec<Edition> {
     });
     rows.truncate(100);
     rows
+}
+fn words(s: &str) -> Vec<String> {
+    s.to_lowercase()
+        .replace('ё', "е")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+/// Whether a store's result is the book asked for: stores fill the list up
+/// with other books of the author.
+fn about(query: &str, title: &str, author: &str) -> bool {
+    let q = words(query);
+    let by = words(author);
+    let main = words(title.split(['(', '[', ':']).next().unwrap_or(""));
+    let all = words(title);
+    !q.is_empty()
+        && (q.iter().all(|w| all.contains(w) || by.contains(w))
+            || !main.is_empty()
+                && main.iter().all(|w| q.contains(w))
+                && by.iter().any(|w| q.contains(w)))
+}
+/// Books of an Apple search answer. The address in it is a thumbnail; the
+/// same picture is served at any size up to the original.
+fn apple_rows(v: &Value, query: &str, kind: Kind) -> Vec<Edition> {
+    let mut rows = vec![];
+    for r in v["results"].as_array().into_iter().flatten() {
+        let title = [&r["trackName"], &r["collectionName"]]
+            .into_iter()
+            .map(text)
+            .find(|s| !s.is_empty())
+            .unwrap_or_default();
+        let id = r["trackId"].as_u64().or(r["collectionId"].as_u64());
+        let art = r["artworkUrl100"].as_str().and_then(|a| a.rsplit_once('/'));
+        let (Some(id), Some((art, _))) = (id, art) else {
+            continue;
+        };
+        if !about(query, &title, &text(&r["artistName"])) {
+            continue;
+        }
+        let year: String = text(&r["releaseDate"]).chars().take(4).collect();
+        let what = match kind {
+            Kind::Audio => tr!("Аудиокнига", "Audiobook"),
+            _ => tr!("Электронная книга", "Ebook"),
+        };
+        rows.push(Edition {
+            id: id | 1 << 63,
+            url: format!("{art}/2000x2000bb.jpg"),
+            title,
+            info: ["Apple Books", &year, what]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
+            kind,
+            ..Default::default()
+        });
+    }
+    rows.truncate(6);
+    rows
+}
+/// Covers from Apple Books and, for Russian books, LitRes.
+fn stores(query: &str, prefer: &str) -> Vec<Edition> {
+    let country = match prefer {
+        "ger" => "de",
+        "fre" => "fr",
+        "spa" => "es",
+        "ita" => "it",
+        "por" => "br",
+        "pol" => "pl",
+        "jpn" => "jp",
+        "dut" => "nl",
+        _ => "us",
+    };
+    let apple = |media: &str, kind: Kind| {
+        for c in [country, "us"] {
+            let mut url = url::Url::parse("https://itunes.apple.com/search").unwrap();
+            url.query_pairs_mut()
+                .append_pair("term", query)
+                .append_pair("media", media)
+                .append_pair("country", c)
+                .append_pair("limit", "15");
+            let rows = json(url.as_str()).map_or(vec![], |v| apple_rows(&v, query, kind));
+            if !rows.is_empty() || country == "us" {
+                return rows;
+            }
+        }
+        vec![]
+    };
+    std::thread::scope(|s| {
+        let litres = s.spawn(|| {
+            crate::catalog::litres_covers(query, prefer == "rus")
+                .into_iter()
+                .filter(|f| about(query, &f.meta.title, &f.meta.authors.join(" ")))
+                .enumerate()
+                .map(|(i, f)| Edition {
+                    id: i as u64 | 1 << 62,
+                    url: f.cover,
+                    title: f.meta.title,
+                    info: [
+                        tr!("ЛитРес", "LitRes"),
+                        f.meta.date.get(..4).unwrap_or(""),
+                        tr!("Электронная книга", "Ebook"),
+                    ]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                    kind: Kind::Other,
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>()
+        });
+        let audio = s.spawn(|| apple("audiobook", Kind::Audio));
+        let mut rows = apple("ebook", Kind::Other);
+        rows.splice(0..0, litres.join().unwrap_or_default());
+        rows.extend(audio.join().unwrap_or_default());
+        rows
+    })
+}
+/// Store covers go first, then the wanted language; audiobook covers lead for
+/// an audiobook and close the list for an ebook.
+fn arrange(rows: &mut [Edition], prefer: &str, ebook: bool) {
+    rows.sort_by_key(|r| {
+        (
+            ebook == (r.kind == Kind::Audio),
+            r.url.is_empty(),
+            !prefer.is_empty() && r.lang != prefer,
+        )
+    });
 }
 use image::{imageops::FilterType, DynamicImage};
 fn decode(bytes: &[u8]) -> Option<DynamicImage> {
@@ -389,11 +530,13 @@ struct Editor {
     mode: Mode,
     position: f32,
     preview: Option<TextureHandle>,
+    // Ebook covers keep their own proportions; audiobook covers are square.
+    free: bool,
 }
 impl Editor {
-    fn new(bytes: Vec<u8>, info: String) -> Option<Self> {
+    fn new(bytes: Vec<u8>, info: String, free: bool) -> Option<Self> {
         let im = decode(&bytes)?;
-        let mode = if im.width() == im.height() {
+        let mode = if free || im.width() == im.height() {
             Mode::Original
         } else {
             Mode::Blur
@@ -405,6 +548,7 @@ impl Editor {
             mode,
             position: 0.5,
             preview: None,
+            free,
         })
     }
     fn output(&self) -> Option<Vec<u8>> {
@@ -420,15 +564,17 @@ impl Editor {
     }
     fn show(&mut self, ui: &mut Ui) -> bool {
         let before = (self.mode, self.position);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.mode,
-                Mode::Blur,
-                tr!("Размытый фон", "Soft background"),
-            );
-            ui.selectable_value(&mut self.mode, Mode::Crop, tr!("Обрезка", "Square crop"));
-            ui.selectable_value(&mut self.mode, Mode::Original, tr!("Оригинал", "Original"));
-        });
+        if !self.free {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(
+                    &mut self.mode,
+                    Mode::Blur,
+                    tr!("Размытый фон", "Soft background"),
+                );
+                ui.selectable_value(&mut self.mode, Mode::Crop, tr!("Обрезка", "Square crop"));
+                ui.selectable_value(&mut self.mode, Mode::Original, tr!("Оригинал", "Original"));
+            });
+        }
         if self.mode == Mode::Crop && self.im.width() != self.im.height() {
             ui.add(
                 Slider::new(&mut self.position, 0.0..=1.0)
@@ -442,7 +588,7 @@ impl Editor {
                 ui.ctx(),
             ));
         }
-        let (r, _) = ui.allocate_exact_size(
+        let (r, image) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
                 (ui.ctx().screen_rect().height() - 355.).clamp(120., 480.),
@@ -451,6 +597,12 @@ impl Editor {
         );
         ui.painter().rect_filled(r, 10., PALE);
         draw(ui.painter(), self.preview.as_ref().unwrap(), r.shrink(6.));
+        describe(
+            ui,
+            &image,
+            WidgetType::Image,
+            tr!("Предпросмотр обложки", "Cover preview"),
+        );
         let (w, h) = (self.im.width(), self.im.height());
         let s = if self.mode == Mode::Crop {
             w.min(h)
@@ -470,7 +622,7 @@ impl Editor {
     }
 }
 enum Event {
-    Books(Vec<Work>),
+    Books(Option<Vec<Work>>, Vec<Edition>),
     Rows(Vec<Edition>, bool),
     Image(u64, Option<Cover>),
     End(bool),
@@ -483,6 +635,8 @@ pub struct Search {
     books: Vec<Work>,
     work: usize,
     rows: Vec<Edition>,
+    // Covers from the stores; they answer the query, not one work.
+    extra: Vec<Edition>,
     kind: Kind,
     lang: String,
     images: Vec<Cover>,
@@ -492,8 +646,32 @@ pub struct Search {
     failed: bool,
     editor: Option<Editor>,
     local: bool,
+    free: bool,
 }
 impl Search {
+    /// Search results without the network.
+    #[cfg(test)]
+    pub fn sample(ctx: &Context) -> Self {
+        let book = |name: &str| Work {
+            name: name.into(),
+            ..Default::default()
+        };
+        Self {
+            visible: true,
+            books: vec![book("Sample"), book("Other")],
+            rows: vec![Edition {
+                id: 1,
+                title: "Sample".into(),
+                info: "2020".into(),
+                lang: String::new(),
+                kind: Kind::Audio,
+                url: Default::default(),
+            }],
+            images: vec![Cover::new(include_bytes!("../web/icon-192.png").to_vec(), ctx).unwrap()],
+            loaded: [(1, Some(0))].into(),
+            ..Default::default()
+        }
+    }
     pub fn open(&mut self, title: &str, author: &str, language: &str) {
         *self = Self {
             visible: true,
@@ -510,9 +688,14 @@ impl Search {
         *self = Self {
             visible: true,
             local: true,
-            editor: Editor::new(bytes.to_vec(), String::new()),
+            editor: Editor::new(bytes.to_vec(), String::new(), false),
             ..Default::default()
         }
+    }
+    /// Cover search for an ebook: the picture keeps its proportions.
+    pub fn open_book(&mut self, title: &str, author: &str, language: &str) {
+        self.open(title, author, language);
+        self.free = true;
     }
     fn task(
         &mut self,
@@ -542,13 +725,26 @@ impl Search {
         self.reset();
         self.books.clear();
         self.work = 0;
+        self.extra.clear();
         let query = self.query.trim().to_owned();
-        self.task(ctx, move |_, tx| tx.send(Event::Books(works(&query)?)).ok());
+        let prefer = self.prefer.clone();
+        self.task(ctx, move |_, tx| {
+            let (books, extra) = std::thread::scope(|s| {
+                let extra = s.spawn(|| stores(&query, &prefer));
+                (works(&query), extra.join().unwrap_or_default())
+            });
+            tx.send(Event::Books(books, extra)).ok()
+        });
     }
     fn load_work(&mut self, ctx: &Context) {
         self.reset();
         let work = self.books[self.work].clone();
         let prefer = self.prefer.clone();
+        let first = self.work == 0;
+        let mut all = self.extra.clone();
+        // Another work picked by hand shows only the store covers of its book.
+        all.retain(|e| first || about(&work.name, &e.title, &work.name));
+        let ebook = self.free;
         self.task(ctx, move |_, tx| {
             let data = json(&format!(
                 "https://openlibrary.org{}/editions.json?limit=50",
@@ -556,7 +752,9 @@ impl Search {
             ));
             let entries = data.as_ref().and_then(|v| v["entries"].as_array());
             let rows = editions(&work, entries.map_or(&[], Vec::as_slice), &prefer);
-            tx.send(Event::Rows(rows, entries.is_none())).ok()
+            all.extend(rows);
+            arrange(&mut all, &prefer, ebook);
+            tx.send(Event::Rows(all, entries.is_none())).ok()
         })
     }
     fn filtered(&self) -> impl Iterator<Item = &Edition> {
@@ -567,9 +765,11 @@ impl Search {
     }
     fn more(&mut self, ctx: &Context) {
         let mut ids = Vec::new();
+        let mut jobs = Vec::new();
         for e in self.filtered() {
             if !self.loaded.contains_key(&e.id) && !ids.contains(&e.id) {
-                ids.push(e.id)
+                ids.push(e.id);
+                jobs.push((e.id, e.url.clone()))
             }
             if ids.len() == 8 {
                 break;
@@ -579,11 +779,41 @@ impl Search {
             return;
         }
         self.task(ctx, move |ctx, tx| {
-            for id in ids {
-                let c = image_bytes(id).and_then(|bytes| Cover::new(bytes, ctx));
-                tx.send(Event::Image(id, c)).ok()?;
-                ctx.request_repaint()
-            }
+            let jobs = std::sync::Mutex::new(jobs.into_iter());
+            let load = |address: &str| picture(address).and_then(|b| Cover::new(b, ctx));
+            std::thread::scope(|s| {
+                for _ in 0..4 {
+                    let tx = tx.clone();
+                    let jobs = &jobs;
+                    s.spawn(move || loop {
+                        let Some((id, url)) = jobs.lock().unwrap().next() else {
+                            return;
+                        };
+                        let send = |c| {
+                            let ok = tx.send(Event::Image(id, c)).is_ok();
+                            ctx.request_repaint();
+                            ok
+                        };
+                        if !url.is_empty() {
+                            if !send(load(&url)) {
+                                return;
+                            }
+                            continue;
+                        }
+                        // The small copy comes quickly; the original, often
+                        // much larger, takes its place.
+                        let small = load(&open_library(id, "-L"));
+                        let shown = small.is_some();
+                        if shown && !send(small) {
+                            return;
+                        }
+                        let full = load(&open_library(id, ""));
+                        if (full.is_some() || !shown) && !send(full) {
+                            return;
+                        }
+                    });
+                }
+            });
             Some(())
         })
     }
@@ -594,9 +824,16 @@ impl Search {
         let mut end = false;
         for event in rx.try_iter() {
             match event {
-                Event::Books(books) => {
-                    self.books = books;
-                    work = !self.books.is_empty()
+                Event::Books(books, extra) => {
+                    self.failed = books.is_none();
+                    self.books = books.unwrap_or_default();
+                    self.extra = extra;
+                    work = !self.books.is_empty();
+                    if !work && !self.extra.is_empty() {
+                        self.rows = self.extra.clone();
+                        arrange(&mut self.rows, &self.prefer, self.free);
+                        images = true
+                    }
                 }
                 Event::Rows(rows, failed) => {
                     self.rows = rows;
@@ -647,8 +884,8 @@ impl Search {
     fn gallery(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         ui.label(tr!(
-            "Open Library получит текст поиска. Обложки могут загружаться из Internet Archive.",
-            "Open Library receives your search text. Images may load from Internet Archive."
+            "Текст поиска получат Open Library и Apple Books, для русских книг ещё ЛитРес. Обложки могут загружаться из Internet Archive.",
+            "Open Library and Apple Books receive your search text, for Russian books also LitRes. Images may load from Internet Archive."
         ));
         ui.horizontal(|ui| {
             let field = ui.add(
@@ -658,6 +895,7 @@ impl Search {
                     .margin(Margin::same(9))
                     .hint_text(tr!("Название и автор", "Title and author")),
             );
+            name(&field, tr!("Название и автор", "Title and author"));
             if field.changed() {
                 self.reset();
                 self.books.clear()
@@ -673,12 +911,13 @@ impl Search {
         });
         if self.books.len() > 1 {
             let old = self.work;
-            ComboBox::from_id_salt("work")
+            let combo = ComboBox::from_id_salt("work")
                 .width(ui.available_width())
                 .truncate()
                 .show_index(ui, &mut self.work, self.books.len(), |i| {
                     &self.books[i].name
                 });
+            name_choice(&combo, tr!("Книга", "Book"), &self.books[self.work].name);
             if old != self.work {
                 self.load_work(&ctx)
             }
@@ -689,7 +928,7 @@ impl Search {
                 for k in [Kind::All, Kind::Audio, Kind::Print] {
                     ui.selectable_value(&mut self.kind, k, k.label());
                 }
-                ComboBox::from_id_salt("book-lang")
+                let combo = ComboBox::from_id_salt("book-lang")
                     .selected_text(language_name(&self.lang))
                     .show_ui(ui, |ui| {
                         let mut langs = std::collections::BTreeSet::from([String::new()]);
@@ -698,6 +937,11 @@ impl Search {
                             ui.selectable_value(&mut self.lang, c.clone(), language_name(&c));
                         }
                     });
+                name_choice(
+                    &combo.response,
+                    tr!("Язык издания", "Edition language"),
+                    language_name(&self.lang),
+                );
             });
             if old != (self.kind, self.lang.clone()) {
                 self.rx = None;
@@ -705,7 +949,7 @@ impl Search {
             }
         }
         if self.rx.is_some() {
-            ui.spinner();
+            name(&ui.spinner(), tr!("Загрузка обложек", "Loading covers"));
         }
         if self.failed {
             ui.label(tr!(
@@ -757,6 +1001,15 @@ impl Search {
                                 );
                                 col.painter().rect_filled(r, 10., PALE);
                                 draw(col.painter(), &c.preview, r.shrink(6.));
+                                let label = format!(
+                                    "{}: {}, {}, {} × {}",
+                                    tr!("Просмотр обложки", "Preview cover"),
+                                    list[0].title,
+                                    list[0].info,
+                                    c.w,
+                                    c.h
+                                );
+                                describe(col, &response, WidgetType::Button, &label);
                                 col.add(
                                     Label::new(RichText::new(&list[0].title).strong()).truncate(),
                                 )
@@ -764,6 +1017,7 @@ impl Search {
                                 col.label(&list[0].info);
                                 col.small(format!("{} × {}", c.w, c.h));
                                 let button = btn(col, tr!("Просмотр", "Preview"), false);
+                                name(&button, &label);
                                 if response.on_hover_cursor(CursorIcon::PointingHand).clicked()
                                     || button.clicked()
                                 {
@@ -773,6 +1027,7 @@ impl Search {
                                             .map(|r| format!("{} · {}", r.title, r.info))
                                             .collect::<Vec<_>>()
                                             .join("\n"),
+                                        self.free,
                                     )
                                 }
                             }
@@ -815,7 +1070,9 @@ impl Search {
                     };
                     ui.label(RichText::new(title).font(serif(26.)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        close = ui.button("×").clicked();
+                        let button = ui.button("×");
+                        name(&button, tr!("Закрыть", "Close"));
+                        close = button.clicked();
                         if self.editor.is_some() && !self.local {
                             back = ui.button(tr!("Назад", "Back")).clicked();
                         }
@@ -866,6 +1123,77 @@ mod tests {
         }
     }
     #[test]
+    fn store_covers() {
+        let q = "Edgedancer Brandon Sanderson";
+        assert!(about(
+            q,
+            "Edgedancer (Stormlight Archive)",
+            "Brandon Sanderson"
+        ));
+        assert!(about(
+            "Tress",
+            "Tress of the Emerald Sea",
+            "Brandon Sanderson"
+        ));
+        assert!(!about(q, "The Way of Kings", "Brandon Sanderson"));
+        assert!(!about(q, "Edgedancer", "Somebody Else"));
+        assert!(about(
+            "Чёрный лес Анна Петрова",
+            "Черный лес",
+            "Анна Петрова"
+        ));
+        let art = "https://is1-ssl.mzstatic.com/image/thumb/P/v4/a/c.jpg/100x100bb.jpg";
+        let v = serde_json::json!({"results": [
+            {"trackId": 7, "trackName": "Edgedancer", "artistName": "Brandon Sanderson",
+             "artworkUrl100": art, "releaseDate": "2017-10-17T07:00:00Z"},
+            {"trackId": 8, "trackName": "Elantris", "artistName": "Brandon Sanderson",
+             "artworkUrl100": art},
+            {"trackId": 9, "trackName": "Edgedancer", "artistName": "Brandon Sanderson"},
+        ]});
+        let mut rows = apple_rows(&v, q, Kind::Audio);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].url,
+            "https://is1-ssl.mzstatic.com/image/thumb/P/v4/a/c.jpg/2000x2000bb.jpg"
+        );
+        assert!(image_host(&url::Url::parse(&rows[0].url).unwrap()));
+        assert!(!image_host(
+            &url::Url::parse("https://mzstatic.com.evil.com/a").unwrap()
+        ));
+        // Audiobook covers close the list for an ebook and lead otherwise.
+        rows.push(Edition {
+            id: 1,
+            ..Default::default()
+        });
+        arrange(&mut rows, "", true);
+        assert_eq!(rows[0].id, 1);
+        arrange(&mut rows, "", false);
+        assert_eq!(rows[1].id, 1);
+    }
+    #[test]
+    #[ignore = "live public catalogs"]
+    fn live_sizes() {
+        for (q, lang) in [
+            ("Edgedancer Brandon Sanderson", "eng"),
+            ("Слова сияния Брендон Сандерсон", "rus"),
+        ] {
+            let rows = stores(q, lang);
+            assert!(!rows.is_empty());
+            for r in rows {
+                let im = picture(&r.url).and_then(|b| decode(&b));
+                println!(
+                    "{} | {} | {:?}",
+                    r.title,
+                    r.info,
+                    im.map(|i| (i.width(), i.height()))
+                );
+            }
+        }
+        let im = decode(&image_bytes(14658530).unwrap()).unwrap();
+        println!("Open Library {} x {}", im.width(), im.height());
+        assert!(im.height() > 1000);
+    }
+    #[test]
     fn output_modes() {
         let mut im = image::RgbImage::new(64, 128);
         for (_, y, p) in im.enumerate_pixels_mut() {
@@ -881,7 +1209,7 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
             .encode_image(&im)
             .unwrap();
-        let mut ed = Editor::new(jpeg.clone(), String::new()).unwrap();
+        let mut ed = Editor::new(jpeg.clone(), String::new(), false).unwrap();
         assert_eq!(decode(&ed.output().unwrap()).unwrap().width(), 128);
         ed.mode = Mode::Original;
         assert_eq!(ed.output().unwrap(), jpeg);
@@ -897,7 +1225,7 @@ mod tests {
             Cover::new(jpeg, &ctx).unwrap()
         };
         let small = make(64);
-        let mut editor = Editor::new(small.bytes.clone(), String::new()).unwrap();
+        let mut editor = Editor::new(small.bytes.clone(), String::new(), false).unwrap();
         editor.mode = Mode::Crop;
         editor.position = 0.25;
         let (tx, rx) = mpsc::channel();

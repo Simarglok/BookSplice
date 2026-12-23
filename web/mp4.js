@@ -51,6 +51,19 @@ async function movie(file) {
   }
   throw Error("MP4");
 }
+// Sample entry types of encrypted audio: Apple FairPlay, Audible AAX and
+// Common Encryption. Decoders read them as plain AAC.
+const PROTECTED = ["drms", "aavd", "enca"];
+export async function protectedAudio(file) {
+  const m = await movie(file),
+    stsd = four("stsd");
+  for (let i = 4; i + 24 <= m.length; i++)
+    if (stsd.every((c, k) => m[i + k] === c)) {
+      const t = String.fromCharCode(...m.subarray(i + 16, i + 20));
+      if (PROTECTED.includes(t)) return true;
+    }
+  return false;
+}
 const get = (a, i) => reader(a).getUint32(i);
 const scale = (a) => get(a, a[8] ? 28 : 20);
 export async function inspect(file) {

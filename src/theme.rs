@@ -114,19 +114,67 @@ pub fn btn(ui: &mut Ui, s: &str, primary: bool) -> Response {
     ui.add(action(s, primary))
         .on_hover_cursor(CursorIcon::PointingHand)
 }
+/// A row of small buttons that wraps in a narrow card; a wider row would
+/// widen the fields below it past the card.
+pub fn chips<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        let s = ui.spacing_mut();
+        s.item_spacing = vec2(6., 6.);
+        s.button_padding = vec2(10., 3.);
+        s.interact_size.y = 23.;
+        ui.horizontal_wrapped(add).inner
+    })
+    .inner
+}
 pub fn label(ui: &mut Ui, s: &str) {
     ui.add(Label::new(RichText::new(s).size(13.).color(MUTED)).truncate())
         .on_hover_text(s);
 }
-pub fn field(ui: &mut Ui, title: &str, value: &mut String, hint: &str) {
-    ui.label(RichText::new(title).size(14.));
+/// Name a widget for screen readers when its visible text is a symbol,
+/// a hint or nothing at all.
+pub fn name(r: &Response, text: &str) {
+    r.ctx.accesskit_node_builder(r.id, |node| {
+        // A label widget would win over the name given here.
+        node.clear_labelled_by();
+        node.set_label(text)
+    });
+}
+/// egui does not report the selected item of a combo box.
+pub fn name_choice(r: &Response, text: &str, value: &str) {
+    name(r, text);
+    r.ctx
+        .accesskit_node_builder(r.id, |node| node.set_value(value));
+}
+/// Role and name of a widget that is painted by hand.
+pub fn describe(ui: &Ui, r: &Response, kind: WidgetType, text: &str) {
+    r.widget_info(|| WidgetInfo::labeled(kind, ui.is_enabled(), text));
+}
+/// One of a group, like a catalog result: the reader also says if it is on.
+pub fn name_option(ui: &Ui, r: &Response, text: &str, on: bool) {
+    r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), on, text));
+}
+pub fn name_tab(ui: &Ui, r: &Response, text: &str, on: bool) {
+    describe(ui, r, WidgetType::Button, text);
+    r.ctx.accesskit_node_builder(r.id, |node| {
+        node.set_role(accesskit::Role::Tab);
+        node.set_selected(on);
+    });
+}
+/// Painted text is invisible to screen readers without a node of its own.
+pub fn readable(ui: &Ui, rect: Rect, text: &str) {
+    let r = ui.interact(rect, ui.id().with(("readable", text)), Sense::hover());
+    describe(ui, &r, WidgetType::Label, text);
+}
+pub fn field(ui: &mut Ui, title: &str, value: &mut String, hint: &str) -> Response {
+    let label = ui.label(RichText::new(title).size(14.));
     ui.add(
         TextEdit::singleline(value)
             .desired_width(f32::INFINITY)
             .hint_text(hint)
             .margin(Margin::symmetric(11, 9))
             .font(FontId::proportional(15.)),
-    );
+    )
+    .labelled_by(label.id)
 }
 pub fn texture(ctx: &Context, name: &str, bytes: &[u8]) -> TextureHandle {
     let im = image::load_from_memory(bytes)

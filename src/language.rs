@@ -60,12 +60,26 @@ pub fn current() -> Language {
         _ => Language::System,
     }
 }
+#[cfg(test)]
+thread_local! {
+    /// Lets one test switch languages without touching parallel tests.
+    pub static TEST_RU: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
 pub fn ru() -> bool {
+    #[cfg(test)]
+    if let Some(ru) = TEST_RU.get() {
+        return ru;
+    }
     match current() {
         Language::English => false,
         Language::Russian => true,
         Language::System => *SYSTEM_RU.get_or_init(system_ru),
     }
+}
+/// Sets the language for this run only, without saving it (screenshots).
+#[cfg(test)]
+pub fn force(value: Language) {
+    MODE.store(value as u8, Ordering::Relaxed);
 }
 fn decode(s: &str) -> Language {
     match s.trim() {

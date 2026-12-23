@@ -4,15 +4,19 @@
 
 BookSplice turns a folder of audio tracks into a single chaptered M4B audiobook. Drop files or a folder into the window, check the order, title, author, narrator and cover, then choose **Create M4B**. Conversion runs locally. The original files stay in place.
 
+The **Ebooks** tab edits EPUB books: details, cover, series and table of contents. It also converts FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT, CBZ and KEPUB to EPUB, one book or a whole folder.
+
 ![BookSplice in English](docs/english.png)
 
-Agents such as Claude Code and Codex can process a whole audiobook library through the built-in [MCP server](MCP.md): `BookSplice --mcp`.
+Agents such as Claude Code and Codex can process a whole audiobook or ebook library through the built-in [MCP server](MCP.md): `BookSplice --mcp`.
 
 - BookSplice probes the audio inside each file. Common inputs include MP3, M4A, M4B, FLAC, WAV and Ogg Opus.
 - Compatible AAC tracks can be joined without re-encoding. The status bar shows the chosen mode before export. Other inputs are encoded to AAC with lossy compression.
 - Existing chapters are kept. Files without chapters get a chapter at their start. The app does not detect silence or remove spoken content.
 - Explicit author and narrator credits take priority. Other tags vary by publisher, so review the suggested names before exporting. The output stores the author in artist and album artist, and the narrator in composer.
 - After writing the file, BookSplice checks the duration, chapters and credits and decodes the result. The macOS bundle also runs a native AVFoundation check. These checks cannot establish whether a recording contains the entire book.
+- **Find details** looks an ebook up in Open Library, Audible or Wikidata, and Russian books in FantLab and LitRes. You choose which fields to take. Books with DRM are not opened.
+- A saved EPUB is read back and checked. The desktop app can replace the opened file; the old version goes to the Trash.
 - The desktop app shows its version next to the name and checks GitHub Releases at start. When a newer release is out, **Update to …** downloads it, checks it against the release SHA-256 list, replaces the app and restarts it. Nothing is downloaded until you choose to update. `BookSplice --update` does the same from a terminal.
 - The interface follows the system language by default. Russian systems use Russian, all others use English. The language selector remembers your choice. Book metadata stays in its original language.
 
@@ -106,11 +110,11 @@ Run `node scripts/runtime/bundle.cjs dist/BookSplice-Windows` to add the runtime
 
 Для больших книг используйте обычное окно браузера и оставьте запас места для временного файла. Веб-версия работает с моно и стерео. Для перекодирования браузеру нужна поддержка AAC в WebCodecs. Полная проверка звука через AVFoundation доступна в приложении для Mac.
 
-BookSplice собирает одну аудиокнигу M4B из папки или отдельных записей. В [релизах](https://github.com/Simarglok/BookSplice/releases) выберите архив для macOS на Apple Silicon или Windows x64. Распакуйте его целиком. На Mac перенесите приложение в «Программы». В Windows оставьте вспомогательные файлы рядом с BookSplice.exe.
+BookSplice собирает одну аудиокнигу M4B из папки или отдельных записей. На вкладке «Электронные книги» он правит EPUB (данные, обложку, серию и оглавление) и конвертирует в EPUB книги FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT, CBZ и KEPUB. «Найти данные» ищет книгу в Open Library, Audible или Wikidata, а русские книги ещё на FantLab и ЛитРес. Книги с DRM не открываются. В [релизах](https://github.com/Simarglok/BookSplice/releases) выберите архив для macOS на Apple Silicon или Windows x64. Распакуйте его целиком. На Mac перенесите приложение в «Программы». В Windows оставьте вспомогательные файлы рядом с BookSplice.exe.
 
 ![Окно BookSplice](docs/russian.png)
 
-Агенты вроде Claude Code и Codex могут оформить целую библиотеку аудиокниг через встроенный [MCP-сервер](MCP.md): `BookSplice --mcp`.
+Агенты вроде Claude Code и Codex могут оформить целую библиотеку аудиокниг или электронных книг через встроенный [MCP-сервер](MCP.md): `BookSplice --mcp`.
 
 
 Версия приложения показана рядом с названием. При запуске BookSplice проверяет релизы на GitHub; если вышла новая версия, кнопка «Обновить до …» скачивает её, сверяет с контрольными суммами релиза, заменяет приложение и перезапускает его. Без нажатия ничего не скачивается. Из терминала: `BookSplice --update`.
@@ -126,7 +130,7 @@ BookSplice учитывает явные теги автора и чтеца. П
 3. Проверьте название, автора, чтеца и порядок частей. Нумерация дисков и треков используется при наличии номера трека у всех файлов в добавляемой группе. В остальных случаях действует естественная сортировка по пути. Новые группы добавляются в конец. Стрелки меняют порядок, крестик убирает файл из списка. Щёлкните по обложке для замены или перетащите JPEG либо PNG.
 4. Нажмите «Создать M4B…» и выберите новое имя и папку. После проверки можно показать результат в Finder или Проводнике. Для следующей книги нажмите «Новая книга».
 
-Программа сохраняет один M4B за операцию. Существующие файлы не заменяются. Никаких изменений в iCloud, Calibre или архивах за пределами выбранного места сохранения программа не инициирует. Чтение облачных источников может вызвать их загрузку.
+Программа сохраняет один M4B за операцию. Существующие аудиофайлы не заменяются. Открытую электронную книгу можно заменить, тогда прежняя версия попадёт в Корзину. Никаких изменений в iCloud, Calibre или архивах за пределами выбранного места сохранения программа не инициирует. Чтение облачных источников может вызвать их загрузку.
 
 ## Особенности
 

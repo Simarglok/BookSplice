@@ -204,7 +204,8 @@ input::placeholder {
   color: #87948f;
 }
 /* The cover box takes the image's proportions; square until one is set. */
-#cover {
+#cover,
+#ebookCover {
   --cover-height: clamp(160px, 26vh, 240px);
   position: relative;
   aspect-ratio: var(--cover-ratio, 1);
@@ -217,18 +218,21 @@ input::placeholder {
   border-color: transparent;
   color: #426c63;
 }
-#coverText {
+#coverText,
+#ebookCoverText {
   display: flex;
   align-items: center;
   flex-direction: column;
   gap: 9px;
 }
-#cover svg {
+#cover svg,
+#ebookCover svg {
   width: 32px;
   height: 32px;
   stroke-width: 1.3;
 }
-#preview {
+#preview,
+#ebookPreview {
   inset: 0;
   width: 100%;
   height: 100%;
@@ -267,6 +271,7 @@ h2 {
   padding: 3px 8px;
 }
 #drop,
+#ebookDrop,
 #busy {
   flex: auto;
   display: flex;
@@ -436,6 +441,12 @@ progress {
     flex-direction: column;
     margin: 20px 0 14px;
   }
+  /* The parts come later in the markup but sit on top. Leave main out until
+     the parser reaches the dialogs after it, or the fields jump down.
+     :last-child would not do: Chromium ignores it during parsing. */
+  main:not(:has(~ dialog)) {
+    display: none;
+  }
   .workspace {
     display: flex;
     flex-direction: column-reverse;
@@ -464,7 +475,8 @@ progress {
     grid-template-columns: 30% 1fr;
     gap: 10px 13px;
   }
-  #cover {
+  #cover,
+  #ebookCover {
     grid-row: 1/4;
     width: 100%;
     align-self: start;
@@ -545,7 +557,8 @@ progress {
   .workspace section {
     padding: 18px;
   }
-  #cover {
+  #cover,
+  #ebookCover {
     --cover-height: 150px;
   }
 }
@@ -566,8 +579,10 @@ progress {
     flex: none;
     font-size: 20px;
   }
+  /* The label's border is part of the 44 px target. */
   .lang select {
-    height: 42px;
+    height: 44px;
+    margin-block: -1px;
   }
   li {
     padding-block: 8px;
@@ -577,7 +592,8 @@ progress {
   }
 }
 @media (max-width: 740px) {
-  #coverText {
+  #coverText,
+  #ebookCoverText {
     overflow-wrap: anywhere;
   }
   .summary {
@@ -1151,5 +1167,373 @@ footer {
 @media (max-width: 420px) {
   #asinBox {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Audiobooks and Ebooks tabs */
+.tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: 14px;
+  padding: 3px;
+  background: #eef2ee;
+  border-radius: 11px;
+}
+.tabs button {
+  border: 0;
+  background: none;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  color: #456560;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.tabs button[aria-selected="true"] {
+  background: #fff;
+  color: #12393a;
+  box-shadow: 0 1px 3px #12393a22;
+}
+@media (max-width: 800px) {
+  .bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 10px 0;
+    row-gap: 8px;
+  }
+  .tabs {
+    order: 10;
+    width: 100%;
+    margin: 0;
+  }
+  .tabs button {
+    flex: 1;
+    min-height: 40px;
+  }
+}
+/* Ebooks */
+#ebookView .coverActions {
+  display: flex;
+  justify-content: center;
+}
+#ebookView .coverActions button {
+  margin: 0;
+  font-size: 13px;
+  min-height: 32px;
+  padding: 4px;
+}
+textarea {
+  width: 100%;
+  min-width: 0;
+  background: #fdfdfc;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 15px;
+  border: 1px solid #d7dedb;
+  border-radius: 9px;
+  resize: vertical;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 5.5em;
+  gap: 10px;
+}
+#eMore .pair {
+  grid-template-columns: 1fr 1fr;
+}
+#eMore {
+  display: grid;
+  gap: 15px;
+}
+#eMore summary,
+#ebookToc summary {
+  cursor: pointer;
+  color: #456560;
+  font-weight: 540;
+  font-size: 14px;
+}
+#ebookBook {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+#ebookBook .row {
+  min-height: 34px;
+}
+#ebookBook .row button {
+  padding: 0 9px;
+  min-height: 34px;
+}
+#ebookName {
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+#ebookInfo {
+  display: grid;
+  gap: 14px;
+}
+#ebookFacts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 7px 16px;
+  font-size: 14px;
+}
+#ebookFacts dt {
+  color: var(--muted);
+}
+#ebookWarnings p {
+  margin: 0 0 6px;
+  color: #924000;
+}
+#ebookToc p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+#ebookToc button {
+  margin-top: 10px;
+  padding: 0 12px;
+  min-height: 34px;
+  font-size: 14px;
+}
+#ebookToc input {
+  padding: 7px 10px;
+}
+#ebookToc ol {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+  max-height: 46vh;
+  overflow: auto;
+  font-size: 14px;
+  display: block;
+}
+#ebookToc li {
+  display: block;
+  padding: 3px;
+  border: 0;
+}
+#ebookCatalog {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+#ebookCatalog h3,
+#ebookCatalog h4 {
+  margin: 0;
+  font-family: inherit;
+  font-weight: 650;
+  font-size: 16px;
+}
+#ebookCatalog h4 {
+  font-size: 14px;
+  margin-top: 6px;
+}
+#ebookCatalog .row button {
+  min-height: 34px;
+}
+#ebookFindState {
+  margin: 0;
+  color: var(--muted);
+}
+#ebookFindState:empty {
+  display: none;
+}
+#ebookFindAgain {
+  justify-self: start;
+}
+#ebookFound {
+  display: grid;
+  gap: 6px;
+  max-height: 34vh;
+  overflow: auto;
+}
+#ebookFound button {
+  display: grid;
+  justify-items: start;
+  justify-content: stretch;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  gap: 2px;
+  text-align: left;
+  margin: 0;
+  padding: 9px 12px;
+  min-height: 0;
+  border: 1px solid #dce3de;
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 400;
+}
+#ebookFound button[aria-pressed="true"] {
+  background: #eaf0eb;
+  border-color: #006b60;
+}
+#ebookFound b {
+  font-size: 14.5px;
+}
+#ebookFound span {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#ebookTake {
+  display: grid;
+  gap: 8px;
+}
+#ebookTakeList {
+  display: grid;
+  gap: 4px;
+  max-height: 32vh;
+  overflow: auto;
+}
+#ebookTakeList label {
+  display: grid;
+  grid-template-columns: auto 9em 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+#ebookTakeList input {
+  appearance: auto;
+  -webkit-appearance: checkbox;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+#ebookBatch {
+  display: grid;
+  gap: 8px;
+}
+#ebookBatch progress {
+  width: 100%;
+}
+#ebookBatchList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 46vh;
+  overflow: auto;
+  font-size: 14px;
+}
+#ebookBatchList li {
+  display: block;
+  padding: 3px 0;
+}
+#ebookBatchList li.fail {
+  color: #a33727;
+}
+#ebookBatchList small {
+  display: block;
+  color: #924000;
+  padding-left: 16px;
+}
+#ebookTakeList label.cover span:last-child {
+  white-space: normal;
+}
+#ebookTakeList label img {
+  height: 56px;
+  width: auto;
+  border-radius: 4px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+#ebookTakeList label span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+#ebookTake .row {
+  gap: 14px;
+}
+#ebookNotice {
+  margin-top: 14px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: #eef5f1;
+  color: #1f4d45;
+}
+#ebookNotice.warn {
+  background: #fff4e8;
+  color: #8a3d00;
+}
+#ebookNotice.ok {
+  background: #e5f6ed;
+  color: #006447;
+}
+#ebookChanges {
+  color: var(--muted);
+  margin-left: 6px;
+}
+@media (max-width: 740px) {
+  #ebookDetails {
+    display: flex;
+  }
+  #ebookCover {
+    grid-row: auto;
+    width: min(60%, calc(var(--cover-height) * var(--cover-ratio, 1)));
+    align-self: center;
+  }  #ebookDetails label {
+    grid-column: auto;
+  }
+}
+#ebookView .summary {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+#ebookView .summary > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+/* Phones cannot pick a folder; ebook.js hides the button too, but later. */
+@media (pointer: coarse) {
+  #ebookFolder {
+    display: none;
+  }
+}
+/* 44 px touch targets. Last, so they win over the compact sizes above. */
+@media (max-width: 740px), (pointer: coarse) {
+  button,
+  input:not([type="checkbox"]),
+  dialog select,
+  .tabs button,
+  #updateApp,
+  #coverActions button,
+  #ebookView .coverActions button,
+  #ebookBook .row button,
+  #ebookToc button,
+  #ebookFound button,
+  #ebookTakeList label,
+  #about > summary,
+  #requestSettings > summary {
+    min-height: 44px;
+  }
+  footer a,
+  #asinBox > a,
+  #ebookLink {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* Taller targets reach into the gaps around them, so the spacing stays. */
+  #coverActions,
+  #ebookView .coverActions {
+    margin-block: -6px;
+  }
+  .titles summary,
+  #eMore summary,
+  #ebookToc summary {
+    padding-block: 13px;
+    margin-block: -7px;
   }
 }

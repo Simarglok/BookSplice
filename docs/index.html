@@ -1,5 +1,5 @@
 <!doctype html>
-<html data-build="03292e4070fcf549" lang="en">
+<html data-build="16af9b3bad7fed71" lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,12 +10,13 @@
     />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob: https://api.audnex.us https://musicbrainz.org https://openlibrary.org https://covers.openlibrary.org https://archive.org https://*.archive.org; object-src 'none'; base-uri 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' blob: https://api.audnex.us https://musicbrainz.org https://openlibrary.org https://api.fantlab.ru https://www.wikidata.org https://covers.openlibrary.org https://archive.org https://*.archive.org https://itunes.apple.com https://*.mzstatic.com; object-src 'none'; base-uri 'none'"
     />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icon.png" />
     <link rel="icon" href="icon.png" />
     <link rel="stylesheet" href="app.css" />
+    <script src="text.js"></script>
     <title>BookSplice</title>
   </head>
   <body>
@@ -57,6 +58,10 @@
         <img src="icon.png" width="35" height="35" alt="" /><strong
           >BookSplice</strong
         >
+        <nav class="tabs" role="tablist" aria-label="BookSplice">
+          <button id="tabAudio" role="tab" aria-selected="true" aria-controls="audioView" data-t="tabAudio"></button
+          ><button id="tabEbook" role="tab" aria-selected="false" aria-controls="ebookView" data-t="tabEbook"></button>
+        </nav>
         <div class="spacer"></div>
         <button id="reset" class="link">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -72,6 +77,7 @@
       </div>
     </header>
     <main class="wrap">
+      <div id="audioView" role="tabpanel" aria-labelledby="tabAudio">
       <div class="heading">
         <h1 data-t="heading"></h1>
         <span class="private"
@@ -220,7 +226,7 @@
       </div>
       <div id="notice" hidden role="status"></div>
       <section class="row summary">
-        <div><b id="duration">0:00:00</b><span id="mode"></span></div>
+        <div><b id="duration">0:00:00</b><span id="mode" data-t="automatic"></span></div>
         <div class="spacer"></div>
         <a class="primary" id="download" hidden
           ><svg><use href="#arrow" /></svg><span data-t="download"></span
@@ -229,10 +235,163 @@
           <svg><use href="#arrow" /></svg><span data-t="create"></span>
         </button>
       </section>
+      </div>
+      <div id="ebookView" role="tabpanel" aria-labelledby="tabEbook" hidden>
+        <div class="heading">
+          <h1 data-t="ebookHeading"></h1>
+          <span class="private"
+            ><svg><use href="#lock" /></svg><span data-t="private"></span
+          ></span>
+        </div>
+        <div class="workspace">
+          <section class="details" id="ebookDetails">
+            <button id="ebookCover" class="cover">
+              <img hidden id="ebookPreview" alt="" /><span id="ebookCoverText"
+                ><svg><use href="#image" /></svg><span data-t="cover"></span
+              ></span>
+            </button>
+            <div class="coverActions">
+              <button class="link" id="ebookFindCover" data-t="findCover"></button>
+            </div>
+            <label
+              ><span data-t="title"></span
+              ><input id="eTitle" autocomplete="off" maxlength="500" data-ph="titleHint"
+            /></label>
+            <label
+              ><span data-t="authors"></span
+              ><input id="eAuthors" autocomplete="off" maxlength="800" data-ph="authorsHint"
+            /></label>
+            <div class="pair">
+              <label
+                ><span data-t="series"></span
+                ><input id="eSeries" autocomplete="off" maxlength="300"
+              /></label>
+              <label class="number"
+                ><span data-t="seriesIndex"></span
+                ><input id="eSeriesIndex" autocomplete="off" maxlength="8" inputmode="decimal"
+              /></label>
+            </div>
+            <details id="eMore">
+              <summary data-t="moreFields"></summary>
+              <label
+                ><span data-t="language"></span
+                ><input id="eLanguage" autocomplete="off" maxlength="35" placeholder="en, ru, de…"
+              /></label>
+              <label
+                ><span data-t="publisher"></span
+                ><input id="ePublisher" autocomplete="off" maxlength="300"
+              /></label>
+              <div class="pair">
+                <label
+                  ><span data-t="published"></span
+                  ><input id="eDate" autocomplete="off" maxlength="35" placeholder="2014-03-04"
+                /></label>
+                <label
+                  ><span>ISBN</span
+                  ><input id="eIsbn" autocomplete="off" maxlength="20" inputmode="numeric"
+                /></label>
+              </div>
+              <label
+                ><span data-t="subjects"></span
+                ><input id="eSubjects" autocomplete="off" maxlength="800" data-ph="subjectsHint"
+              /></label>
+              <label
+                ><span data-t="description"></span
+                ><textarea id="eDescription" rows="5" maxlength="20000"></textarea
+              ></label>
+            </details>
+          </section>
+          <section id="ebookBook">
+            <div class="row">
+              <h2 data-t="ebookBook"></h2>
+              <span id="ebookName" class="file"></span>
+              <div class="spacer"></div>
+              <button id="ebookFind" hidden data-t="catalogFind"></button>
+              <button id="ebookOpen" hidden>
+                <svg><use href="#plus" /></svg><span data-t="ebookOther"></span>
+              </button>
+            </div>
+            <div id="ebookDrop" class="drop">
+              <svg class="art" viewBox="0 0 240 137" aria-hidden="true">
+                <ellipse cx="120" cy="122" rx="108" ry="6" fill="#dce6df" />
+                <g stroke="#193f42" stroke-width="2.5" stroke-linejoin="round">
+                  <rect x="40" y="43" width="23" height="78" rx="4" fill="#e2af69" />
+                  <path d="M40 53h23m-23 57h23M51 68v23" />
+                  <rect x="63" y="19" width="29" height="102" rx="4" fill="#27786c" />
+                  <path d="M63 29h29m-29 80h29" />
+                  <path d="M73 42h9v40h-9z" fill="#f7f3de" />
+                  <rect x="122" y="22" width="78" height="100" rx="9" fill="#103f40" />
+                  <rect x="130" y="31" width="62" height="78" rx="3" fill="#fbf6e6" />
+                  <path stroke="#7aa595" stroke-linecap="round" d="M139 46h44m-44 10h44m-44 10h36m-36 10h44m-44 10h28" />
+                  <path stroke="#cf704a" stroke-linecap="round" d="M110 26l-6-9m-2 21-11-5" />
+                </g>
+              </svg>
+              <h3 data-t="ebookDrop"></h3>
+              <p data-t="ebookHint"></p>
+              <div class="actions">
+                <button id="ebookChoose" class="primary">
+                  <svg><use href="#plus" /></svg><span data-t="ebookChoose"></span>
+                </button>
+                <button id="ebookFolder" data-t="ebookFolder"></button>
+              </div>
+              <small>EPUB</small>
+            </div>
+            <div id="ebookInfo" hidden>
+              <dl id="ebookFacts"></dl>
+              <div id="ebookWarnings"></div>
+              <details id="ebookToc">
+                <summary></summary>
+                <p></p>
+                <button id="ebookTocFile" hidden data-t="tocFile"></button>
+                <button id="ebookTocAuto" hidden data-t="tocAuto"></button>
+                <ol></ol>
+              </details>
+            </div>
+            <div id="ebookBatch" hidden>
+              <h3 data-t="batchTitle"></h3>
+              <p id="ebookBatchState" role="status"></p>
+              <progress id="ebookBatchBar" max="1" value="0"></progress>
+              <ul id="ebookBatchList"></ul>
+              <div class="row">
+                <button class="primary" id="ebookBatchSave" data-t="batchSave"></button>
+                <button id="ebookBatchStop" data-t="batchStop"></button>
+                <button id="ebookBatchClose" data-t="catalogClose"></button>
+              </div>
+            </div>
+            <div id="ebookCatalog" hidden>
+              <div class="row">
+                <h3 data-t="catalogTitle"></h3>
+                <div class="spacer"></div>
+                <button id="ebookFindClose" data-t="catalogClose"></button>
+              </div>
+              <p id="ebookFindState" role="status"></p>
+              <button id="ebookFindAgain" hidden data-t="catalogAgain"></button>
+              <div id="ebookFound"></div>
+              <div id="ebookTake" hidden>
+                <h4 data-t="catalogTake"></h4>
+                <div id="ebookTakeList"></div>
+                <div class="row">
+                  <button class="primary" id="ebookApply" data-t="catalogApply"></button>
+                  <a id="ebookLink" target="_blank" rel="noopener" data-t="catalogPage"></a>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div id="ebookNotice" hidden role="status"></div>
+        <section class="row summary">
+          <div><b id="ebookState" data-t="ebookNone"></b><span id="ebookChanges"></span></div>
+          <div class="spacer"></div>
+          <button id="ebookUndo" hidden data-t="ebookUndo"></button>
+          <button class="primary" id="ebookSave" disabled>
+            <svg><use href="#arrow" /></svg><span data-t="ebookSave"></span>
+          </button>
+        </section>
+      </div>
       <footer>
-        <span>BookSplice 0.4.0 · Web 30</span
+        <span>BookSplice 0.5.0 · Web 51</span
         ><a
-          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.4.0"
+          href="https://github.com/Simarglok/BookSplice/releases/tag/v0.5.0"
           data-t="native"
           target="_blank"
           rel="noopener"
@@ -243,7 +402,7 @@
       <input
         type="file"
         id="files"
-        accept="audio/mpeg,audio/aac,audio/x-m4a,audio/flac,audio/wav,audio/ogg,.mp3,.m4a,.m4b,.aac,.flac,.wav,.ogg,.oga,.opus,.aif,.aiff,.caf"
+        accept="audio/mpeg,audio/aac,audio/x-m4a,audio/flac,audio/wav,audio/ogg,.mp3,.m4a,.m4b,.aac,.flac,.wav,.ogg,.oga,.opus,.aif,.aiff,.caf,.m4p,.aax,.aaxc"
         multiple
         hidden
       /><input
@@ -255,6 +414,23 @@
       /><input
         type="file"
         id="imageFile"
+        accept="image/jpeg,image/png"
+        hidden
+      /><input
+        type="file"
+        id="ebookFile"
+        accept=".epub,.kepub,.fb2,.fb3,.zip,.mobi,.azw3,.azw,.prc,.kfx,.docx,.odt,.rtf,.txt,.cbz,application/epub+zip"
+        multiple
+        hidden
+      /><input
+        type="file"
+        id="ebookFolderFiles"
+        multiple
+        webkitdirectory
+        hidden
+      /><input
+        type="file"
+        id="ebookImage"
         accept="image/jpeg,image/png"
         hidden
       />

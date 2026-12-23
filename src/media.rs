@@ -76,6 +76,18 @@ pub fn safe(s: &str) -> String {
         a.into()
     }
 }
+// Windows canonicalize gives \\?\C:\..., which users and ffmpeg see; keep the plain
+// form for ordinary drive paths that fit the classic limit.
+fn plain(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(s) = p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        if s.as_bytes().get(1) == Some(&b':') && s.len() < 260 {
+            return PathBuf::from(s);
+        }
+    }
+    p
+}
+
 fn cmd(exe: &Path) -> Command {
     let mut c = Command::new(exe);
     #[cfg(windows)]
@@ -191,7 +203,27 @@ fn num(v: &Value) -> f64 {
 fn string(v: &Value) -> String {
     v.as_str().unwrap_or_default().trim().to_owned()
 }
+/// Sample entry types of encrypted audio: Apple FairPlay, Audible AAX and
+/// Common Encryption. ffprobe reads them as plain AAC, so they are checked here.
+const PROTECTED: &[&str] = &["drms", "aavd", "enca"];
+pub fn drm_message() -> &'static str {
+    crate::tr!(
+        "Файл защищён DRM (Audible или Apple). BookSplice не снимает защиту.",
+        "The file is protected by DRM (Audible or Apple). BookSplice does not remove protection."
+    )
+}
+fn is_drm(e: &str) -> bool {
+    e == drm_message()
+}
 pub fn probe(path: &Path, stop: &Stop) -> Result<Track> {
+    let ext = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(ext.as_str(), "aax" | "aaxc") {
+        return Err(drm_message().into());
+    }
     let bytes = run(
         tool("ffprobe")?
             .args([
@@ -215,6 +247,9 @@ pub fn probe(path: &Path, stop: &Stop) -> Result<Track> {
         .iter()
         .find(|s| s["codec_type"] == "audio")
         .ok_or(crate::tr!("Нет звука", "No audio"))?;
+    if PROTECTED.contains(&string(&a["codec_tag_string"]).as_str()) {
+        return Err(drm_message().into());
+    }
     let f = &d["format"];
     let tag = |keys: &[&str]| -> String {
         for k in keys {
@@ -372,7 +407,7 @@ pub fn scan(
                 }
             }
         } else if p.is_file() {
-            v.push(p.canonicalize().map_err(err)?)
+            v.push(plain(p.canonicalize().map_err(err)?))
         }
         Ok(())
     }
@@ -383,6 +418,7 @@ pub fn scan(
     files.dedup();
     let mut tracks = Vec::new();
     let mut skipped = vec![];
+    let mut drm = false;
     let mut cover = vec![];
     // Bounded parallel reads, with a deterministic merge in input order.
     let mut audio = vec![];
@@ -438,10 +474,18 @@ pub fn scan(
                     if audio.len() == 1 || e.starts_with(crate::tr!("Нужен", "Missing")) {
                         return Err(e);
                     }
-                    skipped.push(name(p))
+                    if is_drm(&e) {
+                        drm = true;
+                        skipped.push(format!("{} (DRM)", name(p)))
+                    } else {
+                        skipped.push(name(p))
+                    }
                 }
             }
         }
+    }
+    if tracks.is_empty() && drm {
+        return Err(drm_message().into());
     }
     if tracks.is_empty() {
         return Err(crate::tr!(
@@ -1302,6 +1346,45 @@ mod tests {
             .zip(&after.chapters)
             .all(|(a, b)| a.0 == b.0));
     }
+    #[test]
+    fn refuses_protected_audio() {
+        let stop = Stop::default();
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("01.m4a");
+        run(
+            tool("ffmpeg")
+                .unwrap()
+                .args(["-f", "lavfi", "-i", "sine=duration=1", "-c:a", "aac"])
+                .arg(&plain),
+            &stop,
+        )
+        .unwrap();
+        let d = fs::read(&plain).unwrap();
+        let at = d.windows(4).position(|w| w == b"mp4a").unwrap();
+        for (tag, file) in [(b"drms", "02.m4p"), (b"aavd", "03.m4b")] {
+            let mut x = d.clone();
+            x[at..at + 4].copy_from_slice(tag);
+            fs::write(dir.path().join(file), x).unwrap();
+            assert_eq!(
+                probe(&dir.path().join(file), &stop).unwrap_err(),
+                drm_message()
+            );
+        }
+        fs::write(dir.path().join("04.aax"), b"x").unwrap();
+        assert_eq!(
+            probe(&dir.path().join("04.aax"), &stop).unwrap_err(),
+            drm_message()
+        );
+        let (tracks, _, skipped) = scan(vec![dir.path().into()], &stop, |_, _| {}).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(skipped, ["02 (DRM)", "03 (DRM)", "04 (DRM)"]);
+        fs::remove_file(&plain).unwrap();
+        assert_eq!(
+            scan(vec![dir.path().into()], &stop, |_, _| {}).unwrap_err(),
+            drm_message()
+        );
+    }
+
     #[test]
     fn boundary() {
         let mut b = Book::default();

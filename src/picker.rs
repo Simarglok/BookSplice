@@ -102,6 +102,7 @@ impl Picker {
                     navigate = self.dir.parent().map(Path::to_owned)
                 }
                 let path = ui.add(TextEdit::singleline(&mut self.address).desired_width(425.));
+                crate::theme::name(&path, crate::tr!("Путь к папке", "Folder path"));
                 if ui.button(crate::tr!("Перейти", "Go")).clicked()
                     || (path.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
                 {
