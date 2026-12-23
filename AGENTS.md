@@ -36,7 +36,7 @@ Change these in every release:
 ## Packages
 
 - **macOS:** `scripts/mac.py` with the static FFmpeg (`target/media/mac`) first on `PATH` and `BOOKSPLICE_NOTICES` set to the folder of dependency notices. Otherwise it silently packs Homebrew's FFmpeg and leaves out the licenses. The last line must end in `2`, and `Resources/Licenses` must have the FFmpeg, zlib and Rust notices plus everything in `notices/`. Verify with `codesign --verify --deep --strict`.
-- **Windows:** the folder `BookSplice-Beta` or `BookSplice-Windows` with the exe, `ffmpeg.exe`, `ffprobe.exe`, `libunwind.dll`, `LLVM-LICENSE.txt`, `Licenses/`, `MCP.md`, `README.md` (`BETA.md` for a beta), `BookSplice-Local` (`node web/plugin/package.mjs`) and `BookSplice-Runtime` (`node scripts/runtime/bundle.cjs <folder>`).
+- **Windows:** the folder `BookSplice-Beta` or `BookSplice-Windows` with the exe, `ffmpeg.exe`, `ffprobe.exe`, `libunwind.dll`, `LLVM-LICENSE.txt`, `Licenses/`, `MCP.md`, `README.md` (`BETA.md` for a beta), `BookSplice-Local` (`node web/plugin/package.mjs`) and `BookSplice-Runtime` (`node scripts/runtime/bundle.cjs <folder>`). Regenerate both of these for every release: old copies keep working files out of date without any error. `BookSplice-Runtime` must equal the one inside the macOS app.
 - Zip with `ditto -c -k --keepParent`; add `--norsrc --noextattr` for the Windows and web archives.
 - Asset names. The updater finds archives by the ending, so keep it:
   - beta: `BookSplice-<version>-macOS-arm64.zip`, `BookSplice-<version>-Windows-x64.zip`, `BookSplice-<version>-Web<N>.zip`;
