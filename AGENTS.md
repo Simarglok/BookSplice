@@ -1,0 +1,81 @@
+# Instructions for agents
+
+BookSplice is a Rust/egui desktop app (macOS, Windows), a web app in `web/` that is built into `docs/` and served by GitHub Pages, and an MCP server (`BookSplice --mcp`). See [README.md](README.md), [web/README.md](web/README.md) and [MCP.md](MCP.md).
+
+## Who decides
+
+- **Beta:** publish without asking once every check below passes. Then report what changed and what was not verified.
+- **Stable:** only when the owner explicitly asks for it. A finished beta is not permission. A stable release reaches every user and replaces the stable web app.
+- Never change the stable web app (`docs/` outside `docs/beta/`) on `main` for a beta.
+
+## Branches and versions
+
+- Work on a feature branch. `main` holds the stable code and what GitHub Pages serves. Run `git fetch` first: another session may have published a newer beta.
+- Betas are `X.Y.Z-beta.N` with tag `vX.Y.Z-beta.N`. A stable release is `X.Y.Z` with tag `vX.Y.Z`. After a stable release the next beta starts a new version.
+- The web number ("Web 51") and `CFBundleVersion` grow by one with each release, beta or stable, and never go back.
+
+Change these in every release:
+
+| File | Beta | Stable |
+| --- | --- | --- |
+| `Cargo.toml`, then `cargo update --offline -p booksplice` | version | version |
+| `web/package.json`, `web/package-lock.json` (twice) | version | version |
+| `scripts/mac.py` | `CFBundleVersion` | `CFBundleVersion` |
+| `web/beta.mjs` | its web number | the stable version, web number and tag it replaces |
+| `web/index.html` footer, `web/licenses.mjs` | – | version, web number, tag |
+| Notes | `BETA.md`, English and Russian | `RELEASE.md`, English and Russian; `README.md` if features changed |
+
+## Checks before any release
+
+1. `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked`, for the Mac and for `x86_64-pc-windows-gnullvm` (clippy and release build).
+2. In `web/`: `node prompt-fixtures.mjs`, `node build.mjs`, and for a beta `node beta.mjs`. Then `node --test`, `node --test plugin/bridge.test.mjs`, `ebook-smoke.mjs`, `cover-smoke.mjs` (also with `--fixture`), `plugin/smoke.mjs`, `smoke.mjs`; run the ebook and main smokes with `chrome` and with `iphone`. Run `update-smoke.mjs` alone: it is sensitive to load.
+3. Push, and wait for the green Windows workflow of exactly that commit before tagging.
+
+`beta.mjs` refuses a stable version. For a stable release run only `build.mjs`, so `docs/beta/` stays at the last beta.
+
+## Packages
+
+- **macOS:** `scripts/mac.py` with the static FFmpeg (`target/media/mac`) first on `PATH` and `BOOKSPLICE_NOTICES` set to the folder of dependency notices. Otherwise it silently packs Homebrew's FFmpeg and leaves out the licenses. The last line must end in `2`, and `Resources/Licenses` must have the FFmpeg, zlib and Rust notices plus everything in `notices/`. Verify with `codesign --verify --deep --strict`.
+- **Windows:** the folder `BookSplice-Beta` or `BookSplice-Windows` with the exe, `ffmpeg.exe`, `ffprobe.exe`, `libunwind.dll`, `LLVM-LICENSE.txt`, `Licenses/`, `MCP.md`, `README.md` (`BETA.md` for a beta), `BookSplice-Local` (`node web/plugin/package.mjs`) and `BookSplice-Runtime` (`node scripts/runtime/bundle.cjs <folder>`).
+- Zip with `ditto -c -k --keepParent`; add `--norsrc --noextattr` for the Windows and web archives.
+- Asset names. The updater finds archives by the ending, so keep it:
+  - beta: `BookSplice-<version>-macOS-arm64.zip`, `BookSplice-<version>-Windows-x64.zip`, `BookSplice-<version>-Web<N>.zip`;
+  - stable: `BookSplice-macOS-arm64.zip`, `BookSplice-Windows-x64.zip`;
+  - both: the FFmpeg and zlib source archives and `SHA256.txt`.
+- Compare the file lists with the previous release before publishing.
+
+## Publishing a beta
+
+1. Commit and push the feature branch, wait for the Windows workflow, build the packages from that commit.
+2. Create an annotated tag on that commit and push it.
+3. `gh release create vX.Y.Z-beta.N --prerelease --latest=false --notes-file BETA.md` with all assets.
+4. Open a pull request into `main` that changes only `docs/beta/`, and merge it.
+5. Do the checks after publishing.
+
+## Publishing a stable release
+
+1. Start from the last published beta. Nothing but the version, notes and documentation should change after it; other changes need another beta first.
+2. Merge `origin/main` into the feature branch. `docs/beta/` must stay identical to `main`.
+3. Commit "Release BookSplice X.Y.Z", push, wait for the Windows workflow, build the packages.
+4. Open a pull request from the feature branch into `main` and merge it with a merge commit. The tree of `main` must equal the branch.
+5. Create the annotated tag `vX.Y.Z` on `main` and push it.
+6. `gh release create vX.Y.Z --latest --notes-file RELEASE.md` with all assets.
+7. Do the checks after publishing, including an update from the previous stable release and from the last beta.
+8. Only then delete the GitHub pre-releases of the betas of this version: `gh release delete <tag> --yes`, without `--cleanup-tag`. Their tags stay. Keep all stable releases and betas of other versions.
+
+## Checks after publishing
+
+- Download the assets and run `shasum -a 256 -c SHA256.txt`.
+- `gh release view` without a tag must show the last stable release as Latest.
+- Unpack an older app into a scratch folder, run `BookSplice --update` there, then check the version and the signature.
+- Open both live pages: `/BookSplice/` must show the stable version and `/BookSplice/beta/` the beta version.
+
+## Safety
+
+- Never overwrite or edit the user's books. Read real libraries only; test on copies in `target/scratch`.
+- Do not start the app window or open native panels on the owner's screen without asking. `BookSplice --version` opens the window.
+- Open native file panels only through `src/dialog.rs`.
+- The MCP server never replaces files. The desktop app replaces an ebook only after the system asks, and the old file goes to the Trash.
+- Do not run `cargo fmt`: it reformats ported files (`src/jxr.rs`, `src/pack.rs`). Use `rustfmt --edition 2021 <file>` and check `git status`.
+- New web files must also be listed in `web/plugin/server.mjs`.
+- Put notices for new dependencies and ported code in `notices/`.

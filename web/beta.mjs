@@ -34,15 +34,15 @@ change(
 );
 change(
   "index.html",
-  "BookSplice 0.4.0 · Web 30",
+  "BookSplice 0.5.0 · Web 51",
   "BookSplice " + version + " · Web 50",
 );
-change("index.html", "releases/tag/v0.4.0", "releases/tag/v" + version);
+change("index.html", "releases/tag/v0.5.0", "releases/tag/v" + version);
 fs.appendFileSync(
   out + "app.css",
   "\n.beta-mark{display:inline-block;vertical-align:middle;font:600 11px/1.5 system-ui;letter-spacing:0;color:#006b60;background:#daeee5;padding:1px 6px;border-radius:6px}\n@media(max-width:480px){.bar strong{font-size:16px;white-space:nowrap}.bar img{display:none}.lang select{max-width:100px}}\n",
 );
-change("notices.txt", "BookSplice 0.4.0 web", "BookSplice " + version + " web");
+change("notices.txt", "BookSplice 0.5.0 web", "BookSplice " + version + " web");
 change("notices.txt", "/tree/main/web", "/tree/v" + version + "/web");
 change("text.js", "booksplice-language", "beta-booksplice-language");
 change("exchange.js", "booksplice-request-v1", "beta-booksplice-request-v1");
