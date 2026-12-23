@@ -70,6 +70,16 @@ Change these in every release:
 - Unpack an older app into a scratch folder, run `BookSplice --update` there, then check the version and the signature.
 - Open both live pages: `/BookSplice/` must show the stable version and `/BookSplice/beta/` the beta version.
 
+## UI/UX
+
+- **Web app (`web/`):** consult the `modern-web-guidance` plugin before changing HTML, CSS or browser JavaScript. Use `frontend-design` only for new screens or a redesign, and keep the existing look otherwise.
+- Check web changes with `chrome-devtools-mcp` at phone and desktop widths. This does not replace the smoke tests.
+- If a plugin is not available, continue without it and say so in the report.
+- **Desktop app:** it is Rust/egui, so these web plugins do not apply to it.
+- On phones and tablets, buttons, fields, ticks and links in the web app are at least 44 px high.
+- Controls in the desktop app have names for VoiceOver and Narrator.
+- The desktop layout must fit small windows.
+
 ## Safety
 
 - Never overwrite or edit the user's books. Read real libraries only; test on copies in `target/scratch`.
