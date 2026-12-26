@@ -777,6 +777,23 @@ fn encode(
     }
     Ok(lens)
 }
+// Gives the finished file its name without replacing another one.
+fn publish(stage: tempfile::TempPath, out: &Path) -> std::io::Result<()> {
+    match stage.persist_noclobber(out) {
+        Ok(()) => Ok(()),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Err(e.error),
+        // exFAT and some network disks have neither exclusive rename nor hard links.
+        Err(e) => reserve(e.path, out),
+    }
+}
+// Takes the name with an empty file first, so only our own file is replaced.
+fn reserve(stage: tempfile::TempPath, out: &Path) -> std::io::Result<()> {
+    drop(fs::File::options().write(true).create_new(true).open(out)?);
+    stage.persist(out).map_err(|e| {
+        let _ = fs::remove_file(out);
+        e.error
+    })
+}
 pub fn convert(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f32)) -> Result<()> {
     if out.try_exists().map_err(err)? {
         return Err(crate::tr!(
@@ -1113,13 +1130,72 @@ pub fn convert(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f
         Ok(())
     })?;
     check(stop)?;
-    stage.persist_noclobber(out).map_err(err)?;
-    Ok(())
+    publish(stage, out).map_err(err)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn staged(dir: &Path) -> tempfile::TempPath {
+        let mut f = tempfile::NamedTempFile::new_in(dir).unwrap();
+        f.write_all(b"new").unwrap();
+        f.into_temp_path()
+    }
+    fn never_replaces(dir: &Path, save: fn(tempfile::TempPath, &Path) -> std::io::Result<()>) {
+        let out = dir.join("Книга.m4b");
+        save(staged(dir), &out).unwrap();
+        assert_eq!(fs::read(&out).unwrap(), b"new");
+        fs::write(&out, b"old").unwrap();
+        let e = save(staged(dir), &out).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&out).unwrap(), b"old");
+        // No temporary files stay behind; macOS adds "._" files on exFAT.
+        let left = fs::read_dir(dir).unwrap().flatten();
+        let left = left.filter(|e| !e.file_name().to_string_lossy().starts_with("._"));
+        assert_eq!(left.count(), 1);
+    }
+    #[test]
+    fn publishes_without_replacing() {
+        never_replaces(tempfile::tempdir().unwrap().path(), publish);
+        never_replaces(tempfile::tempdir().unwrap().path(), reserve);
+    }
+    // Mounts a small exFAT image: cargo test exfat -- --ignored
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn publishes_on_exfat() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (img, disk) = (tmp.path().join("x.dmg"), tmp.path().join("disk"));
+        let hdiutil = |args: &[&std::ffi::OsStr]| {
+            let s = Command::new("hdiutil").args(args).status().unwrap();
+            assert!(s.success());
+        };
+        let o = std::ffi::OsStr::new;
+        hdiutil(&[
+            o("create"),
+            o("-size"),
+            o("40m"),
+            o("-fs"),
+            o("ExFAT"),
+            o("-volname"),
+            o("X"),
+            img.as_os_str(),
+        ]);
+        hdiutil(&[
+            o("attach"),
+            o("-nobrowse"),
+            o("-mountpoint"),
+            disk.as_os_str(),
+            img.as_os_str(),
+        ]);
+        let books = disk.join("books");
+        fs::create_dir(&books).unwrap();
+        let native = staged(&books).persist_noclobber(books.join("a")).is_err();
+        let result = std::panic::catch_unwind(|| never_replaces(&books, publish));
+        hdiutil(&[o("detach"), o("-force"), disk.as_os_str()]);
+        assert!(native, "exFAT now supports exclusive rename");
+        result.unwrap();
+    }
     #[test]
     fn conversion() {
         let stop = Stop::default();
