@@ -412,8 +412,8 @@ export function ebooks({ gallery }) {
     if (!list.length) {
       note(
         say(
-          "There are no books to convert here: FB2, Kindle, DOCX, RTF, TXT and others. EPUB needs no converting.",
-          "Здесь нет книг для конвертации: FB2, Kindle, DOCX, RTF, TXT и других. EPUB конвертировать не нужно.",
+          "There are no books to convert here: FB2, Kindle, DOCX, RTF, TXT, HTML and others. EPUB needs no converting.",
+          "Здесь нет книг для конвертации: FB2, Kindle, DOCX, RTF, TXT, HTML и других. EPUB конвертировать не нужно.",
         ),
         "warn",
       );

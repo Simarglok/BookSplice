@@ -345,7 +345,7 @@ for (const [src, dst] of [
 ])
   $(src).onclick = () => $(dst).click();
 const isBook = (f) =>
-  /\.(epub|kepub|fb2|fb2\.zip|fb3|mobi|azw3?|prc|kfx|docx|odt|rtf|txt|cbz)$/i.test(f.name);
+  /\.(epub|kepub|fb2|fb2\.zip|fb3|mobi|azw3?|prc|kfx|docx|odt|rtf|txt|x?html|htm|cbz)$/i.test(f.name);
 // Several books are converted together; one opens in the Ebooks tab. False
 // when there are none.
 function toBooks(files) {
