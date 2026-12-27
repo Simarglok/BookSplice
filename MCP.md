@@ -91,7 +91,7 @@ Other books are reported as unsure and stay open. The agent settles them with th
 
 ### Short answers
 
-Answers hold what an agent needs for the next step. Chapter lists, file lists and long descriptions come only when they are named in `include`, and `apply` takes values that the server already has. A book with 76 chapters needs about 3,000 characters from `open_book` to `update_book`, instead of about 50,000 before 0.5.1 Beta 4.
+Answers hold what an agent needs for the next step. Chapter lists, file lists and long descriptions come only when they are named in `include`, and `apply` takes values that the server already has. A book with 76 chapters needs about 3,000 characters from `open_book` to `update_book`, instead of about 50,000 before 0.5.1.
 
 ## Safety
 
