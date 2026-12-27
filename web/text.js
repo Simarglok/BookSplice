@@ -19,7 +19,7 @@
     description: ["Description", "Аннотация"],
     ebookBook: ["Book", "Книга"],
     ebookOther: ["Another book", "Другая книга"],
-    ebookDrop: ["Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT and more", "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT и другие"],
+    ebookDrop: ["Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT, HTML and more", "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT, HTML и другие"],
     ebookHint: [
       "Edit title, authors, series and cover. The original file stays unchanged.",
       "Правьте название, авторов, серию и обложку. Исходный файл не меняется.",

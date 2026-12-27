@@ -459,7 +459,7 @@ fn placeholder(d: &str) -> bool {
 
 // ---------------------------------------------------------------- pictures
 
-fn base64(s: &str) -> Vec<u8> {
+pub(crate) fn base64(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut n) = (0u32, 0);
     for c in s.bytes() {

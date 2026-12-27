@@ -2,7 +2,7 @@
 // single one, and the EPUBs come back in one ZIP with a report.
 
 /** Books that are converted: every format but EPUB. */
-export const BOOK = /\.(fb2|fb2\.zip|fb3|mobi|azw3?|prc|kfx|docx|odt|rtf|txt|cbz)$/i;
+export const BOOK = /\.(fb2|fb2\.zip|fb3|mobi|azw3?|prc|kfx|docx|odt|rtf|txt|x?html|htm|cbz)$/i;
 
 export function stem(name) {
   return name.replace(/\.(fb2\.zip|[^./]+)$/i, "");
@@ -11,13 +11,14 @@ export function stem(name) {
 const format = (name) => (name.match(BOOK)?.[1] || "").toUpperCase();
 
 /** Files worth converting. Short text files from a folder are notes like
- * Readme.txt, not books. */
+ * Readme.txt, not books, and a saved site has hundreds of pages. */
 export function books(files) {
   return [...files].filter(
     (f) =>
       BOOK.test(f.name) &&
       !f.name.startsWith(".") &&
-      !(f.webkitRelativePath && /\.txt$/i.test(f.name) && f.size < 16384),
+      !(f.webkitRelativePath && /\.txt$/i.test(f.name) && f.size < 16384) &&
+      !(f.webkitRelativePath && /\.(x?html|htm)$/i.test(f.name)),
   );
 }
 

@@ -755,8 +755,8 @@ impl Editor {
         let (found, cut) = batch::collect(&paths);
         if found.is_empty() {
             return self.say(
-                "Здесь нет книг для конвертации: FB2, Kindle, DOCX, RTF, TXT и других. EPUB конвертировать не нужно.",
-                "There are no books to convert here: FB2, Kindle, DOCX, RTF, TXT and others. EPUB needs no converting.",
+                "Здесь нет книг для конвертации: FB2, Kindle, DOCX, RTF, TXT, HTML и других. EPUB конвертировать не нужно.",
+                "There are no books to convert here: FB2, Kindle, DOCX, RTF, TXT, HTML and others. EPUB needs no converting.",
                 Tone::Warn,
             );
         }
@@ -1199,7 +1199,7 @@ impl Editor {
             tr!("Книги", "Books"),
             &[
                 "epub", "kepub", "fb2", "fb3", "zip", "mobi", "azw3", "azw", "prc", "kfx", "docx",
-                "odt", "rtf", "txt", "cbz",
+                "odt", "rtf", "txt", "html", "htm", "xhtml", "cbz",
             ],
         );
         self.ask_file(ctx, Want::Book, || d.pick_file())
@@ -2170,8 +2170,8 @@ impl Editor {
             font(size)
         };
         let title = tr!(
-            "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT и другие",
-            "Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT and more"
+            "Перетащите книгу сюда: EPUB, FB2, Kindle, DOCX, RTF, TXT, HTML и другие",
+            "Drop a book here: EPUB, FB2, Kindle, DOCX, RTF, TXT, HTML and more"
         );
         let rect = p.text(
             pos2(c.x, y),
@@ -2222,8 +2222,8 @@ impl Editor {
         )
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(tr!(
-            "Сконвертировать все книги из папки: FB2, Kindle, DOCX, RTF, TXT и другие",
-            "Convert every book in a folder: FB2, Kindle, DOCX, RTF, TXT and more"
+            "Сконвертировать все книги из папки: FB2, Kindle, DOCX, RTF, TXT, HTML и другие",
+            "Convert every book in a folder: FB2, Kindle, DOCX, RTF, TXT, HTML and more"
         ))
         .clicked()
         {

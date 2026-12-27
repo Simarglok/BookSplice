@@ -870,7 +870,7 @@ fn series_line(s: &str) -> Option<(String, String)> {
 pub(crate) fn from_name(name: &str) -> (String, Vec<String>) {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let mut stem = base;
-    for exts in [[".txt", ".rtf", ".text"], [".fb2", ".epub", ".doc"]] {
+    for exts in [[".txt", ".rtf", ".text"], [".fb2", ".epub", ".doc"], [".html", ".htm", ".xhtml"]] {
         for ext in exts {
             let cut = stem.len().saturating_sub(ext.len());
             if cut > 0 && stem.is_char_boundary(cut) && stem[cut..].eq_ignore_ascii_case(ext) {
@@ -1131,6 +1131,8 @@ pub(crate) struct Book {
     pub notes: Vec<String>,
     pub files: Vec<pack::Item>,
     pub cover: Option<String>,
+    /// Styles of the source, after the common ones.
+    pub css: String,
 }
 
 pub(crate) const CSS: &str = "body{margin:0 4%;line-height:1.45}
@@ -1211,6 +1213,7 @@ pub(crate) fn assemble(b: Book, modified: &str, ru: bool) -> Result<Vec<u8>, Err
         notes,
         files,
         cover,
+        css,
     } = b;
     let has_text = blocks.iter().any(|b| match b {
         Block::Html(h) => h.contains("<img") || !html::plain(h).trim().is_empty(),
@@ -1360,7 +1363,7 @@ pub(crate) fn assemble(b: Book, modified: &str, ru: bool) -> Result<Vec<u8>, Err
     files.push(pack::Item {
         path: "style.css".into(),
         media: "text/css".into(),
-        bytes: CSS.as_bytes().to_vec(),
+        bytes: format!("{CSS}{css}").into_bytes(),
     });
     pack::build(
         pack::Pack {
@@ -1612,6 +1615,7 @@ pub fn convert(d: &[u8], name: &str, modified: &str, ru: bool) -> Result<Vec<u8>
             notes: vec![],
             files: vec![],
             cover: None,
+            css: String::new(),
         },
         modified,
         ru,

@@ -4,7 +4,7 @@
 
 BookSplice turns a folder of audio tracks into a single chaptered M4B audiobook. Drop files or a folder into the window, check the order, title, author, narrator and cover, then choose **Create M4B**. Conversion runs locally. The original files stay in place.
 
-The **Ebooks** tab edits EPUB books: details, cover, series and table of contents. It also converts FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT, CBZ and KEPUB to EPUB, one book or a whole folder.
+The **Ebooks** tab edits EPUB books: details, cover, series and table of contents. It also converts FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT, HTML, CBZ and KEPUB to EPUB, one book or a whole folder.
 
 ![BookSplice in English](docs/english.png)
 
@@ -110,7 +110,7 @@ Run `node scripts/runtime/bundle.cjs dist/BookSplice-Windows` to add the runtime
 
 Для больших книг используйте обычное окно браузера и оставьте запас места для временного файла. Веб-версия работает с моно и стерео. Для перекодирования браузеру нужна поддержка AAC в WebCodecs. Полная проверка звука через AVFoundation доступна в приложении для Mac.
 
-BookSplice собирает одну аудиокнигу M4B из папки или отдельных записей. На вкладке «Электронные книги» он правит EPUB (данные, обложку, серию и оглавление) и конвертирует в EPUB книги FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT, CBZ и KEPUB. «Найти данные» ищет книгу в Open Library, Audible или Wikidata, а русские книги ещё на FantLab и ЛитРес. Книги с DRM не открываются. В [релизах](https://github.com/Simarglok/BookSplice/releases) выберите архив для macOS на Apple Silicon или Windows x64. Распакуйте его целиком. На Mac перенесите приложение в «Программы». В Windows оставьте вспомогательные файлы рядом с BookSplice.exe.
+BookSplice собирает одну аудиокнигу M4B из папки или отдельных записей. На вкладке «Электронные книги» он правит EPUB (данные, обложку, серию и оглавление) и конвертирует в EPUB книги FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT, HTML, CBZ и KEPUB. «Найти данные» ищет книгу в Open Library, Audible или Wikidata, а русские книги ещё на FantLab и ЛитРес. Книги с DRM не открываются. В [релизах](https://github.com/Simarglok/BookSplice/releases) выберите архив для macOS на Apple Silicon или Windows x64. Распакуйте его целиком. На Mac перенесите приложение в «Программы». В Windows оставьте вспомогательные файлы рядом с BookSplice.exe.
 
 ![Окно BookSplice](docs/russian.png)
 
