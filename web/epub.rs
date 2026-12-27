@@ -41,6 +41,9 @@ mod check;
 #[path = "../src/comic.rs"]
 #[allow(dead_code)]
 mod comic;
+#[path = "../src/webpage.rs"]
+#[allow(dead_code)]
+mod webpage;
 use std::sync::Mutex;
 
 struct State {

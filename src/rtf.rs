@@ -1585,6 +1585,7 @@ pub fn convert(d: &[u8], modified: &str, ru: bool) -> Result<Vec<u8>, Error> {
             notes: p.notes,
             files: p.files,
             cover: p.cover,
+            css: String::new(),
         },
         modified,
         ru,

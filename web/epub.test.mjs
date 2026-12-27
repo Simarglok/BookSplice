@@ -125,6 +125,12 @@ test("converts text documents and comics to EPUB through WebAssembly", async () 
   assert.equal(r.from, "RTF");
   assert.equal(r.title, "Book");
   assert.deepEqual(r.authors, ["Jane Doe"]);
+  // HTML.
+  const h = open(new TextEncoder().encode("<html lang=en><title>Work</title><meta name=author content='Jane Doe'><body><h2>One</h2><p>A<h2>Two</h2>B"), true, "w.html");
+  assert.equal(h.from, "HTML");
+  assert.equal(h.title, "Work");
+  assert.deepEqual(h.authors, ["Jane Doe"]);
+  assert.deepEqual(h.toc.map((t) => t.title), ["One", "Two"]);
   // DOCX.
   const docx = zip([
     ["[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`],

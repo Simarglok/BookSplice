@@ -37,6 +37,7 @@ mod rtf;
 mod shot;
 mod sources;
 mod update;
+mod webpage;
 #[derive(Default)]
 struct Drops {
     paths: Vec<PathBuf>,
@@ -931,7 +932,7 @@ fn is_epub(path: &std::path::Path) -> bool {
         .map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
     [
         ".epub", ".kepub", ".fb2", ".fb2.zip", ".fb3", ".mobi", ".azw3", ".azw", ".prc", ".kfx",
-        ".docx", ".odt", ".rtf", ".txt", ".cbz",
+        ".docx", ".odt", ".rtf", ".txt", ".html", ".htm", ".xhtml", ".cbz",
     ]
     .iter()
     .any(|e| name.ends_with(e))

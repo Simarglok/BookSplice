@@ -20,11 +20,13 @@ test("books and their EPUB names", () => {
     file("b.epub", "x", "Lib/b.epub"),
     file("Readme.txt", "x", "Lib/Readme.txt"),
     file("long.txt", "x", "Lib/sub/long.txt", 20000),
+    file("page.html", "x", "Lib/page.html", 20000),
     file("note.txt", "x"),
+    file("work.html", "x"),
     file(".hidden.fb2", "x", "Lib/.hidden.fb2"),
   ]);
-  assert.deepEqual(list.map((f) => f.name), ["a.fb2", "a.mobi", "long.txt", "note.txt"]);
-  assert.deepEqual(names(list), ["a.epub", "a (MOBI).epub", "sub/long.epub", "note.epub"]);
+  assert.deepEqual(list.map((f) => f.name), ["a.fb2", "a.mobi", "long.txt", "note.txt", "work.html"]);
+  assert.deepEqual(names(list), ["a.epub", "a (MOBI).epub", "sub/long.epub", "note.epub", "work.epub"]);
 });
 
 test("a stored ZIP has UTF-8 names and a directory", () => {

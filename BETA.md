@@ -1,8 +1,15 @@
-## BookSplice 0.5.1 Beta 2
+## BookSplice 0.5.1 Beta 3
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-New in the MCP server, for agents that sort out an audiobook library:
+New in the **Ebooks** tab, the web app and the MCP server:
+
+- **HTML to EPUB.** Open an `.html`, `.htm` or `.xhtml` file and save it as an EPUB. Contents are made from the headings, and the title, author, language and description are taken from the page.
+- **Downloads from the Archive of Our Own.** Author, series, fandoms, relationships, tags, summary, language and date go into the book's details, and each chapter is in the contents.
+- Pictures are kept when they are inside the HTML file. Pictures in separate files or on the web are not loaded. Fonts, colours and page layout are left to the reader.
+- Converting a folder skips HTML files, because a saved site has hundreds. Choose such files directly.
+
+From Beta 2, in the MCP server, for agents that sort out an audiobook library:
 
 - **More details in an M4B.** `update_book` also sets the series and number, description, publisher, date, language, ISBN, ASIN and copyright.
 - **New tags without a new build.** `save_tags` saves a copy of a finished M4B with a new cover, title, credits and details. Audio and chapters are copied as they are and then checked. The source is not changed, and existing files are never replaced. New chapter titles still need `build_m4b`.
@@ -15,7 +22,7 @@ In the app and in the MCP server:
 
 From Beta 1: audiobooks can be saved to exFAT disks on a Mac.
 
-The app window does not show the new details yet. The web app has no changes other than its version.
+The app window does not show the new audiobook details yet.
 
 ### Testing notes
 
@@ -25,7 +32,14 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-Новое в сервере MCP, для агентов, которые приводят в порядок библиотеку аудиокниг:
+Новое на вкладке «Электронные книги», в веб-версии и на сервере MCP:
+
+- **HTML в EPUB.** Откройте файл `.html`, `.htm` или `.xhtml` и сохраните его как EPUB. Оглавление собирается из заголовков, а название, автор, язык и описание берутся со страницы.
+- **Файлы с Archive of Our Own.** Автор, серия, фэндомы, отношения, теги, описание, язык и дата попадают в данные книги, а каждая глава – в оглавление.
+- Картинки сохраняются, если они внутри самого HTML. Картинки из отдельных файлов и из интернета не загружаются. Шрифты, цвета и разметка страницы остаются за читалкой.
+- При конвертации папки файлы HTML пропускаются: в сохранённом сайте их сотни. Выбирайте такие файлы напрямую.
+
+Из Beta 2, на сервере MCP, для агентов, которые приводят в порядок библиотеку аудиокниг:
 
 - **Больше данных в M4B.** `update_book` записывает ещё серию и номер, описание, издательство, дату, язык, ISBN, ASIN и авторские права.
 - **Новые теги без сборки.** `save_tags` сохраняет копию готовой M4B с новой обложкой, названием, автором, чтецом и остальными данными. Звук и главы копируются как есть, затем копия проверяется. Исходный файл не меняется, существующие файлы не заменяются. Для новых названий глав по-прежнему нужен `build_m4b`.
@@ -38,4 +52,4 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 Из первой беты: на Mac аудиокниги можно сохранять на диски exFAT.
 
-В окне приложения новые данные пока не показываются. В PWA изменилась только версия.
+В окне приложения новые данные аудиокниг пока не показываются.

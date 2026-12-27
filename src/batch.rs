@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 /// Formats that are converted, longest first so ".fb2.zip" wins over ".zip".
-pub const FORMATS: [&str; 13] = [
+pub const FORMATS: [&str; 16] = [
     "fb2.zip", "fb2", "fb3", "mobi", "azw3", "azw", "prc", "kfx", "docx", "odt", "rtf", "txt",
-    "cbz",
+    "html", "htm", "xhtml", "cbz",
 ];
 const LIMIT: u64 = 300 << 20;
 /// At most this many books are collected from folders.
@@ -44,7 +44,7 @@ pub struct Job {
 }
 /// Books in the given folders (with subfolders) and files. Hidden files,
 /// links, app bundles and, inside folders, text files under 16 KB are
-/// skipped. True when the list was cut short.
+/// skipped, and so are web pages: a saved site has hundreds. True when the list was cut short.
 pub fn collect(paths: &[PathBuf]) -> (Vec<(PathBuf, PathBuf)>, bool) {
     fn walk(
         root: &Path,
@@ -77,7 +77,8 @@ pub fn collect(paths: &[PathBuf]) -> (Vec<(PathBuf, PathBuf)>, bool) {
             // Short text files in a folder are notes like Readme.txt, not books.
             let note = format_of(&path) == Some("txt")
                 && e.metadata().map_or(true, |m| m.len() < 16 << 10);
-            if kind.is_file() && format_of(&path).is_some() && !note {
+            let page = matches!(format_of(&path), Some("html" | "htm" | "xhtml"));
+            if kind.is_file() && format_of(&path).is_some() && !note && !page {
                 out.push((root.to_path_buf(), path))
             } else if kind.is_dir() && !name.to_lowercase().ends_with(".app") {
                 if depth == 0 {
@@ -407,6 +408,8 @@ mod tests {
         )
         .unwrap();
         std::fs::write(lib.join("Readme.txt"), "Short note").unwrap();
+        std::fs::write(lib.join("page.html"), "<p>Text</p>".repeat(4000)).unwrap();
+        assert_eq!(collect(&[lib.join("page.html")]).0.len(), 1);
         std::fs::write(lib.join("done.mobi"), b"x").unwrap();
         std::fs::write(lib.join("done.epub"), b"mine").unwrap();
         std::fs::write(lib.join("cover.jpg"), b"x").unwrap();

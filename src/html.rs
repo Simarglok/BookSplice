@@ -399,13 +399,13 @@ fn valid_name(n: &str) -> bool {
         && n.matches(':').count() <= 1
 }
 
-struct Tag {
-    name: String,
-    attrs: Vec<(String, String)>,
-    closed: bool,
+pub(crate) struct Tag {
+    pub name: String,
+    pub attrs: Vec<(String, String)>,
+    pub closed: bool,
 }
 // The start tag at s[0] == '<', or None when it is not one; and its end.
-fn start_tag(s: &str, keep_case: bool) -> Option<(Tag, usize)> {
+pub(crate) fn start_tag(s: &str, keep_case: bool) -> Option<(Tag, usize)> {
     let b = s.as_bytes();
     if b.len() < 2 || !b[1].is_ascii_alphabetic() {
         return None;

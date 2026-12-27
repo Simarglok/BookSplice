@@ -815,7 +815,7 @@ fn ebook_format(p: &Path) -> Option<&'static str> {
     } else if n.ends_with(".fb2") || n.ends_with(".fb2.zip") {
         Some("fb2")
     } else {
-        // Text documents (TXT, RTF, DOCX, ODT) open one by one but are not
+        // Text documents (TXT, RTF, HTML, DOCX, ODT) open one by one but are not
         // scanned: most of them in a folder tree are not books.
         ["kepub", "fb3", "cbz", "mobi", "azw3", "azw", "prc", "kfx"]
             .into_iter()
@@ -1439,7 +1439,7 @@ build_m4b to a new .m4b path, then poll build_status until done. To change only 
 it writes a checked copy without building again. Source files are never changed or deleted and \
 existing files are never overwritten. Ask the user before deleting or moving anything yourself.
 
-Ebooks (EPUB, and FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT and CBZ converted to EPUB): scan_ebooks lists books with their metadata and problems; open_ebook reads one; find_ebook_details searches Open Library (with the series from Audible) and, for Russian books, LitRes and FantLab by ISBN or title and author; update_ebook sets title, authors, series, number, language, publisher, date, ISBN, genres, description and cover; save_ebook writes a new, verified .epub (never over the source or another file).";
+Ebooks (EPUB, and FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT, HTML and CBZ converted to EPUB): scan_ebooks lists books with their metadata and problems; open_ebook reads one; find_ebook_details searches Open Library (with the series from Audible) and, for Russian books, LitRes and FantLab by ISBN or title and author; update_ebook sets title, authors, series, number, language, publisher, date, ISBN, genres, description and cover; save_ebook writes a new, verified .epub (never over the source or another file).";
 
 fn tools() -> Value {
     let id = json!({"type": "string", "description": "Book id returned by open_book"});
@@ -1521,14 +1521,14 @@ fn tools() -> Value {
         {"name": "close_book", "title": "Close book", "description": "Forget an open book and stop its build.",
          "annotations": {"readOnlyHint": false, "destructiveHint": false}, "inputSchema": only_id},
         {"name": "scan_ebooks", "title": "Scan ebook library",
-         "description": "Find EPUB, KEPUB, FB2, zipped FB2, FB3, CBZ and Kindle (MOBI, AZW3, AZW, KFX) files in a folder tree (TXT, RTF, DOCX and ODT are not scanned: open them one by one) and read their metadata: title, authors, series, language, ISBN, EPUB version, and problems such as no author, invalid ISBN, no cover or not EPUB. Books with DRM are reported as errors. Read only.",
+         "description": "Find EPUB, KEPUB, FB2, zipped FB2, FB3, CBZ and Kindle (MOBI, AZW3, AZW, KFX) files in a folder tree (TXT, RTF, HTML, DOCX and ODT are not scanned: open them one by one) and read their metadata: title, authors, series, language, ISBN, EPUB version, and problems such as no author, invalid ISBN, no cover or not EPUB. Books with DRM are reported as errors. Read only.",
          "annotations": {"readOnlyHint": true},
          "inputSchema": {"type": "object", "properties": {
             "root": {"type": "string", "description": "Absolute path of the library folder"},
             "max_depth": {"type": "integer", "minimum": 0, "maximum": 12, "description": "Folder levels to descend, default 6"}},
           "required": ["root"]}},
         {"name": "convert_ebooks", "title": "Convert ebooks to EPUB",
-         "description": "Convert every FB2, zipped FB2, FB3, MOBI, AZW3, AZW or KFX without DRM, DOCX, ODT, RTF, TXT and CBZ file in the given folders (with subfolders) and files to EPUB 3. Each EPUB is written next to its book as name.epub, or under output_dir with the same subfolders. Source files are never changed and existing files are never overwritten: a book whose EPUB name is taken is skipped, so calling again continues where it stopped. Every new EPUB is read back and checked (XML, missing files, broken links, contents, cover). Books are converted up to `limit` per call; use next_start for the rest. Returns each book's status, output path, warnings or error (DRM, damaged file).",
+         "description": "Convert every FB2, zipped FB2, FB3, MOBI, AZW3, AZW or KFX without DRM, DOCX, ODT, RTF, TXT and CBZ file in the given folders (with subfolders) and files to EPUB 3. HTML files are converted when they are given by path, not when they are found in a folder. Each EPUB is written next to its book as name.epub, or under output_dir with the same subfolders. Source files are never changed and existing files are never overwritten: a book whose EPUB name is taken is skipped, so calling again continues where it stopped. Every new EPUB is read back and checked (XML, missing files, broken links, contents, cover). Books are converted up to `limit` per call; use next_start for the rest. Returns each book's status, output path, warnings or error (DRM, damaged file).",
          "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
          "inputSchema": {"type": "object", "properties": {
             "paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of folders or book files"},
@@ -1537,7 +1537,7 @@ fn tools() -> Value {
             "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Books to convert in this call, default 100"}},
           "required": ["paths"]}},
         {"name": "open_ebook", "title": "Open an ebook",
-         "description": "Read an EPUB, or convert another format to EPUB 3 in memory: FB2, zipped FB2, FB3, MOBI, AZW3 or KFX without DRM, DOCX, ODT, RTF, TXT or CBZ. Returns ebook_id, metadata, cover size, table of contents and warnings. The file is not changed.",
+         "description": "Read an EPUB, or convert another format to EPUB 3 in memory: FB2, zipped FB2, FB3, MOBI, AZW3 or KFX without DRM, DOCX, ODT, RTF, TXT, HTML (one file; pictures only when embedded; Archive of Our Own downloads keep author, series, tags and summary) or CBZ. Returns ebook_id, metadata, cover size, table of contents and warnings. The file is not changed.",
          "annotations": {"readOnlyHint": true},
          "inputSchema": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Absolute path of the book file"}},

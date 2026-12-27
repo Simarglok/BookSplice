@@ -190,7 +190,7 @@ pub fn build(p: Pack, wrap: &dyn Fn(&str) -> String) -> Result<Vec<u8>, Error> {
 
 /// The format of a book that is converted before editing, from its bytes
 /// and file name: "FB2", "KFX", "Kindle", "DOCX", "ODT", "FB3", "CBZ",
-/// "RTF" or "TXT"; None for an EPUB (KEPUB included).
+/// "RTF", "HTML" or "TXT"; None for an EPUB (KEPUB included).
 pub fn source_kind(d: &[u8], name: &str) -> Option<&'static str> {
     let lower = name.to_lowercase();
     if d.starts_with(b"PK") {
@@ -244,6 +244,10 @@ pub fn source_kind(d: &[u8], name: &str) -> Option<&'static str> {
         Some("RTF")
     } else if lower.ends_with(".txt") {
         Some("TXT")
+    } else if crate::webpage::is_html(d)
+        || [".html", ".htm", ".xhtml"].iter().any(|e| lower.ends_with(e))
+    {
+        Some("HTML")
     } else {
         None
     }
@@ -264,6 +268,7 @@ pub fn to_epub(
         "FB3" => crate::fb3::convert(d, modified, ru).map(|e| (e, kind)),
         "CBZ" => crate::comic::convert(d, name, modified, ru).map(|e| (e, kind)),
         "RTF" => crate::rtf::convert(d, modified, ru).map(|e| (e, kind)),
+        "HTML" => crate::webpage::convert(d, name, modified, ru).map(|e| (e, kind)),
         "TXT" => crate::txt::convert(d, name, modified, ru).map(|e| (e, kind)),
         _ => crate::mobi::convert(d, modified, ru),
     };
@@ -289,6 +294,7 @@ pub fn describe(d: &[u8], name: &str, ru: bool) -> Option<Result<Meta, Error>> {
         "FB3" => crate::fb3::describe(d, ru),
         "CBZ" => crate::comic::describe(d, name, ru),
         "RTF" => crate::rtf::describe(d, ru),
+        "HTML" => Ok(crate::webpage::describe(d, name)),
         "TXT" => crate::txt::describe(d, name, ru),
         _ => crate::mobi::describe(d, ru),
     })
