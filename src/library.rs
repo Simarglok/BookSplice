@@ -183,9 +183,12 @@ fn look(p: &Plan, r: &Rules, stop: &Stop, busy: &mut usize) -> Looked {
         [t] if m4b(&t.path) => media::name(&t.path),
         _ => String::new(),
     };
-    // MusicBrainz can take 40 seconds to say nothing: two such books are enough.
-    let found = find_metadata(&e.book, &json!({}), *busy < 2).unwrap_or_default();
-    if found["busy"] == json!(true) {
+    // MusicBrainz has only chapter titles and can take 40 seconds to say
+    // nothing. Ask it for books without titles, until it was silent twice.
+    let own = titles(&e.book);
+    let ask = *busy < 2 && crate::inspect::numbered(&own) * 2 > own.len();
+    let found = find_metadata(&e.book, &json!({}), ask).unwrap_or_default();
+    if ask && found["busy"] == json!(true) {
         *busy += 1
     }
     let list = found["suggestions"].as_array().cloned().unwrap_or_default();
@@ -223,7 +226,6 @@ fn look(p: &Plan, r: &Rules, stop: &Stop, busy: &mut usize) -> Looked {
         .filter_map(|s| s["value"].as_str())
         .collect();
     let plain = |n: usize, all: usize| n * 2 > all;
-    let own = titles(&e.book);
     let numbers = timed
         .iter()
         .filter(|t| crate::inspect::number_only(t))

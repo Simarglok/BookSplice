@@ -1790,6 +1790,7 @@ fn find_metadata(b: &Book, a: &Value, brainz: bool) -> Result<Value, String> {
         "MusicBrainz": match &d.release {
             Some(r) => format!("release {}", r.title),
             None if d.audible.as_ref().is_some_and(|a| a.aligned.is_some()) => "not needed".into(),
+            None if !brainz => "not asked: only for books without chapter titles".into(),
             None if d.busy => "did not answer, it is often busy".into(),
             None => "no release with these track lengths and named chapters".into(),
         },
