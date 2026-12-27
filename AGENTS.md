@@ -62,7 +62,7 @@ Build inputs are not in git. On the owner's Mac they are in the main checkout, n
 | Node modules | `web/node_modules`, `scripts/runtime/node_modules` |
 | FFmpeg and zlib source archives | `dist/` |
 
-Do not clean `target/` or `dist/` there. If an input is missing, stop and say so instead of packing without it.
+Never delete these inputs, and never remove `target/` or `dist/` as a whole or run a plain `cargo clean` there. Temporary files may be deleted: see [Temporary files](#temporary-files). If an input is missing, stop and say so instead of packing without it.
 
 - **macOS:** `scripts/mac.py` with the static FFmpeg (`target/media/mac`) first on `PATH` and `BOOKSPLICE_NOTICES` set to the folder of dependency notices. Otherwise it silently packs Homebrew's FFmpeg and leaves out the licenses. The last line must end in `2`, and `Resources/Licenses` must have the FFmpeg, zlib and Rust notices plus everything in `notices/`. Verify with `codesign --verify --deep --strict`.
 - **Windows:** the folder `BookSplice-Beta` or `BookSplice-Windows` with the exe, `ffmpeg.exe`, `ffprobe.exe`, `libunwind.dll`, `LLVM-LICENSE.txt`, `Licenses/`, `MCP.md`, `README.md` (`BETA.md` for a beta), `BookSplice-Local` (`node web/plugin/package.mjs`) and `BookSplice-Runtime` (`node scripts/runtime/bundle.cjs <folder>`). Regenerate both of these for every release: old copies keep working files out of date without any error. `BookSplice-Runtime` must equal the one inside the macOS app.
@@ -120,6 +120,22 @@ This describes the owner's Mac as of 24 December 2026. Check that a path still e
 - The owner uses the metadata search through ChatGPT, so the plugin must keep working, even though the project itself is not developed in Codex.
 - Install the plugin only from an app in `/Applications`, never from `dist/`, `target/` or a worktree: Codex keeps pointing at that folder. For tests, use a temporary `CODEX_HOME`.
 - `target/`, `dist/` and `node_modules` are not in git. Removing a worktree deletes its copies for good.
+
+### Temporary files
+
+Agents may delete these without asking, in the main checkout and in worktrees:
+
+- Compiler caches: `debug/`, `release/`, `wincheck/`, `check/debug/` and `x86_64-pc-windows-*/` (also `check/x86_64-pc-windows-*/`) inside `target/`. They are rebuilt by the next build, which then starts from zero.
+- Leftovers of the smoke tests: `target/booksplice-desktop-*` and `target/target-web-*`.
+- Files and folders that you created yourself in `target/scratch` for the current task.
+
+Before deleting:
+
+- Make sure that no `cargo` or `rustc` is running and that no process uses the folder. Other agents may be building.
+- Look inside. Keep anything that the current sources cannot rebuild, such as `rolescheck` and `selection-probe` in `target/release`.
+- Delete by exact path, without wildcards over `target/` or `target/scratch`: the latter also holds git worktrees, test scripts and library materials.
+
+Everything else outside git, including `dist/`, needs the owner's consent and the steps below.
 
 ### Before deleting files outside git
 
