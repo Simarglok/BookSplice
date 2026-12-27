@@ -466,6 +466,9 @@ pub struct Fields {
     pub publisher: String,
     pub year: String,
     pub runtime: f64,
+    // The rest is for the MCP server.
+    pub details: crate::media::Details,
+    pub cover: String,
 }
 pub fn product_url(asin: &str, region: &str) -> String {
     let store = match region {
@@ -512,6 +515,33 @@ pub fn audible_book(asin: &str, region: &str) -> Option<Fields> {
             .take(4)
             .collect(),
         runtime: d["runtimeLengthMin"].as_f64().unwrap_or(0.),
+        cover: d["image"].as_str().unwrap_or("").into(),
+        details: crate::media::Details {
+            series: clean(d["seriesPrimary"]["name"].as_str().unwrap_or("")),
+            series_index: clean(d["seriesPrimary"]["position"].as_str().unwrap_or("")),
+            language: match d["language"].as_str().unwrap_or("") {
+                "english" => "en",
+                "german" => "de",
+                "french" => "fr",
+                "spanish" => "es",
+                "italian" => "it",
+                "russian" => "ru",
+                "japanese" => "ja",
+                _ => "",
+            }
+            .into(),
+            publisher: clean(d["publisherName"].as_str().unwrap_or("")),
+            date: d["releaseDate"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(10)
+                .collect(),
+            isbn: crate::epub::isbn(d["isbn"].as_str().unwrap_or("")).unwrap_or_default(),
+            asin: asin.into(),
+            copyright: String::new(),
+            description: crate::catalog::plain(d["summary"].as_str().unwrap_or("")),
+        },
     })
 }
 // Runtime rounded to minutes within 1.5% or two minutes of the book.

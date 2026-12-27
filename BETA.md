@@ -1,27 +1,41 @@
-## BookSplice 0.5.1 Beta 1
+## BookSplice 0.5.1 Beta 2
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-- **Audiobooks can be saved to exFAT disks on a Mac.** Many external drives and memory cards use exFAT. In 0.5.0 the M4B was built and checked, but saving it there failed with "Operation not supported (os error 45)". The same applies to the MCP tool `build_m4b`. Existing files are still never replaced.
+New in the MCP server, for agents that sort out an audiobook library:
 
-The web app has no changes other than its version.
+- **More details in an M4B.** `update_book` also sets the series and number, description, publisher, date, language, ISBN, ASIN and copyright.
+- **New tags without a new build.** `save_tags` saves a copy of a finished M4B with a new cover, title, credits and details. Audio and chapters are copied as they are and then checked. The source is not changed, and existing files are never replaced. New chapter titles still need `build_m4b`.
+- **LitRes for Russian audiobooks.** `find_metadata` finds the edition with the same runtime and suggests its credits, series, ISBN, description and cover. Chapter titles come from the contents of the ebook. They are suggested only when the lengths of the chapters in the text and in the audio agree, or when the number of chapters is the same.
+- **Covers from Audible and LitRes.** `find_metadata` gives a `cover_url` for `update_book`.
 
-### Good to know
+In the app and in the MCP server:
 
-Finder's preview (the space bar) lists chapters as "Chapter 1", "Chapter 2" even when they have titles. The titles are in the file.
+- **Details are kept.** Building from an M4B that has a series, ISBN, publisher or ASIN keeps them. Before, they were lost.
+
+From Beta 1: audiobooks can be saved to exFAT disks on a Mac.
+
+The app window does not show the new details yet. The web app has no changes other than its version.
 
 ### Testing notes
 
-Saving was tested on a real exFAT disk image on macOS. The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract the entire Windows x64 archive before running BookSplice.exe. The Windows build is cross-compiled; its tests run on Windows, but its window and the updater have not been tried on real Windows.
+The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract the entire Windows x64 archive before running BookSplice.exe. The Windows build is cross-compiled; its tests run on Windows, but its window and the updater have not been tried on real Windows.
 
 ## По-русски
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-**На Mac аудиокниги можно сохранять на диски exFAT.** Так отформатированы многие внешние диски и карты памяти. В 0.5.0 книга M4B собиралась и проверялась, но сохранить её туда не удавалось: «Operation not supported (os error 45)». То же исправлено в инструменте MCP `build_m4b`. Существующие файлы по-прежнему не заменяются.
+Новое в сервере MCP, для агентов, которые приводят в порядок библиотеку аудиокниг:
 
-В PWA изменилась только версия.
+- **Больше данных в M4B.** `update_book` записывает ещё серию и номер, описание, издательство, дату, язык, ISBN, ASIN и авторские права.
+- **Новые теги без сборки.** `save_tags` сохраняет копию готовой M4B с новой обложкой, названием, автором, чтецом и остальными данными. Звук и главы копируются как есть, затем копия проверяется. Исходный файл не меняется, существующие файлы не заменяются. Для новых названий глав по-прежнему нужен `build_m4b`.
+- **ЛитРес для русских аудиокниг.** `find_metadata` находит издание той же длительности и предлагает автора, чтеца, серию, ISBN, описание и обложку. Названия глав берутся из оглавления электронной книги. Они предлагаются, только если длина глав в тексте и в записи согласуется или совпадает число глав.
+- **Обложки из Audible и ЛитРес.** `find_metadata` даёт `cover_url` для `update_book`.
 
-**Полезно знать.** Просмотр в Finder (клавиша «Пробел») показывает главы как «Chapter 1», «Chapter 2», даже если у них есть названия. Сами названия в файле есть.
+В приложении и в сервере MCP:
 
-Сохранение проверено на настоящем образе диска exFAT в macOS.
+- **Данные не теряются.** При сборке из M4B, где есть серия, ISBN, издательство или ASIN, они сохраняются. Раньше пропадали.
+
+Из первой беты: на Mac аудиокниги можно сохранять на диски exFAT.
+
+В окне приложения новые данные пока не показываются. В PWA изменилась только версия.

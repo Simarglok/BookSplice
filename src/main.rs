@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 #[cfg(test)]
 mod a11y;
@@ -20,6 +21,7 @@ mod jxr;
 mod kfx;
 mod language;
 mod listen;
+mod litres;
 mod mcp;
 mod media;
 mod mobi;
@@ -74,7 +76,7 @@ enum Event {
 /// What an open file dialog was asked for.
 enum Want {
     Parts,
-    Save(Book),
+    Save(Box<Book>),
 }
 #[derive(Default)]
 struct App {
@@ -453,7 +455,7 @@ impl App {
             Some((Want::Parts, paths)) => self.chosen(ctx, paths),
             Some((Want::Save(b), paths)) => {
                 if let Some(p) = paths.into_iter().next() {
-                    self.save_to(ctx, b, p)
+                    self.save_to(ctx, *b, p)
                 }
             }
             None => {}
@@ -820,7 +822,7 @@ impl App {
             .set_title(crate::tr!("Сохранить аудиокнигу", "Save audiobook"))
             .set_file_name(file)
             .add_filter("M4B", &["m4b"]);
-        self.ask(ctx, Want::Save(self.book.clone()), || {
+        self.ask(ctx, Want::Save(Box::new(self.book.clone())), || {
             d.save_file().into_iter().collect()
         })
     }

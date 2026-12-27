@@ -1,5 +1,7 @@
 #[path = "credits.rs"]
 mod credits;
+#[path = "tags.rs"]
+pub mod tags;
 #[path = "timeline.rs"]
 mod timeline;
 use serde_json::Value;
@@ -15,6 +17,8 @@ use std::{
     thread,
     time::Duration,
 };
+pub use tags::Details;
+use tags::{Edit, Key};
 pub type Result<T> = std::result::Result<T, String>;
 pub type Stop = Arc<AtomicBool>;
 #[derive(Clone, Default, Debug)]
@@ -37,6 +41,7 @@ pub struct Track {
     pub language: String,
     pub bitrate: u64,
     pub extra: Vec<(String, String)>,
+    pub details: Details,
 }
 #[derive(Clone, Default)]
 pub struct Book {
@@ -46,6 +51,7 @@ pub struct Book {
     pub author: String,
     pub narrator: String,
     pub cover: Vec<u8>,
+    pub details: Details,
 }
 pub fn name(p: &Path) -> String {
     p.file_stem()
@@ -302,7 +308,23 @@ pub fn probe(path: &Path, stop: &Stop) -> Result<Track> {
         tag,
         string(&f["format_name"]).split(',').any(|x| x == "mp4"),
     );
+    let asin = Some(tag(&["asin", "audible_asin", "cdek"]).trim().to_uppercase())
+        .filter(|v| crate::sources::valid_asin(v));
+    let details = Details {
+        series: tag(SERIES),
+        series_index: tag(SERIES_INDEX),
+        language: Some(tag(&["language"]))
+            .filter(|l| l != "und")
+            .unwrap_or_default(),
+        publisher: tag(&["publisher"]),
+        date: tag(&["date"]),
+        isbn: tag(&["isbn"]),
+        asin: asin.clone().unwrap_or_default(),
+        copyright: tag(&["copyright"]),
+        description: tag(&["synopsis", "description"]),
+    };
     Ok(Track {
+        details,
         path: path.to_owned(),
         title: tag(&["title"]),
         album: tag(&["album"]),
@@ -341,11 +363,7 @@ pub fn probe(path: &Path, stop: &Stop) -> Result<Track> {
             (!value.is_empty()).then(|| (k.to_string(), value))
         })
         // Audible ASIN written by download tools; used only for Audible lookups.
-        .chain(
-            Some(tag(&["asin", "audible_asin", "cdek"]).trim().to_uppercase())
-                .filter(|v| crate::sources::valid_asin(v))
-                .map(|v| ("asin".to_string(), v)),
-        )
+        .chain(asin.map(|v| ("asin".to_string(), v)))
         .collect(),
         cover: streams
             .iter()
@@ -512,6 +530,7 @@ impl Book {
         }
         if self.tracks.is_empty() {
             let t = &tracks[0];
+            self.details = t.details.clone();
             self.author = tracks
                 .iter()
                 .find(|t| !t.author.is_empty())
@@ -618,6 +637,223 @@ pub fn chapter_list(book: &Book, lens: &[f64]) -> Vec<(String, f64, String)> {
         offset += len;
     }
     result
+}
+const SERIES: &[&str] = &["series", "series_name"];
+const SERIES_INDEX: &[&str] = &["series-part", "series_part", "series part", "series_index"];
+/// ISO 639-2 for an M4B: "ru" and "ru-RU" are "rus" there.
+fn language3(code: &str) -> String {
+    let c = code.split('-').next().unwrap_or("").to_lowercase();
+    match c.as_str() {
+        "en" => "eng",
+        "ru" => "rus",
+        "de" => "deu",
+        "fr" => "fra",
+        "es" => "spa",
+        "it" => "ita",
+        "pt" => "por",
+        "uk" => "ukr",
+        "be" => "bel",
+        "pl" => "pol",
+        "cs" => "ces",
+        "nl" => "nld",
+        "sv" => "swe",
+        "ja" => "jpn",
+        "zh" => "zho",
+        "ko" => "kor",
+        "tr" => "tur",
+        _ => &c,
+    }
+    .into()
+}
+// The short description field holds 255 characters at most.
+fn short(s: &str) -> String {
+    if s.chars().count() <= 255 {
+        return s.into();
+    }
+    let cut: String = s.chars().take(254).collect();
+    let cut = cut.rsplit_once(char::is_whitespace).map_or(&*cut, |x| x.0);
+    format!("{}…", cut.trim_end())
+}
+/// Tag changes for a book made from `from`. `all` also repeats the unchanged
+/// fields that FFmpeg drops when it writes a new M4B.
+fn edits(book: &Book, from: &Track, all: bool) -> Vec<Edit> {
+    let (new, old) = (&book.details, &from.details);
+    let mut out = vec![];
+    let mut free = |main: &'static str, others: &[&'static str], a: &str, b: &str| {
+        if all || a.trim() != b {
+            out.push(Edit::text(Key::Free(main), a));
+            out.extend(others.iter().map(|k| Edit::text(Key::Free(k), "")));
+        }
+    };
+    free("SERIES", &SERIES[1..], &new.series, &old.series);
+    free(
+        "SERIES-PART",
+        &SERIES_INDEX[1..],
+        &new.series_index,
+        &old.series_index,
+    );
+    free(
+        "LANGUAGE",
+        &[],
+        &language3(&new.language),
+        &language3(&old.language),
+    );
+    free("PUBLISHER", &[], &new.publisher, &old.publisher);
+    free("ISBN", &[], &new.isbn, &old.isbn);
+    free("ASIN", &["audible_asin", "cdek"], &new.asin, &old.asin);
+    free(
+        "NARRATOR",
+        &[
+            "narrators",
+            "narrated by",
+            "read by",
+            "reader",
+            "чтец",
+            "исполнитель",
+        ],
+        &book.narrator,
+        &from.narrator,
+    );
+    for (key, a, b) in [
+        (b"\xa9day", &new.date, &old.date),
+        (b"cprt", &new.copyright, &old.copyright),
+    ] {
+        if a.trim() != b {
+            out.push(Edit::text(Key::Plain(key), a))
+        }
+    }
+    if new.description.trim() != old.description {
+        out.push(Edit::text(Key::Plain(b"ldes"), &new.description));
+        out.push(Edit::text(
+            Key::Plain(b"desc"),
+            &short(new.description.trim()),
+        ));
+        // Many players show the comment; replace it only if it held the same text.
+        let comment = from.extra.iter().find(|x| x.0 == "comment");
+        if comment.is_none_or(|(_, c)| *c == old.description || *c == short(&old.description)) {
+            out.push(Edit::text(Key::Plain(b"\xa9cmt"), &new.description));
+        }
+    }
+    out
+}
+fn same_details(book: &Book, t: &Track) -> bool {
+    let (a, b) = (&book.details, &t.details);
+    [
+        (&a.series, &b.series),
+        (&a.series_index, &b.series_index),
+        (&a.publisher, &b.publisher),
+        (&a.date, &b.date),
+        (&a.isbn, &b.isbn),
+        (&a.asin, &b.asin),
+        (&a.copyright, &b.copyright),
+        (&a.description, &b.description),
+    ]
+    .iter()
+    .all(|(a, b)| a.trim() == b.trim())
+        && (a.language.is_empty() || language3(&a.language) == language3(&b.language))
+}
+/// Saves a copy of a finished M4B with the book's new tags and cover. Audio
+/// and chapters are copied as they are, so nothing is built again.
+pub fn retag(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f32)) -> Result<()> {
+    if out.try_exists().map_err(err)? {
+        return Err(crate::tr!(
+            "Этот файл уже существует. Выберите новое имя.",
+            "This file already exists. Choose a different name."
+        )
+        .into());
+    }
+    let [t] = &book.tracks[..] else {
+        return Err(crate::tr!(
+            "Так можно сохранить только книгу из одного файла M4B",
+            "Only a book in one M4B file can be saved this way"
+        )
+        .into());
+    };
+    if !book.renames.is_empty() {
+        return Err(crate::tr!(
+            "Названия глав изменены: для них нужна сборка M4B",
+            "Chapter titles were changed: they need a new M4B build"
+        )
+        .into());
+    }
+    let mut list = edits(book, t, false);
+    if book.title.trim() != t.title {
+        for k in [b"\xa9nam", b"\xa9alb"] {
+            list.push(Edit::text(Key::Plain(k), &book.title));
+        }
+    }
+    if book.author.trim() != t.author {
+        for k in [b"\xa9ART", b"aART"] {
+            list.push(Edit::text(Key::Plain(k), &book.author));
+        }
+        for k in ["author", "book_author", "bookauthor", "автор"] {
+            list.push(Edit::text(Key::Free(k), ""));
+        }
+    }
+    if book.narrator.trim() != t.narrator {
+        list.push(Edit::text(Key::Plain(b"\xa9wrt"), &book.narrator));
+    }
+    let picture = |p: &Path, i: Option<u64>| i.map_or(Ok(vec![]), |i| art(p, i, stop));
+    if book.cover != picture(&t.path, t.cover)? {
+        list.push(Edit {
+            key: Key::Plain(b"covr"),
+            value: (!book.cover.is_empty()).then(|| book.cover.clone()),
+        });
+    }
+    let parent = out.parent().ok_or(crate::tr!(
+        "Нужна папка назначения",
+        "Choose a destination folder"
+    ))?;
+    let stage = tempfile::Builder::new()
+        .prefix("BookSplice-")
+        .suffix(".partial.m4b")
+        .tempfile_in(parent)
+        .map_err(err)?
+        .into_temp_path();
+    let label = crate::tr!("Копирование", "Copying");
+    tags::copy(&t.path, &stage, &list, stop, |p| {
+        progress(label.into(), p * 0.8)
+    })?;
+    progress(
+        crate::tr!("Проверка глав и звука", "Checking chapters and audio").into(),
+        0.82,
+    );
+    let packets = |p: &Path| {
+        run(
+            tool("ffmpeg")?
+                .arg("-i")
+                .arg(p)
+                .args(["-map", "0:a:0", "-c", "copy", "-f", "hash", "-"]),
+            stop,
+        )
+    };
+    let a = probe(&stage, stop)?;
+    let (before, after) = thread::scope(|s| {
+        let before = s.spawn(|| packets(&t.path));
+        let after = packets(&stage);
+        (
+            before.join().unwrap_or_else(|_| Err("ffmpeg".into())),
+            after,
+        )
+    });
+    if before? != after?
+        || a.chapters != t.chapters
+        || a.seconds != t.seconds
+        || a.config != t.config
+        || a.title != book.title.trim()
+        || a.author != book.author.trim()
+        || a.narrator != book.narrator.trim()
+        || !same_details(book, &a)
+        || picture(&stage, a.cover)? != book.cover
+    {
+        return Err(crate::tr!(
+            "Копия не прошла проверку. Соберите книгу заново.",
+            "The copy did not pass the check. Build the book again instead."
+        )
+        .into());
+    }
+    check(stop)?;
+    publish(stage, out).map_err(err)
 }
 fn metadata(marks: &[(f64, String)], total: f64, rate: u32) -> Result<String> {
     let mut data = String::from(";FFMETADATA1\n");
@@ -969,9 +1205,9 @@ pub fn convert(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f
     for (key, value) in &first.extra {
         c.arg("-metadata").arg(format!("{key}={value}"));
     }
-    if first.language.len() == 3 {
-        c.arg("-metadata:s:a:0")
-            .arg(format!("language={}", first.language));
+    let language = language3(&book.details.language);
+    if language.len() == 3 {
+        c.arg("-metadata:s:a:0").arg(format!("language={language}"));
     }
     // Pipe to a seekable file via stdout is not portable. Reserve the output exclusively.
     c.args([
@@ -1022,6 +1258,7 @@ pub fn convert(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f
     if !parts.is_empty() {
         timeline::apply(&stage, rate, &parts)?;
     }
+    tags::apply(&stage, &edits(book, first, true))?;
     progress(
         crate::tr!("Проверка глав и звука", "Checking chapters and audio").into(),
         0.91,
@@ -1040,6 +1277,7 @@ pub fn convert(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f
             }
         || a.title != book.title.trim()
         || (!book.cover.is_empty() && a.cover.is_none())
+        || !same_details(book, &a)
     {
         return Err(crate::trf!(
             "Не прошла проверка M4B. Ожидалось {total:.3} с, получено {:.3} с.",
@@ -1273,6 +1511,170 @@ mod tests {
         let no = base.join("cancel.m4b");
         assert!(convert(&single, &no, &stop, |_, _| {}).is_err());
         assert!(!no.exists());
+    }
+    fn sample(p: &Path, extra: &[&str]) {
+        run(
+            tool("ffmpeg")
+                .unwrap()
+                .args([
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=3",
+                    "-c:a",
+                    "aac",
+                ])
+                .args(extra)
+                .arg(p),
+            &Stop::default(),
+        )
+        .unwrap();
+    }
+    fn details() -> Details {
+        Details {
+            series: "Архив Буресвета".into(),
+            series_index: "3.5".into(),
+            language: "ru".into(),
+            publisher: "Азбука".into(),
+            date: "2021-05".into(),
+            isbn: "9785389324961".into(),
+            asin: "B0D9JRXHPT".into(),
+            copyright: "© Автор".into(),
+            description: format!("Первый абзац.\n\n{}", "слово ".repeat(80).trim()),
+        }
+    }
+    #[test]
+    fn details_survive_a_build() {
+        let stop = Stop::default();
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.m4a");
+        sample(&src, &["-metadata", "comment=Свой текст"]);
+        let mut b = Book::default();
+        b.add(vec![probe(&src, &stop).unwrap()], vec![]);
+        b.title = "Книга".into();
+        b.author = "Автор".into();
+        b.narrator = "Чтец".into();
+        b.details = details();
+        let one = dir.path().join("1.m4b");
+        convert(&b, &one, &stop, |_, _| {}).unwrap();
+        let t = probe(&one, &stop).unwrap();
+        let mut want = details();
+        want.language = "rus".into();
+        assert_eq!(t.details, want);
+        let get = |k: &str| t.extra.iter().find(|x| x.0 == k).unwrap().1.clone();
+        assert_eq!(get("comment"), "Свой текст");
+        assert!(get("description").ends_with('…') && get("description").chars().count() <= 255);
+        // Building from that M4B keeps every detail.
+        let mut again = Book::default();
+        again.add(vec![t], vec![]);
+        let two = dir.path().join("2.m4b");
+        convert(&again, &two, &stop, |_, _| {}).unwrap();
+        assert_eq!(probe(&two, &stop).unwrap().details, want);
+    }
+    #[test]
+    fn retags_without_a_build() {
+        let stop = Stop::default();
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("raw.m4a");
+        sample(&raw, &[]);
+        let mut b = Book::default();
+        b.add(vec![probe(&raw, &stop).unwrap()], vec![]);
+        (b.title, b.author) = ("Книга".into(), "Автор".into());
+        b.tracks[0].chapters = vec![(0., "Пролог".into()), (1.5, "Глава 1".into())];
+        let built = dir.path().join("built.m4b");
+        convert(&b, &built, &stop, |_, _| {}).unwrap();
+        // moov before the audio, so every offset has to move; and no tags at all.
+        let fast = dir.path().join("fast.m4b");
+        run(
+            tool("ffmpeg")
+                .unwrap()
+                .arg("-i")
+                .arg(&built)
+                .args([
+                    "-map",
+                    "0:a",
+                    "-c",
+                    "copy",
+                    "-movflags",
+                    "+faststart",
+                    "-f",
+                    "ipod",
+                ])
+                .arg(&fast),
+            &stop,
+        )
+        .unwrap();
+        let bare = dir.path().join("bare.m4b");
+        run(
+            tool("ffmpeg")
+                .unwrap()
+                .arg("-i")
+                .arg(&built)
+                .args(["-map", "0:a", "-c", "copy", "-map_metadata", "-1"])
+                .args(["-fflags", "+bitexact", "-empty_hdlr_name", "1", "-f", "mp4"])
+                .arg(&bare),
+            &stop,
+        )
+        .unwrap();
+        let picture = |n: u32| {
+            let p = dir.path().join("p.png");
+            image::RgbImage::new(n, n).save(&p).unwrap();
+            fs::read(p).unwrap()
+        };
+        for (i, src) in [&built, &fast, &bare].into_iter().enumerate() {
+            let before = fs::read(src).unwrap();
+            let mut b = Book::default();
+            b.add(vec![probe(src, &stop).unwrap()], vec![]);
+            b.title = "Новое имя".into();
+            b.author = "Другой".into();
+            b.narrator = "Чтец".into();
+            b.details = details();
+            b.cover = picture(400);
+            let out = dir.path().join(format!("out{i}.m4b"));
+            retag(&b, &out, &stop, |_, _| {}).unwrap_or_else(|e| panic!("{i} {e}"));
+            assert_eq!(fs::read(src).unwrap(), before);
+            assert!(retag(&b, &out, &stop, |_, _| {}).is_err());
+            // Everything decodes, and the tags can be cleared again.
+            run(
+                tool("ffmpeg")
+                    .unwrap()
+                    .arg("-i")
+                    .arg(&out)
+                    .args(["-f", "null", "-"]),
+                &stop,
+            )
+            .unwrap();
+            let t = probe(&out, &stop).unwrap();
+            assert_eq!(t.details.series, "Архив Буресвета");
+            assert_eq!(t.album, "Новое имя");
+            let cover = art(&out, t.cover.unwrap(), &stop).unwrap();
+            assert_eq!(cover, b.cover);
+            let mut c = Book::default();
+            c.add(vec![t], cover);
+            c.details = Details {
+                language: "ru".into(),
+                ..Default::default()
+            };
+            c.cover.clear();
+            let clean = dir.path().join(format!("clean{i}.m4b"));
+            retag(&c, &clean, &stop, |_, _| {}).unwrap();
+            let t = probe(&clean, &stop).unwrap();
+            assert_eq!((t.cover, t.details.isbn.as_str()), (None, ""));
+            assert_eq!(t.details.description, "");
+            // A changed chapter title needs a build.
+            c.renames.insert("c0-0".into(), "Другая".into());
+            assert!(retag(&c, &dir.path().join("no.m4b"), &stop, |_, _| {}).is_err());
+        }
+        // Only the results are left, no partial files.
+        let left = fs::read_dir(dir.path()).unwrap().flatten();
+        assert!(!left
+            .into_iter()
+            .any(|e| e.file_name().to_string_lossy().contains("partial")));
+        let stopped = Stop::new(AtomicBool::new(true));
+        let mut b = Book::default();
+        b.add(vec![probe(&built, &stop).unwrap()], vec![]);
+        assert!(retag(&b, &dir.path().join("x.m4b"), &stopped, |_, _| {}).is_err());
+        assert!(!dir.path().join("x.m4b").exists());
     }
     #[test]
     fn formats_and_missing_cover() {
