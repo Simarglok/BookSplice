@@ -46,15 +46,17 @@ Or: *“Scan ~/Books for ebooks without a cover or author. For each one, find th
 
 | Tool | What it does |
 | --- | --- |
-| `scan_library` | Finds books in a folder tree: each folder with audio files. Disc folders such as CD 1 and CD 2 are merged into their book. Reads only names and sizes, and reports existing .m4b files; `already_m4b` marks folders that hold only finished books. |
-| `open_book` | Reads files or folders as one book: tags, durations, embedded chapters and cover. Returns a `book_id` and the chapter list with ids. Audible AAX/AAXC and FairPlay-protected files are skipped as DRM. |
-| `get_book` | Shows the current metadata, chapters, cover and build state. |
-| `find_metadata` | Looks up the edition in Audible, by ASIN or by title, author and runtime, then in MusicBrainz. Matches chapter titles by duration. For Russian books it also looks in LitRes: the audiobook with the same runtime gives the credits, series, ISBN, description and cover, and the contents of its ebook give chapter titles, checked against the chapter lengths. `litres_contents` has the whole contents list. Returns suggestions only; `musicbrainz_busy` means MusicBrainz did not answer, so try again later. |
-| `update_book` | Sets the title, author, narrator, series and number, description, publisher, date, language, ISBN, ASIN, copyright, chapter titles by id and the cover, from a local file, an Open Library id or a `cover_url` from `find_metadata`. Every value is checked before anything changes. |
+| `scan_library` | Finds books in a folder tree: each folder with audio files. Disc folders such as CD 1 and CD 2 are merged into their book. Reads only names and sizes. Folders are relative to `root`, which `open_book` accepts too; `finished` marks folders that hold only M4B files. |
+| `open_book` | Reads files or folders as one book: tags, durations, embedded chapters and cover. Returns a `book_id` and a summary: how many chapters, how many are only numbered, the first and last titles. Audible AAX/AAXC and FairPlay-protected files are skipped as DRM. |
+| `get_book` | Shows the current metadata, cover and build state. `include: ["chapters"]` lists every chapter with its id, `"files"` every source file, `"description"` the whole description. |
+| `find_metadata` | Looks up the edition in Audible, by ASIN or by title, author and runtime, then in MusicBrainz. Matches chapter titles by duration. For Russian books it also looks in LitRes: the audiobook with the same runtime gives the credits, series, ISBN, description and cover, and the contents of its ebook give chapter titles, checked against the chapter lengths. Changes nothing. Returns the fields, a count and a sample of the chapter titles, and in `searched` what every catalog answered. When one file holds several chapters, its title has all their names. `include` shows all titles, the whole description or the contents list from LitRes, without a new search. |
+| `update_book` | Takes suggestions of the last `find_metadata` by name: `apply: ["fields", "cover", "duration_match"]`, without those in `skip`. Or sets the title, author, narrator, series and number, description, publisher, date, language, ISBN, ASIN, copyright, chapter titles by id and the cover, from a local file, an Open Library id or a `cover_url` from `find_metadata`. Every value is checked before anything changes. Returns only what changed. |
 | `find_covers` | Searches Open Library for covers. The app itself also searches Apple Books and LitRes. |
 | `build_m4b` | Builds and verifies an M4B in the background. |
 | `save_tags` | Saves a checked copy of a finished M4B with new title, credits, details and cover, without building it again. Audio and chapters are copied as they are. For new chapter titles use `build_m4b`. |
-| `build_status`, `cancel_build`, `close_book` | Follow, stop or forget a build or a book. |
+| `build_status` | Shows the progress. `wait_seconds` (up to 50) answers when the build ends. When it is done, `saved` has the length, chapters and cover read from the new file. |
+| `cancel_build`, `close_book` | Stop a build or forget a book. |
+| `check_m4b` | Checks finished files or a whole folder: unreadable files, no cover, author or chapters, chapters that are only numbered. With `compare_with` also against the source: length, number of chapters, lost details, books without a result. Files that are only in iCloud are not downloaded. |
 
 ### Ebooks
 
@@ -69,11 +71,15 @@ Or: *“Scan ~/Books for ebooks without a cover or author. For each one, find th
 | `save_ebook` | Writes a new, verified EPUB to an absolute path. |
 | `close_ebook` | Forgets an open ebook. |
 
-Suggestions have a `confidence` value:
+Suggestions have a confidence. Its name is what `apply` takes:
 - `duration_match`: the chapter durations agree with the edition.
 - `text_length`: the titles come from the contents of the LitRes ebook, and the lengths of its chapters follow the lengths of the audio. Check a few against the audio.
 - `order_only`: the titles were matched by position only. Check these against the audio.
-- `edition_fields`: the book fields come from the matched edition.
+- `fields` and `cover`: the book fields and the cover of the matched edition.
+
+### Short answers
+
+Answers hold what an agent needs for the next step. Chapter lists, file lists and long descriptions come only when they are named in `include`, and `apply` takes values that the server already has. A book with 76 chapters needs about 3,000 characters from `open_book` to `update_book`, instead of about 50,000 before 0.5.1 Beta 4.
 
 ## Safety
 

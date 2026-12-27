@@ -1,8 +1,19 @@
-## BookSplice 0.5.1 Beta 3
+## BookSplice 0.5.1 Beta 4
 
 [Open the beta web app](https://simarglok.github.io/BookSplice/beta/) · [Stable web app](https://simarglok.github.io/BookSplice/) · [Stable desktop release](https://github.com/Simarglok/BookSplice/releases/latest)
 
-New in the **Ebooks** tab, the web app and the MCP server:
+New in the MCP server, so that agents do less by hand and use far fewer tokens:
+
+- **Short answers.** Long chapter lists, file lists and descriptions come only when the agent asks for them with `include`. A book with 76 chapters now takes about 3,000 characters from opening to new metadata, instead of about 50,000.
+- **Suggestions by name.** `update_book` with `apply` takes the fields, the cover and the chapter titles found by `find_metadata`. The agent does not copy them back.
+- **Several chapters in one file** keep all their names, like “74. Ghostblood • 75. In the Top Room”.
+- **`check_m4b`** checks a whole folder of finished books in one call and compares it with the sources: length, chapters, lost details, missing books.
+- **Clear search results.** `find_metadata` says what Audible, MusicBrainz and LitRes each answered.
+- **No polling.** `build_status` can wait until the build ends.
+
+The shape of the answers of `scan_library`, `open_book`, `get_book`, `find_metadata`, `update_book`, `update_ebook` and `save_ebook` has changed. Scripts that read them need an update.
+
+From Beta 3, in the **Ebooks** tab, the web app and the MCP server:
 
 - **HTML to EPUB.** Open an `.html`, `.htm` or `.xhtml` file and save it as an EPUB. Contents are made from the headings, and the title, author, language and description are taken from the page.
 - **Downloads from the Archive of Our Own.** Author, series, fandoms, relationships, tags, summary, language and date go into the book's details, and each chapter is in the contents.
@@ -32,7 +43,18 @@ The macOS archive is for Apple Silicon, ad hoc signed and not notarized. Extract
 
 [Открыть бета-версию PWA](https://simarglok.github.io/BookSplice/beta/) · [Стабильная PWA](https://simarglok.github.io/BookSplice/)
 
-Новое на вкладке «Электронные книги», в веб-версии и на сервере MCP:
+Новое на сервере MCP, чтобы агенты меньше делали вручную и тратили гораздо меньше токенов:
+
+- **Короткие ответы.** Полные списки глав и файлов и длинные описания приходят, только если агент просит их через `include`. Книга из 76 глав от открытия до новых данных занимает около 3 000 символов вместо 50 000.
+- **Применение по имени.** `update_book` с параметром `apply` сам берёт поля, обложку и названия глав, которые нашёл `find_metadata`. Агенту не нужно пересылать их обратно.
+- **Несколько глав в одном файле** сохраняют все названия, например «74. Ghostblood • 75. In the Top Room».
+- **`check_m4b`** одним вызовом проверяет папку готовых книг и сравнивает её с исходниками: длительность, главы, потерянные данные, недостающие книги.
+- **Понятный результат поиска.** `find_metadata` сообщает, что ответили Audible, MusicBrainz и ЛитРес.
+- **Без опроса.** `build_status` умеет ждать окончания сборки.
+
+Формат ответов `scan_library`, `open_book`, `get_book`, `find_metadata`, `update_book`, `update_ebook` и `save_ebook` изменился. Скрипты, которые их читают, нужно обновить.
+
+Из Beta 3, на вкладке «Электронные книги», в веб-версии и на сервере MCP:
 
 - **HTML в EPUB.** Откройте файл `.html`, `.htm` или `.xhtml` и сохраните его как EPUB. Оглавление собирается из заголовков, а название, автор, язык и описание берутся со страницы.
 - **Файлы с Archive of Our Own.** Автор, серия, фэндомы, отношения, теги, описание, язык и дата попадают в данные книги, а каждая глава – в оглавление.

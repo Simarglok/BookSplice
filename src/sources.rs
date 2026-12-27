@@ -153,12 +153,20 @@ pub struct Aligned {
     pub timed: bool,
     pub first: usize,
     pub last: usize,
+    // Every real chapter of the group; `title` is only the longest one.
+    pub all: Vec<String>,
 }
 pub fn tolerance(t: f64) -> f64 {
     (t * 0.01).max(3.)
 }
 fn loose(t: f64) -> f64 {
     (t * 0.05).max(10.)
+}
+fn credits(title: &str) -> bool {
+    let t = title.to_lowercase();
+    ["credits", "disclaimer", "copyright", "титры"]
+        .iter()
+        .any(|w| t.contains(w))
 }
 // One consecutive group of chapters per track, matched by duration. Credits
 // and part headings merge into a neighbour and the longest chapter names the
@@ -215,6 +223,11 @@ pub fn align(tracks: &[f64], chapters: &[Chapter]) -> Option<Vec<Aligned>> {
             timed: (seconds - tracks[i - 1]).abs() <= tolerance(tracks[i - 1]),
             first: start + 1,
             last: j,
+            all: group
+                .iter()
+                .filter(|c| std::ptr::eq(*c, main) || (c.seconds >= 60. && !credits(&c.title)))
+                .map(|c| c.title.clone())
+                .collect(),
         });
         j = start;
     }
@@ -595,7 +608,7 @@ pub struct Direct {
     // MusicBrainz did not answer, so "not found" is not final.
     pub busy: bool,
 }
-fn generic(s: &str) -> bool {
+pub(crate) fn generic(s: &str) -> bool {
     let s = s.trim().to_lowercase();
     let words = [
         "track",
@@ -1045,6 +1058,13 @@ mod tests {
                 ("2. Middle", 5, 5, true),
                 ("Epilogue", 6, 7, true)
             ]
+        );
+        // Two chapters in one file keep both names; headings and credits do not.
+        let a = align(&[2384., 5634., 841.], &chapters).unwrap();
+        assert_eq!(a[1].all, ["1. Start", "2. Middle"]);
+        assert_eq!(
+            (&a[0].all[..], &a[2].all[..]),
+            (&["Prologue".to_string()][..], &["Epilogue".to_string()][..])
         );
         assert!(align(&[2384., 3476., 2157.], &chapters).is_none());
         assert!(align(&[600.; 4], &chapters).is_none());

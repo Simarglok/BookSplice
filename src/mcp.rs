@@ -27,12 +27,16 @@ struct Build {
     message: String,
     progress: f32,
     output: PathBuf,
+    // The saved file, read back.
+    saved: Value,
 }
 struct Entry {
     book: Book,
     skipped: Vec<String>,
     build: Arc<Mutex<Build>>,
     stop: Stop,
+    // The last search with its arguments: update_book applies it by name.
+    found: Option<(Value, Value)>,
 }
 // An ebook being edited: the EPUB (converted from FB2 if need be), the
 // metadata and cover to write, and the last file saved.
@@ -152,7 +156,7 @@ fn details_json(d: &media::Details) -> Value {
 fn valid_text(s: &str) -> bool {
     !s.trim().is_empty() && s.chars().count() <= 250 && !s.chars().any(char::is_control)
 }
-fn audio(p: &Path) -> bool {
+pub(crate) fn audio(p: &Path) -> bool {
     p.extension()
         .and_then(|x| x.to_str())
         .is_some_and(|x| AUDIO.contains(&x.to_ascii_lowercase().as_str()))
@@ -212,7 +216,7 @@ impl Server {
                     Err(e) => (json!({ "error": e }), true),
                 };
                 Ok(json!({
-                    "content": [{"type": "text", "text": serde_json::to_string_pretty(&value).unwrap()}],
+                    "content": [{"type": "text", "text": value.to_string()}],
                     "structuredContent": value,
                     "isError": error,
                 }))
@@ -231,13 +235,18 @@ impl Server {
         match name {
             "scan_library" => scan_library(a),
             "open_book" => self.open_book(a),
-            "get_book" => Ok(summary(self.entry(a)?)),
-            "find_metadata" => find_metadata(&self.entry(a)?.book, a),
+            "get_book" => Ok(summary(self.entry(a)?, &include(a)?)),
+            "find_metadata" => self.find(a),
             "update_book" => self.update_book(a),
             "find_covers" => find_covers(a),
             "build_m4b" => self.write(a, media::convert),
             "save_tags" => self.save_tags(a),
-            "build_status" => Ok(status(self.entry(a)?)),
+            "build_status" => {
+                let e = self.entry(a)?;
+                wait(a, || e.build.lock().unwrap().state != "running");
+                Ok(status(e))
+            }
+            "check_m4b" => check_m4b(a),
             "cancel_build" => {
                 let e = self.entry(a)?;
                 e.stop.store(true, Relaxed);
@@ -450,7 +459,7 @@ impl Server {
         }
         // Later changes are not in the saved copy.
         e.saved = None;
-        Ok(ebook_summary(e))
+        Ok(short_ebook(e, a["toc"].is_array()))
     }
     fn save_ebook(&mut self, a: &Value) -> Result<Value, String> {
         let out = PathBuf::from(text(&a["output"]).ok_or("output is required")?);
@@ -487,22 +496,15 @@ impl Server {
             false,
         )?;
         e.saved = Some(out.clone());
-        let mut v = ebook_summary(e);
+        let mut v = short_ebook(e, false);
         v["saved"] = json!(out);
         v["verified"] = json!(true);
         Ok(v)
     }
 
     fn open_book(&mut self, a: &Value) -> Result<Value, String> {
-        let paths: Vec<PathBuf> = a["paths"]
-            .as_array()
-            .ok_or("paths must be a list of files or folders")?
-            .iter()
-            .filter_map(|p| text(p).map(PathBuf::from))
-            .collect();
-        if paths.is_empty() || paths.iter().any(|p| !p.is_absolute()) {
-            return fail("paths must be absolute file or folder paths");
-        }
+        let include = include(a)?;
+        let paths = paths(a)?;
         let stop: Stop = Arc::new(AtomicBool::new(false));
         let (tracks, cover, skipped) = media::scan(paths, &stop, |_, _| {})?;
         let mut book = Book::default();
@@ -519,11 +521,31 @@ impl Server {
                     ..Default::default()
                 })),
                 stop: Arc::new(AtomicBool::new(false)),
+                found: None,
             },
         );
-        let mut v = summary(&self.books[&id]);
+        let mut v = summary(&self.books[&id], &include);
         v["book_id"] = json!(id);
         Ok(v)
+    }
+
+    // Repeating a search only to see more of it uses the last answer.
+    fn find(&mut self, a: &Value) -> Result<Value, String> {
+        let include = include(a)?;
+        let e = self.entry_mut(a)?;
+        let key = json!([a["asin"], a["title"], a["author"]]);
+        let known = e
+            .found
+            .as_ref()
+            .filter(|f| !include.is_empty() && f.0 == key)
+            .map(|f| f.1.clone());
+        let v = match known {
+            Some(v) => v,
+            None => find_metadata(&e.book, a)?,
+        };
+        let brief = brief(&e.book, &v, &include);
+        e.found = Some((key, v));
+        Ok(brief)
     }
 
     fn update_book(&mut self, a: &Value) -> Result<Value, String> {
@@ -532,6 +554,8 @@ impl Server {
             return fail("A build is running for this book. Wait or cancel it first.");
         }
         let layout = layout(&e.book);
+        let (a, left) = &apply(e, a)?;
+        let before = (e.book.clone(), titles(&e.book));
         // Validate everything first, then apply, so a bad value changes nothing.
         let mut fields = vec![];
         for k in ["title", "author", "narrator"] {
@@ -605,7 +629,11 @@ impl Server {
         if a["remove_cover"].as_bool() == Some(true) {
             b.cover.clear();
         }
-        Ok(summary(e))
+        let mut v = changes(&before.0, &before.1, b);
+        if !left.is_empty() {
+            v["not_applied"] = json!(left);
+        }
+        Ok(v)
     }
 
     fn save_tags(&mut self, a: &Value) -> Result<Value, String> {
@@ -643,8 +671,8 @@ impl Server {
             *b = Build {
                 state: "running",
                 message: "Starting".into(),
-                progress: 0.,
                 output: out.clone(),
+                ..Default::default()
             };
         }
         e.stop = Arc::new(AtomicBool::new(false));
@@ -657,12 +685,17 @@ impl Server {
                 b.progress = p;
             });
             let result = how(&book, &out, &stop, progress);
+            let saved = result
+                .is_ok()
+                .then(|| crate::inspect::saved(&out))
+                .flatten();
             let mut b = build.lock().unwrap();
             match result {
                 Ok(()) => {
                     b.state = "done";
                     b.progress = 1.;
                     b.message = "M4B saved and verified".into();
+                    b.saved = saved.unwrap_or_default();
                 }
                 Err(m) => {
                     b.state = if stop.load(Relaxed) {
@@ -807,6 +840,16 @@ fn ebook_summary(e: &Ebook) -> Value {
             "Call save_ebook with a new .epub path to write the changes."
         },
     })
+}
+// After a change or a save the agent has seen the contents already.
+fn short_ebook(e: &Ebook, toc: bool) -> Value {
+    let mut v = ebook_summary(e);
+    if !toc {
+        v.as_object_mut().unwrap().remove("toc");
+    }
+    let d = clip(v["metadata"]["description"].as_str().unwrap_or(""), false);
+    v["metadata"]["description"] = json!(d);
+    v
 }
 fn ebook_format(p: &Path) -> Option<&'static str> {
     let n = p.file_name()?.to_string_lossy().to_lowercase();
@@ -1095,51 +1138,321 @@ fn tag_asin(b: &Book) -> Option<String> {
     })
 }
 
-fn summary(e: &Entry) -> Value {
+fn paths(a: &Value) -> Result<Vec<PathBuf>, String> {
+    let list = a["paths"]
+        .as_array()
+        .ok_or("paths must be a list of files or folders")?;
+    let root = text(&a["root"]).map(PathBuf::from);
+    if root.as_ref().is_some_and(|r| !r.is_absolute()) {
+        return fail("root must be an absolute path");
+    }
+    let out: Vec<PathBuf> = list
+        .iter()
+        .filter_map(text)
+        .map(|p| root.as_ref().map_or(PathBuf::from(p), |r| r.join(p)))
+        .collect();
+    if out.is_empty() || out.iter().any(|p| !p.is_absolute()) {
+        return fail("paths must be absolute, or relative to root");
+    }
+    Ok(out)
+}
+fn include(a: &Value) -> Result<Vec<String>, String> {
+    let Some(v) = a.get("include").filter(|v| !v.is_null()) else {
+        return Ok(vec![]);
+    };
+    v.as_array()
+        .and_then(|l| l.iter().map(|x| text(x).map(str::to_string)).collect())
+        .ok_or_else(|| "include must be a list of strings".into())
+}
+// Waits until `ready`, up to wait_seconds, so an agent need not ask again and again.
+fn wait(a: &Value, ready: impl Fn() -> bool) {
+    let secs = a["wait_seconds"].as_u64().unwrap_or(0).min(50);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while !ready() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+fn clip(s: &str, whole: bool) -> String {
+    let n = s.chars().count();
+    if whole || n <= 240 {
+        return s.into();
+    }
+    let start: String = s.chars().take(200).collect();
+    format!("{}… ({n} characters)", start.trim_end())
+}
+// The chapter titles as they will be saved.
+fn titles(b: &Book) -> Vec<(f64, String)> {
+    layout(b)
+        .into_iter()
+        .map(|(id, start, own)| (start, b.renames.get(&id).cloned().unwrap_or(own)))
+        .collect()
+}
+// A few titles from both ends show what kind of titles they are.
+fn sample(list: &[String]) -> Value {
+    if list.len() <= 6 {
+        return json!({ "titles": list });
+    }
+    json!({"first": list[..3], "last": list[list.len() - 2..]})
+}
+fn cover_size(c: &[u8]) -> Value {
+    crate::inspect::size(c).map_or(Value::Null, |(w, h)| json!(format!("{w}×{h}")))
+}
+
+const SHORT_LIST: usize = 12;
+fn summary(e: &Entry, include: &[String]) -> Value {
     let b = &e.book;
+    let has = |k: &str| include.iter().any(|x| x == k);
     let layout = layout(b);
-    let lens = durations(b, &layout);
-    let chapters: Vec<Value> = layout
-        .iter()
-        .zip(&lens)
-        .enumerate()
-        .map(|(i, ((id, start, original), len))| {
-            let title = b.renames.get(id).unwrap_or(original);
-            json!({"id": id, "position": i + 1, "start": media::clock(*start),
-                "seconds": len.round() as u64, "title": title, "renamed": title != original})
-        })
-        .collect();
-    let tracks: Vec<Value> = b
-        .tracks
-        .iter()
-        .map(|t| {
-            json!({"file": t.path, "seconds": t.seconds.round() as u64, "codec": t.codec,
-                "title": t.title, "chapters": t.chapters.len()})
-        })
-        .collect();
+    let titles = titles(b);
+    let names: Vec<String> = titles.iter().map(|t| t.1.clone()).collect();
+    let mut chapters = json!({
+        "count": titles.len(),
+        "numbered": crate::inspect::numbered(&titles),
+        "renamed": b.renames.len(),
+    });
+    if has("chapters") || titles.len() <= SHORT_LIST {
+        chapters["columns"] = json!(["id", "start", "seconds", "title"]);
+        chapters["rows"] = layout
+            .iter()
+            .zip(durations(b, &layout))
+            .zip(&names)
+            .map(|(((id, start, _), len), title)| {
+                json!([id, media::clock(*start), len.round() as u64, title])
+            })
+            .collect();
+    } else {
+        chapters
+            .as_object_mut()
+            .unwrap()
+            .extend(sample(&names).as_object().unwrap().clone());
+    }
+    let folder = b.tracks.first().and_then(|t| t.path.parent());
+    let short = |p: &Path| {
+        folder
+            .and_then(|f| p.strip_prefix(f).ok())
+            .unwrap_or(p)
+            .to_path_buf()
+    };
+    let mut files = json!({
+        "count": b.tracks.len(),
+        "folder": folder,
+        "codec": b.tracks.first().map(|t| &t.codec),
+    });
+    if has("files") {
+        files["columns"] = json!(["file", "seconds", "title", "chapters"]);
+        files["rows"] = b
+            .tracks
+            .iter()
+            .map(|t| {
+                json!([
+                    short(&t.path),
+                    t.seconds.round() as u64,
+                    t.title,
+                    t.chapters.len()
+                ])
+            })
+            .collect();
+    } else {
+        files["first"] = json!(b.tracks.first().map(|t| short(&t.path)));
+        if b.tracks.len() > 1 {
+            files["last"] = json!(b.tracks.last().map(|t| short(&t.path)));
+        }
+    }
+    let mut details = details_json(&b.details);
+    let map = details.as_object_mut().unwrap();
+    map.retain(|_, v| v != "");
+    if let Some(d) = map.get_mut("description") {
+        *d = json!(clip(d.as_str().unwrap_or(""), has("description")));
+    }
     let language = b.tracks.first().map_or("", |t| t.language.as_str());
-    json!({
+    let mut v = json!({
         "title": b.title,
         "author": b.author,
         "narrator": b.narrator,
         "language": crate::sources::detect(language, &b.title, &b.author),
-        "asin": tag_asin(b),
-        "details": details_json(&b.details),
+        "details": details,
         "duration": media::clock(b.seconds()),
         "seconds": b.seconds().round() as u64,
-        "cover": !b.cover.is_empty(),
+        "cover": cover_size(&b.cover),
         "lossless_copy": b.copy_audio(),
-        "tracks": tracks,
-        "skipped_files": e.skipped,
+        "files": files,
         "chapters": chapters,
-        "build": status(e)["build"],
-    })
+    });
+    if let Some(asin) = tag_asin(b) {
+        v["asin"] = json!(asin);
+    }
+    if !e.skipped.is_empty() {
+        v["skipped_files"] = json!(e.skipped);
+    }
+    if e.build.lock().unwrap().state != "idle" {
+        v["build"] = status(e)["build"].take();
+    }
+    v
+}
+// What one update_book call changed, not the whole book again.
+fn changes(old: &Book, was: &[(f64, String)], new: &Book) -> Value {
+    let mut changed = serde_json::Map::new();
+    for (k, a, b) in [
+        ("title", &old.title, &new.title),
+        ("author", &old.author, &new.author),
+        ("narrator", &old.narrator, &new.narrator),
+    ] {
+        if a != b {
+            changed.insert(k.into(), json!(b));
+        }
+    }
+    let (mut a, mut b) = (old.details.clone(), new.details.clone());
+    for k in DETAILS {
+        let v = std::mem::take(detail(&mut b, k));
+        if *detail(&mut a, k) != v {
+            changed.insert(k.into(), json!(clip(&v, false)));
+        }
+    }
+    let now = titles(new);
+    let n = now.iter().zip(was).filter(|(a, b)| a.1 != b.1).count();
+    if n > 0 {
+        changed.insert("chapters".into(), json!(n));
+    }
+    if old.cover != new.cover {
+        changed.insert("cover".into(), cover_size(&new.cover));
+    }
+    json!({"changed": changed, "chapters": now.len(),
+        "numbered_chapters": crate::inspect::numbered(&now)})
+}
+
+const APPLY: [&str; 5] = [
+    "fields",
+    "cover",
+    "duration_match",
+    "text_length",
+    "order_only",
+];
+// Adds the suggestions named in `apply` to the arguments of update_book.
+// Values given in the call go first; `skip` leaves suggestions out. The list
+// names what could not be used.
+fn apply(e: &Entry, a: &Value) -> Result<(Value, Vec<String>), String> {
+    let mut a = a.clone();
+    let list = |k: &str| -> Result<Vec<String>, String> {
+        match a.get(k).filter(|v| !v.is_null()) {
+            None => Ok(vec![]),
+            Some(v) => v
+                .as_array()
+                .and_then(|l| l.iter().map(|x| text(x).map(str::to_string)).collect())
+                .ok_or_else(|| format!("{k} must be a list of strings")),
+        }
+    };
+    let (kinds, skip) = (list("apply")?, list("skip")?);
+    if kinds.is_empty() {
+        return Ok((a, vec![]));
+    }
+    if let Some(k) = kinds.iter().find(|k| !APPLY.contains(&k.as_str())) {
+        return fail(format!(
+            "apply: unknown value {k}; use {}",
+            APPLY.join(", ")
+        ));
+    }
+    let (_, found) = e
+        .found
+        .as_ref()
+        .ok_or("Nothing to apply: call find_metadata for this book first")?;
+    let mut used = std::collections::BTreeSet::new();
+    let mut left = vec![];
+    let mut chapters = match a.get("chapters").filter(|v| !v.is_null()) {
+        None => vec![],
+        Some(v) => v.as_array().ok_or("chapters must be a list")?.clone(),
+    };
+    let own: Vec<Value> = chapters.iter().map(|c| c["id"].clone()).collect();
+    for s in found["suggestions"].as_array().into_iter().flatten() {
+        let (id, value) = (
+            s["id"].as_str().unwrap_or(""),
+            s["value"].as_str().unwrap_or(""),
+        );
+        let chapter = s["position"].is_u64();
+        let kind = if chapter {
+            s["confidence"].as_str().unwrap_or("")
+        } else if id == "cover_url" {
+            "cover"
+        } else {
+            "fields"
+        };
+        if !kinds.iter().any(|k| k == kind) {
+            continue;
+        }
+        used.insert(kind);
+        if skip.iter().any(|k| k == id) {
+            continue;
+        }
+        if chapter {
+            if own.contains(&s["id"]) {
+                continue;
+            }
+            if valid_text(value) {
+                chapters.push(json!({"id": id, "title": value}))
+            } else {
+                left.push(format!("chapter {id}: the title is empty or too long"))
+            }
+        } else if kind == "cover" {
+            let given = ["cover_path", "cover_openlibrary_id", "cover_url"]
+                .iter()
+                .any(|k| a.get(*k).is_some_and(|v| !v.is_null()));
+            if !given && a["remove_cover"] != json!(true) {
+                a["cover_url"] = json!(value)
+            }
+        } else if a.get(id).is_none_or(Value::is_null) {
+            let ok = if DETAILS.contains(&id) {
+                detail_value(id, value).is_ok()
+            } else {
+                valid_text(value)
+            };
+            if ok {
+                a[id] = json!(value)
+            } else {
+                left.push(format!("{id}: the catalog value is not valid"))
+            }
+        }
+    }
+    left.extend(
+        kinds
+            .iter()
+            .filter(|k| !used.contains(k.as_str()))
+            .map(|k| format!("{k}: no such suggestions")),
+    );
+    if !chapters.is_empty() {
+        a["chapters"] = json!(chapters)
+    }
+    Ok((a, left))
 }
 
 fn status(e: &Entry) -> Value {
     let b = e.build.lock().unwrap();
-    json!({"build": {"state": b.state, "progress": (b.progress * 100.).round() / 100.,
-        "message": b.message, "output": b.output}})
+    let mut v = json!({"state": b.state, "progress": (b.progress as f64 * 100.).round() / 100.,
+        "message": b.message, "output": b.output});
+    if !b.saved.is_null() {
+        v["saved"] = b.saved.clone();
+    }
+    json!({ "build": v })
+}
+
+fn check_m4b(a: &Value) -> Result<Value, String> {
+    let other = text(&a["compare_with"])
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    if other
+        .as_ref()
+        .is_some_and(|p| !p.is_absolute() || !p.exists())
+    {
+        return fail("compare_with must be the absolute path of an existing file or folder");
+    }
+    crate::inspect::run(
+        &paths(a)?,
+        other.as_deref(),
+        a["start"].as_u64().unwrap_or(0) as usize,
+        a["limit"]
+            .as_u64()
+            .unwrap_or(crate::inspect::LIMIT as u64)
+            .clamp(1, 1000) as usize,
+        a["list_all"] == json!(true),
+    )
 }
 
 fn scan_library(a: &Value) -> Result<Value, String> {
@@ -1150,7 +1463,7 @@ fn scan_library(a: &Value) -> Result<Value, String> {
     let depth = a["max_depth"].as_u64().unwrap_or(6).min(12) as usize;
     let mut books = vec![];
     let mut truncated = false;
-    fn walk(dir: &Path, depth: usize, books: &mut Vec<Value>, truncated: &mut bool) {
+    fn walk(root: &Path, dir: &Path, depth: usize, books: &mut Vec<Value>, truncated: &mut bool) {
         if books.len() >= BOOK_LIMIT {
             *truncated = true;
             return;
@@ -1198,28 +1511,37 @@ fn scan_library(a: &Value) -> Result<Value, String> {
             parts.extend(discs.iter().map(|d| (*d).clone()));
         }
         if count > 0 {
-            if !audio_files.is_empty() {
-                parts.insert(0, dir.to_path_buf());
-            }
-            let m4b: Vec<&PathBuf> = files
+            let m4b: Vec<_> = files
                 .iter()
                 .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("m4b")))
+                .filter_map(|p| p.file_name())
+                .map(|n| n.to_string_lossy())
                 .collect();
             let images = files.iter().any(|p| {
                 p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
                     matches!(x.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
                 })
             });
-            books.push(json!({
-                "folder": dir,
-                "paths": if discs.is_empty() { vec![dir.to_path_buf()] } else { parts },
-                "audio_files": count,
-                "size_mb": (size as f64 / 1048576.).round(),
-                "m4b_files": m4b,
+            // Names inside the root keep a long list short.
+            let short = |p: &Path| p.strip_prefix(root).unwrap_or(p).to_path_buf();
+            let folder = Some(short(dir)).filter(|p| p != Path::new(""));
+            let mut v = json!({
+                "folder": folder.unwrap_or(".".into()),
+                "files": count,
+                "mb": (size as f64 / 1048576.).round(),
+            });
+            if !discs.is_empty() && audio_files.is_empty() {
+                v["paths"] = parts.iter().map(|p| json!(short(p))).collect();
+            }
+            if !m4b.is_empty() {
+                v["m4b"] = json!(m4b[..m4b.len().min(3)]);
                 // Only finished books here: nothing to build.
-                "already_m4b": !m4b.is_empty() && m4b.len() == count,
-                "cover_image": images,
-            }));
+                v["finished"] = json!(m4b.len() == count);
+            }
+            if images {
+                v["cover_image"] = json!(true);
+            }
+            books.push(v);
         }
         if depth == 0 {
             if !dirs.is_empty() {
@@ -1229,11 +1551,11 @@ fn scan_library(a: &Value) -> Result<Value, String> {
         }
         for d in &dirs {
             if !discs.contains(&d) {
-                walk(d, depth - 1, books, truncated);
+                walk(root, d, depth - 1, books, truncated);
             }
         }
     }
-    walk(&root, depth, &mut books, &mut truncated);
+    walk(&root, &root, depth, &mut books, &mut truncated);
     Ok(json!({"root": root, "books": books, "count": books.len(), "truncated": truncated}))
 }
 
@@ -1296,15 +1618,50 @@ fn find_metadata(b: &Book, a: &Value) -> Result<Value, String> {
             source = json!({"catalog": "MusicBrainz", "release": r.id, "title": r.title, "date": r.date});
         }
     }
+    // One file can hold several chapters: name them all, not only the longest.
+    let aligned = (d.audible.as_ref())
+        .and_then(|a| a.aligned.as_ref())
+        .or(d.release.as_ref().map(|r| &r.aligned));
+    for s in &mut suggestions {
+        let at = s["position"].as_u64().map(|p| p as usize - 1);
+        let Some(x) = at.and_then(|i| aligned?.get(i)) else {
+            continue;
+        };
+        let title = x.all.join(" • ");
+        if x.all.len() > 1 && valid_text(&title) {
+            s["value"] = json!(title);
+            s["joined"] = json!(x.all.len());
+        }
+    }
+    // What every catalog answered, so "nothing found" is never a guess.
+    let mut searched = json!({
+        "Audible": match &d.audible {
+            Some(a) if a.aligned.is_some() => format!("edition {}, with chapters", a.asin),
+            Some(a) => format!("edition {}, no chapters that fit", a.asin),
+            None if !d.messages.is_empty() => "only another edition".into(),
+            None => "no edition with this title and runtime".into(),
+        },
+        "MusicBrainz": match &d.release {
+            Some(r) => format!("release {}", r.title),
+            None if d.audible.as_ref().is_some_and(|a| a.aligned.is_some()) => "not needed".into(),
+            None if d.busy => "did not answer, it is often busy".into(),
+            None => "no release with these track lengths and named chapters".into(),
+        },
+    });
     let mut messages = d.messages;
     let mut litres = Value::Null;
     let cyrillic = |s: &str| s.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c));
     if language == "ru" || cyrillic(title) {
         let r = crate::litres::find(title, author, &lens);
         let timed = suggestions.iter().any(|s| s["position"].is_u64());
-        if !r.answered {
-            messages.push("LitRes did not answer. Try again later.".into());
-        }
+        searched["LitRes"] = json!(match (&r.edition, &r.other, &r.contents) {
+            _ if !r.answered => "did not answer, try again later",
+            (Some(_), _, Some(_)) => "edition with the same runtime, and its ebook",
+            (Some(_), ..) => "edition with the same runtime",
+            (_, Some(_), _) => "only another edition",
+            (.., Some(_)) => "only the ebook",
+            _ => "no book with this title and author",
+        });
         if let Some(e) = &r.edition {
             let known: Vec<Value> = suggestions.iter().map(|s| s["id"].clone()).collect();
             let m = &e.found.meta;
@@ -1365,7 +1722,7 @@ fn find_metadata(b: &Book, a: &Value) -> Result<Value, String> {
                     }
                 }
                 None if !timed => messages.push(
-                    "The contents of the LitRes ebook do not line up with the lengths of these chapters, so no titles are suggested. See litres_contents.".into(),
+                    "The contents of the LitRes ebook do not line up with the lengths of these chapters, so no titles are suggested. To read them, repeat the call with include [\"litres_contents\"].".into(),
                 ),
                 _ => {}
             }
@@ -1383,21 +1740,124 @@ fn find_metadata(b: &Book, a: &Value) -> Result<Value, String> {
             "edition_fields"
         });
     }
+    let hint = if !suggestions.is_empty() {
+        "Pass what you trust to update_book by name, without repeating values: apply [\"fields\", \"cover\", \"duration_match\"], and skip [field or chapter ids]. A LitRes series can be the publisher's own line of books, and its date is the year of the text. joined counts files with several chapters, named like \"One • Two\". Listen to a few chapters before you apply text_length or order_only titles."
+    } else if d.busy {
+        "MusicBrainz did not answer: call find_metadata again in a minute. Or pass another title, author or the Audible asin of the exact edition."
+    } else {
+        "Try another spelling with title and author, or find the exact edition on the web (publisher, narrator, runtime) and pass its Audible asin. Otherwise set the values with update_book."
+    };
     Ok(json!({
         "found": !suggestions.is_empty(),
         "source": source,
         "suggestions": suggestions,
+        "searched": searched,
         "messages": messages,
         "litres_contents": litres,
-        "musicbrainz_busy": d.busy,
-        "hint": if suggestions.is_empty() && d.busy {
-            "MusicBrainz did not answer (it is often busy). Wait a minute and call find_metadata again, or pass the Audible asin of the exact edition."
-        } else if suggestions.is_empty() {
-            "Nothing matched by duration. Search the web for the exact edition (publisher, narrator, runtime), then call find_metadata again with its Audible asin, or set titles with update_book."
-        } else {
-            "Review the suggestions, then pass the ones you accept to update_book: fields under their id, and chapters as {id, title}. A LitRes series can be the publisher's own line of books, and its date is the year of the text. Listen to a few chapters before you trust text_length or order_only titles."
-        },
+        "hint": hint,
     }))
+}
+
+// The answer of find_metadata without what the agent already has: chapter
+// titles are counted and sampled, only order_only ones are listed.
+fn brief(b: &Book, found: &Value, include: &[String]) -> Value {
+    let has = |k: &str| include.iter().any(|x| x == k);
+    let mut own: BTreeMap<String, String> = layout(b)
+        .into_iter()
+        .map(|(id, _, title)| (id.clone(), b.renames.get(&id).cloned().unwrap_or(title)))
+        .collect();
+    let mut details = b.details.clone();
+    for k in DETAILS {
+        own.insert(k.into(), std::mem::take(detail(&mut details, k)));
+    }
+    for (k, v) in [
+        ("title", &b.title),
+        ("author", &b.author),
+        ("narrator", &b.narrator),
+    ] {
+        own.insert(k.into(), v.clone());
+    }
+    let (mut fields, mut same) = (serde_json::Map::new(), vec![]);
+    let mut sources: Vec<(&str, &str, Vec<&str>)> = vec![];
+    let mut groups: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+    for s in found["suggestions"].as_array().into_iter().flatten() {
+        let get = |k: &str| s[k].as_str().unwrap_or("");
+        let (id, value) = (get("id"), get("value"));
+        if s["position"].is_u64() {
+            groups.entry(get("confidence")).or_default().push(s);
+            continue;
+        }
+        if own.get(id).is_some_and(|x| x == value) {
+            same.push(id);
+        } else {
+            fields.insert(id.into(), json!(clip(value, has("description"))));
+        }
+        match sources.iter_mut().find(|x| x.0 == get("source")) {
+            Some(x) => x.2.push(id),
+            None => sources.push((get("source"), get("reason"), vec![id])),
+        }
+    }
+    let chapters: serde_json::Map<_, _> = groups
+        .into_iter()
+        .map(|(kind, list)| {
+            let id = |s: &Value| s["id"].as_str().unwrap_or("").to_string();
+            let title = |s: &Value| s["value"].as_str().unwrap_or("").to_string();
+            let names: Vec<String> = list.iter().map(|s| title(s)).collect();
+            let mut v = json!({
+                "count": list.len(),
+                "different": list.iter().filter(|s| own.get(&id(s)) != Some(&title(s))).count(),
+                "numbered": names.iter().filter(|n| crate::inspect::number_only(n)).count(),
+                "source": list[0]["source"],
+            });
+            let joined = list.iter().filter(|s| s["joined"].is_u64()).count();
+            if joined > 0 {
+                v["joined"] = json!(joined);
+            }
+            if kind != "duration_match" {
+                v["reason"] = list[0]["reason"].clone();
+            }
+            let rest = if has("chapters") || kind == "order_only" {
+                json!({"columns": ["id", "title"],
+                    "rows": list.iter().map(|s| json!([id(s), title(s)])).collect::<Vec<_>>()})
+            } else {
+                sample(&names)
+            };
+            v.as_object_mut()
+                .unwrap()
+                .extend(rest.as_object().unwrap().clone());
+            (kind.to_string(), v)
+        })
+        .collect();
+    let mut v = json!({
+        "found": found["found"],
+        "searched": found["searched"],
+        "hint": found["hint"],
+    });
+    if !fields.is_empty() {
+        v["fields"] = fields.into();
+    }
+    if !same.is_empty() {
+        v["fields_already_right"] = json!(same);
+    }
+    if !sources.is_empty() {
+        v["sources"] = sources
+            .iter()
+            .map(|(link, reason, ids)| json!({"link": link, "reason": reason, "fields": ids}))
+            .collect();
+    }
+    if !chapters.is_empty() {
+        v["chapters"] = chapters.into();
+    }
+    if found["messages"].as_array().is_some_and(|m| !m.is_empty()) {
+        v["messages"] = found["messages"].clone();
+    }
+    let contents = &found["litres_contents"];
+    if has("litres_contents") {
+        v["litres_contents"] = contents.clone();
+    } else if let Some(n) = contents["entries"].as_array().map(Vec::len) {
+        v["litres_contents"] = json!({"source": contents["source"], "entries": n});
+    }
+    v
 }
 
 fn detail_suggestions(d: &media::Details, cover: &str, reason: &str, source: &str) -> Vec<Value> {
@@ -1433,9 +1893,10 @@ fn find_covers(a: &Value) -> Result<Value, String> {
 
 const INSTRUCTIONS: &str = "BookSplice turns folders of audiobook parts into one M4B per book with chapters, \
 metadata and a cover. Typical flow: scan_library on the library folder; for each book open_book with its paths; \
-find_metadata (Audible, MusicBrainz and, for Russian books, LitRes, matched by durations); review suggestions and apply the ones you \
-trust with update_book (order_only and text_length chapter suggestions need care); optionally find_covers and set one; \
-build_m4b to a new .m4b path, then poll build_status until done. To change only the tags or the cover of a finished M4B, use save_tags instead: \
+find_metadata (Audible, MusicBrainz and, for Russian books, LitRes, matched by durations); review the summary and take what you \
+trust with update_book and apply, without copying titles or descriptions back (order_only and text_length chapters need care); optionally find_covers and set one; \
+build_m4b to a new .m4b path, then build_status with wait_seconds until done; at the end check_m4b on the result folder. \
+Answers are short: long lists and descriptions come only when you name them in include. To change only the tags or the cover of a finished M4B, use save_tags instead: \
 it writes a checked copy without building again. Source files are never changed or deleted and \
 existing files are never overwritten. Ask the user before deleting or moving anything yourself.
 
@@ -1444,40 +1905,50 @@ Ebooks (EPUB, and FB2, FB3, MOBI, AZW3, KFX, DOCX, ODT, RTF, TXT, HTML and CBZ c
 fn tools() -> Value {
     let id = json!({"type": "string", "description": "Book id returned by open_book"});
     let only_id = json!({"type": "object", "properties": {"book_id": id}, "required": ["book_id"]});
+    let include = json!({"type": "array", "items": {"enum": ["chapters", "files", "description"]},
+        "description": "Give these in full: every chapter with its id, start and length; every source file; the whole description"});
     let ebook_id = json!({"type": "string", "description": "Ebook id returned by open_ebook"});
     let ebook_only =
         json!({"type": "object", "properties": {"ebook_id": ebook_id}, "required": ["ebook_id"]});
     json!([
         {"name": "scan_library", "title": "Scan audiobook library",
-         "description": "Find audiobooks in a folder tree: every folder with audio files (disc folders like CD 1, CD 2 are merged into their book). Reads no audio, only file names and sizes. Reports existing .m4b files.",
+         "description": "Find audiobooks in a folder tree: every folder with audio files (disc folders like CD 1, CD 2 are merged into their book). Reads no audio, only file names and sizes. Folders are relative to root: pass the same root to open_book. finished marks folders that hold only M4B files.",
          "annotations": {"readOnlyHint": true},
          "inputSchema": {"type": "object", "properties": {
             "root": {"type": "string", "description": "Absolute path of the library folder"},
             "max_depth": {"type": "integer", "minimum": 0, "maximum": 12, "description": "Folder levels to descend, default 6"}},
           "required": ["root"]}},
         {"name": "open_book", "title": "Open a book",
-         "description": "Read audio files or folders as one book: tags, durations, embedded chapters and cover. Returns book_id, metadata and the chapter list with ids.",
+         "description": "Read audio files or folders as one book: tags, durations, embedded chapters and cover. Returns book_id, metadata and a summary of the chapters: how many, how many are only numbered, the first and last titles.",
          "annotations": {"readOnlyHint": true},
          "inputSchema": {"type": "object", "properties": {
             "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1,
-                      "description": "Absolute file or folder paths, usually the paths from scan_library"}},
+                      "description": "File or folder paths, absolute or relative to root: folder (or paths, if given) from scan_library"},
+            "root": {"type": "string", "description": "Absolute folder for relative paths"},
+            "include": include},
           "required": ["paths"]}},
-        {"name": "get_book", "title": "Show a book", "description": "Current metadata, chapters, cover and build state of an open book.",
-         "annotations": {"readOnlyHint": true}, "inputSchema": only_id},
+        {"name": "get_book", "title": "Show a book", "description": "Current metadata, chapters, cover and build state of an open book. Chapter ids are in the list from include [\"chapters\"].",
+         "annotations": {"readOnlyHint": true},
+         "inputSchema": {"type": "object", "properties": {"book_id": id, "include": include}, "required": ["book_id"]}},
         {"name": "find_metadata", "title": "Find edition metadata",
-         "description": "Look up the edition in Audible (by ASIN from the tags or argument, otherwise by title, author and runtime) and MusicBrainz, and match chapter titles to the book's chapters by duration. For Russian books also LitRes: the audiobook with the same runtime (fields, series, ISBN, description, cover) and chapter titles from the contents of its ebook, checked against chapter lengths. Returns suggestions only; nothing is changed.",
+         "description": "Look up the edition in Audible (by ASIN from the tags or argument, otherwise by title, author and runtime) and MusicBrainz, and match chapter titles to the book's chapters by duration. For Russian books also LitRes: the audiobook with the same runtime (fields, series, ISBN, description, cover) and chapter titles from the contents of its ebook, checked against chapter lengths. Returns the fields, a summary of the chapter titles by confidence and what each catalog answered. Nothing is changed: pass apply to update_book to take the suggestions.",
          "annotations": {"readOnlyHint": true, "openWorldHint": true},
          "inputSchema": {"type": "object", "properties": {
             "book_id": id,
             "asin": {"type": "string", "description": "Audible ASIN of the exact edition, if known"},
             "title": {"type": "string", "description": "Title to search instead of the current one"},
-            "author": {"type": "string", "description": "Author to search instead of the current one"}},
+            "author": {"type": "string", "description": "Author to search instead of the current one"},
+            "include": {"type": "array", "items": {"enum": ["chapters", "description", "litres_contents"]},
+                "description": "Give these in full. With the same other arguments the last search is shown again, without a new one"}},
           "required": ["book_id"]}},
         {"name": "update_book", "title": "Change book metadata",
-         "description": "Set title, author, narrator, series, description, date, ISBN and other details, chapter titles (by chapter id) and the cover of an open book. Only the fields given change; an empty string clears a detail. Changes apply to the M4B saved next by build_m4b or save_tags; source files are untouched. All values are validated before anything changes.",
+         "description": "Take suggestions of the last find_metadata with apply, or set title, author, narrator, series, description, date, ISBN and other details, chapter titles (by chapter id) and the cover of an open book. Only the fields given change; an empty string clears a detail. Changes apply to the M4B saved next by build_m4b or save_tags; source files are untouched. All values are validated before anything changes. Returns only what changed.",
          "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
          "inputSchema": {"type": "object", "properties": {
             "book_id": id,
+            "apply": {"type": "array", "items": {"enum": APPLY},
+                "description": "Suggestions of the last find_metadata to take: all book fields, the cover, or chapter titles of one confidence. Values given in this call go first"},
+            "skip": {"type": "array", "items": {"type": "string"}, "description": "Fields or chapter ids that apply leaves alone, like series"},
             "title": {"type": "string"}, "author": {"type": "string"}, "narrator": {"type": "string"},
             "series": {"type": "string"},
             "series_index": {"type": "string", "description": "Number in the series, like 3 or 2.5"},
@@ -1501,21 +1972,36 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
             "query": {"type": "string", "description": "Title and author"}}, "required": ["query"]}},
         {"name": "build_m4b", "title": "Build M4B",
-         "description": "Start building one M4B with chapters, metadata and cover, then verify it. Runs in the background; poll build_status. Never overwrites an existing file.",
+         "description": "Start building one M4B with chapters, metadata and cover, then verify it. Runs in the background; call build_status with wait_seconds. Never overwrites an existing file.",
          "annotations": {"readOnlyHint": false, "destructiveHint": false},
          "inputSchema": {"type": "object", "properties": {
             "book_id": id,
             "output": {"type": "string", "description": "Absolute path of the new .m4b file in an existing folder"}},
           "required": ["book_id", "output"]}},
         {"name": "save_tags", "title": "Save new tags",
-         "description": "Save a copy of a finished M4B (a book of one M4B, M4A or MP4 file) with its new title, credits, details and cover. Audio and chapters are copied as they are, so it takes little longer than copying the file; the copy is then checked. Chapter titles cannot change here: use build_m4b for them. Runs in the background; poll build_status. Never overwrites a file, including the source.",
+         "description": "Save a copy of a finished M4B (a book of one M4B, M4A or MP4 file) with its new title, credits, details and cover. Audio and chapters are copied as they are, so it takes little longer than copying the file; the copy is then checked. Chapter titles cannot change here: use build_m4b for them. Runs in the background; call build_status with wait_seconds. Never overwrites a file, including the source.",
          "annotations": {"readOnlyHint": false, "destructiveHint": false},
          "inputSchema": {"type": "object", "properties": {
             "book_id": id,
             "output": {"type": "string", "description": "Absolute path of the new .m4b file in an existing folder"}},
           "required": ["book_id", "output"]}},
-        {"name": "build_status", "title": "Build status", "description": "State (idle, running, done, failed, cancelled), progress 0–1 and message of the book's build or save.",
-         "annotations": {"readOnlyHint": true}, "inputSchema": only_id},
+        {"name": "build_status", "title": "Build status", "description": "State (idle, running, done, failed, cancelled), progress 0–1 and message of the book's build or save. When done, saved tells the duration, chapters and cover read from the new file.",
+         "annotations": {"readOnlyHint": true},
+         "inputSchema": {"type": "object", "properties": {
+            "book_id": id,
+            "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 50, "description": "Answer when the build ends, or after this time. Saves repeated calls"}},
+          "required": ["book_id"]}},
+        {"name": "check_m4b", "title": "Check finished M4B files",
+         "description": "Read finished M4B files (with subfolders) and report problems: unreadable, no cover, title, author or chapters. Notes: chapters that are only numbered, small covers, no narrator or description. With compare_with also against the sources: length, number of chapters, lost details, and M4B books there without a result. Reads only; files that are only in iCloud are not downloaded.",
+         "annotations": {"readOnlyHint": true},
+         "inputSchema": {"type": "object", "properties": {
+            "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "M4B files or folders, absolute or relative to root"},
+            "root": {"type": "string", "description": "Absolute folder for relative paths"},
+            "compare_with": {"type": "string", "description": "Absolute path of the source: a folder with the same subfolders, or one file for one M4B"},
+            "list_all": {"type": "boolean", "description": "Also give duration, chapters and cover of every file"},
+            "start": {"type": "integer", "minimum": 0, "description": "From next_start"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Files in this call, default 100"}},
+          "required": ["paths"]}},
         {"name": "cancel_build", "title": "Cancel build", "description": "Stop a running build. The partial file is removed.",
          "annotations": {"readOnlyHint": false, "destructiveHint": false}, "inputSchema": only_id},
         {"name": "close_book", "title": "Close book", "description": "Forget an open book and stop its build.",
@@ -1606,7 +2092,7 @@ fn protocol_and_errors() {
         .message(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
         .is_none());
     let list = call(&mut s, 2, "tools/list", json!({}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 19);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 20);
     let bad = call(
         &mut s,
         3,
@@ -1645,19 +2131,13 @@ fn scans_books_and_disc_folders() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|b| {
-            Path::new(b["folder"].as_str().unwrap())
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/")
-        })
+        .map(|b| b["folder"].as_str().unwrap().replace('\\', "/"))
         .collect();
     assert_eq!(folders, ["A", "B", "D/E"]);
     assert_eq!(v["books"][1]["paths"].as_array().unwrap().len(), 2);
-    assert_eq!(v["books"][1]["audio_files"], 2);
+    assert_eq!(v["books"][1]["files"], 2);
     assert_eq!(v["books"][0]["cover_image"], true);
-    assert_eq!(v["books"][0]["already_m4b"], false);
+    assert!(v["books"][0].get("finished").is_none());
     assert!(disc("CD 1") && disc("Disc_02") && disc("Диск 3") && !disc("Cdrom") && !disc("Part"));
 }
 #[cfg(test)]
@@ -1826,6 +2306,8 @@ fn ebooks_scan_edit_and_save() {
     ] {
         assert!(tool(&mut s, "update_ebook", json!({"ebook_id": id, "toc": bad})).1);
     }
+    assert!(v.get("toc").is_none());
+    let (v, _) = tool(&mut s, "get_ebook", json!({"ebook_id": id}));
     let old = v["toc"][0]["title"].clone();
     let (v, err) = tool(
         &mut s,
@@ -1950,7 +2432,7 @@ fn audiobook_details_and_save_tags() {
     let (v, err) = tool(&mut s, "open_book", json!({"paths": [src]}));
     assert!(!err, "{v}");
     let id = v["book_id"].clone();
-    let chapter = v["chapters"][0]["id"].clone();
+    let chapter = v["chapters"]["rows"][0][0].clone();
     // One bad value and nothing changes.
     for bad in [
         json!({"isbn": "978-0-7653-2636-0"}),
@@ -1965,7 +2447,7 @@ fn audiobook_details_and_save_tags() {
         assert!(tool(&mut s, "update_book", args).1, "{bad}");
     }
     let (v, _) = tool(&mut s, "get_book", json!({"book_id": id}));
-    assert_eq!(v["details"]["publisher"], "");
+    assert!(v["details"].get("publisher").is_none());
     let (v, err) = tool(
         &mut s,
         "update_book",
@@ -1973,18 +2455,14 @@ fn audiobook_details_and_save_tags() {
                "series_index": "2", "isbn": "978-0-7653-2636-2", "date": "2014-03", "description": "One.\n\nTwo."}),
     );
     assert!(!err, "{v}");
-    assert_eq!(v["details"]["series"], "Saga");
+    assert_eq!(v["changed"]["series"], "Saga");
     let save = |s: &mut Server, name: &str, out: &Path| {
         let (v, err) = tool(s, name, json!({"book_id": id, "output": out}));
         assert!(!err, "{v}");
-        loop {
-            let (v, _) = tool(s, "build_status", json!({"book_id": id}));
-            if v["build"]["state"] != "running" {
-                assert_eq!(v["build"]["state"], "done", "{v}");
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        let args = json!({"book_id": id, "wait_seconds": 50});
+        let (v, _) = tool(s, "build_status", args);
+        assert_eq!(v["build"]["state"], "done", "{v}");
+        assert_eq!(v["build"]["saved"]["duration"], "0:00:02");
     };
     for name in ["save_tags", "build_m4b"] {
         let out = dir.path().join(format!("{name}.m4b"));
@@ -2000,8 +2478,101 @@ fn audiobook_details_and_save_tags() {
     assert!(tool(&mut s, "save_tags", json!({"book_id": id, "output": src})).1);
     let args = json!({"book_id": id, "series": "", "chapters": [{"id": chapter, "title": "One"}]});
     let (v, _) = tool(&mut s, "update_book", args);
-    assert_eq!(v["details"]["series_index"], "");
+    assert_eq!(v["changed"]["series_index"], "");
+    assert_eq!(v["changed"]["chapters"], 1);
     let args = json!({"book_id": id, "output": dir.path().join("c.m4b")});
     let (v, err) = tool(&mut s, "save_tags", args);
     assert!(err && v["error"].as_str().unwrap().contains("build_m4b"));
+}
+#[test]
+fn applies_suggestions_by_name() {
+    let titles = ["Prologue", "Dawn", "Chapter 3", "Night"];
+    let mut book = Book {
+        title: "Old".into(),
+        author: "A".into(),
+        ..Default::default()
+    };
+    let mut track = media::Track::default();
+    track.path = "/x/book.m4b".into();
+    track.seconds = 4000.;
+    track.chapters = (0..14)
+        .map(|i| (i as f64 * 100., format!("Chapter {}", i + 1)))
+        .collect();
+    book.tracks.push(track);
+    let mut list: Vec<Value> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            json!({"id": format!("c0-{i}"), "position": i + 1, "value": t, "source": "S",
+                "reason": "R", "confidence": if i < 3 {"duration_match"} else {"order_only"}})
+        })
+        .collect();
+    let long = "Word ".repeat(100).trim().to_string();
+    for (k, v) in [
+        ("title", "New"),
+        ("author", "A"),
+        ("series", "Line"),
+        ("isbn", "123"),
+        ("description", &long),
+    ] {
+        list.push(json!({"id": k, "value": v, "reason": "R", "source": "S",
+            "confidence": "edition_fields"}));
+    }
+    let mut s = Server::default();
+    s.books.insert(
+        "b1".into(),
+        Entry {
+            book,
+            skipped: vec![],
+            build: Default::default(),
+            stop: Default::default(),
+            found: None,
+        },
+    );
+    let args = json!({"book_id": "b1", "apply": ["fields"]});
+    let (v, err) = tool(&mut s, "update_book", args.clone());
+    assert!(err && v["error"].as_str().unwrap().contains("find_metadata"));
+    let found = json!({"found": true, "suggestions": list, "searched": {}, "messages": [],
+        "litres_contents": null, "hint": ""});
+    s.books.get_mut("b1").unwrap().found = Some((json!([null, null, null]), found));
+    // Seen again without a new search; long texts are cut, lists counted.
+    let more = |k: &str| json!({"book_id": "b1", "include": [k]});
+    let (v, _) = tool(&mut s, "find_metadata", more("other"));
+    assert_eq!(v["fields_already_right"], json!(["author"]));
+    assert!(v["fields"]["description"]
+        .as_str()
+        .unwrap()
+        .ends_with("(499 characters)"));
+    let c = &v["chapters"];
+    assert_eq!(c["duration_match"]["count"], 3);
+    assert_eq!(c["duration_match"]["different"], 2);
+    assert_eq!(c["duration_match"]["numbered"], 1);
+    assert_eq!(c["order_only"]["rows"], json!([["c0-3", "Night"]]));
+    let (v, _) = tool(&mut s, "find_metadata", more("description"));
+    assert_eq!(v["fields"]["description"], json!(long));
+    // The call's own values go first, skipped and invalid ones stay out.
+    let mut args = args;
+    args["apply"] = json!(["fields", "duration_match", "cover"]);
+    args["skip"] = json!(["series"]);
+    args["chapters"] = json!([{"id": "c0-1", "title": "Mine"}]);
+    let (v, err) = tool(&mut s, "update_book", args.clone());
+    assert!(!err, "{v}");
+    assert_eq!(v["changed"]["title"], "New");
+    assert_eq!(v["changed"]["chapters"], 2);
+    assert!(v["changed"].get("series").is_none() && v["changed"].get("author").is_none());
+    assert!(v["not_applied"][0].as_str().unwrap().starts_with("isbn"));
+    assert_eq!(v["not_applied"][1], "cover: no such suggestions");
+    let (v, _) = tool(&mut s, "get_book", more("chapters"));
+    assert_eq!(v["chapters"]["rows"][0][3], "Prologue");
+    assert_eq!(v["chapters"]["rows"][1][3], "Mine");
+    assert_eq!(v["chapters"]["rows"][3][3], "Chapter 4");
+    assert_eq!(v["details"]["description"], {
+        let cut: String = long.chars().take(200).collect();
+        format!("{}… (499 characters)", cut.trim_end())
+    });
+    let (v, _) = tool(&mut s, "get_book", json!({"book_id": "b1"}));
+    assert_eq!(v["chapters"]["count"], 14);
+    assert_eq!(v["chapters"]["first"].as_array().unwrap().len(), 3);
+    args["apply"] = json!(["everything"]);
+    assert!(tool(&mut s, "update_book", args).1);
 }

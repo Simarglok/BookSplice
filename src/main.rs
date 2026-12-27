@@ -16,6 +16,7 @@ mod fb2;
 mod fb3;
 mod headings;
 mod html;
+mod inspect;
 mod install;
 mod jxr;
 mod kfx;
