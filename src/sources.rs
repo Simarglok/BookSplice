@@ -447,6 +447,40 @@ fn series_of(title: &str, list: &[Value]) -> Option<(String, String)> {
 pub fn audio_series(title: &str, author: &str, language: &str) -> Option<(String, String)> {
     series_of(title, &audiobooks(title, author, language)?.1)
 }
+// Whether a catalog title can be this book. Audible fills its answer with
+// other books, and one of them often lasts as long.
+fn related(book: &str, found: &str) -> bool {
+    const COMMON: &[&str] = &[
+        "book",
+        "books",
+        "part",
+        "volume",
+        "series",
+        "audiobook",
+        "unabridged",
+        "edition",
+        "with",
+        "from",
+        "that",
+        "this",
+        "книга",
+        "часть",
+        "цикл",
+        "серия",
+        "аудиокнига",
+    ];
+    let words = |s: &str| -> Vec<String> {
+        plain(s)
+            .split_whitespace()
+            .filter(|w| w.chars().count() > 3 && !COMMON.contains(w))
+            .map(str::to_string)
+            .collect()
+    };
+    let known = words(found);
+    crate::litres::same_title(book, found)
+        || crate::litres::same_title(found, book)
+        || words(book).iter().any(|w| known.contains(w))
+}
 // The catalog edition whose runtime matches the book, searched by title and
 // author. Runtime is rounded to minutes, so allow 1% or two minutes.
 pub fn find_asin(title: &str, author: &str, seconds: f64, region: &str) -> Option<String> {
@@ -456,7 +490,7 @@ pub fn find_asin(title: &str, author: &str, seconds: f64, region: &str) -> Optio
             ("keywords", &format!("{title} {author}")),
             ("num_results", "20"),
             ("products_sort_by", "Relevance"),
-            ("response_groups", "product_attrs,contributors"),
+            ("response_groups", "product_attrs,product_desc,contributors"),
         ],
     );
     let data = get(&url)?;
@@ -464,6 +498,7 @@ pub fn find_asin(title: &str, author: &str, seconds: f64, region: &str) -> Optio
     data["products"]
         .as_array()?
         .iter()
+        .filter(|p| p["title"].as_str().is_none_or(|t| related(title, t)))
         .filter_map(|p| Some((p["asin"].as_str()?, p["runtime_length_min"].as_f64()?)))
         .filter(|(asin, _)| valid_asin(asin))
         .map(|(asin, m)| (asin, (m - minutes).abs()))
@@ -497,6 +532,16 @@ pub fn product_url(asin: &str, region: &str) -> String {
     };
     format!("https://www.audible.{store}/pd/{asin}")
 }
+// "The Goblet of Fire (Narrated by Stephen Fry)": the narrator has a field.
+fn bare_title(s: &str) -> String {
+    let lower = s.to_ascii_lowercase();
+    let cut = ["(narrated by ", "(unabridged", "[unabridged"]
+        .iter()
+        .filter_map(|w| lower.find(w))
+        .min()
+        .filter(|&i| i > 0 && s.trim_end().ends_with([')', ']']));
+    cut.map_or(s, |i| &s[..i]).trim().to_string()
+}
 pub fn audible_book(asin: &str, region: &str) -> Option<Fields> {
     if !valid_asin(asin) {
         return None;
@@ -517,7 +562,7 @@ pub fn audible_book(asin: &str, region: &str) -> Option<Fields> {
             .join(", ")
     };
     Some(Fields {
-        title: clean(d["title"].as_str()?),
+        title: bare_title(&clean(d["title"].as_str()?)),
         author: names("authors"),
         narrator: names("narrators"),
         publisher: clean(d["publisherName"].as_str().unwrap_or("")),
@@ -727,6 +772,17 @@ pub fn direct(
     author: &str,
     tracks: &[f64],
 ) -> Direct {
+    direct_with(asin, language, title, author, tracks, true)
+}
+/// The same; MusicBrainz can be left out when it does not answer.
+pub fn direct_with(
+    asin: Option<&str>,
+    language: &str,
+    title: &str,
+    author: &str,
+    tracks: &[f64],
+    brainz: bool,
+) -> Direct {
     let first = region(language);
     let regions: Vec<&'static str> = if first == "us" {
         vec!["us", "uk", "ca", "au"]
@@ -790,7 +846,14 @@ pub fn direct(
             .and_then(|a| a.book.as_ref())
             .map_or(title, |b| b.title.as_str())
             .to_string();
-        let mb = musicbrainz(&name, tracks);
+        let mb = if brainz {
+            musicbrainz(&name, tracks)
+        } else {
+            Musicbrainz {
+                unavailable: true,
+                ..Default::default()
+            }
+        };
         if mb.numbered {
             out.messages.push(crate::tr!(
                 "Издание MusicBrainz совпадает по длительностям дорожек, но названия там только номера.",
@@ -1029,6 +1092,22 @@ mod tests {
             chapters_url("B00HWF0MHW", "uk"),
             "https://api.audnex.us/books/B00HWF0MHW/chapters?region=uk"
         );
+    }
+    #[test]
+    fn only_editions_of_this_book() {
+        assert!(related("Четвёртое крыло", "Четвертое крыло"));
+        assert!(related("01 - The Stand [2012]", "The Stand"));
+        assert!(related("It", "It: A Novel"));
+        assert!(related("The Way of Kings", "The Way of Kings, Part 1"));
+        assert!(!related("Четвёртое крыло", "קיצור תולדות האנושות"));
+        assert!(!related("Полночный Прилив", "Идиот"));
+        assert!(!related("Book One: Dawn", "Book Two: Night"));
+        assert!(!related("Dawn", ""));
+        assert_eq!(
+            bare_title("Harry Potter and the Goblet of Fire (Narrated by Stephen Fry)"),
+            "Harry Potter and the Goblet of Fire"
+        );
+        assert_eq!(bare_title("Fire (Book 2)"), "Fire (Book 2)");
     }
     #[test]
     fn credits_merge_and_counts_never_shift() {

@@ -250,7 +250,7 @@ fn tag(t: &str) -> Tag<'_> {
         empty,
     }
 }
-fn base64(d: &[u8]) -> String {
+pub(crate) fn base64(d: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(d.len() / 3 * 4 + 4);
     for c in d.chunks(3) {

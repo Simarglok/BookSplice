@@ -84,7 +84,11 @@ pub fn number_only(title: &str) -> bool {
         "hundred",
         "and",
     ];
-    if crate::sources::generic(title) {
+    // "01_020" is a file name, not a title.
+    let digits = |c: char| c.is_ascii_digit();
+    if crate::sources::generic(title)
+        || (title.contains(digits) && !title.contains(char::is_alphabetic))
+    {
         return true;
     }
     let t = title.to_lowercase();
@@ -102,6 +106,7 @@ fn tells_numbers_from_names() {
         "Глава 12",
         "Chapter Twenty-One",
         "Part Two",
+        "01_020",
     ] {
         assert!(number_only(t), "{t}");
     }

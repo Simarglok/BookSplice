@@ -521,11 +521,12 @@ dependencies = [
 
 [[package]]
 name = "booksplice"
-version = "0.5.1-beta.4"
+version = "0.5.1-beta.5"
 dependencies = [
  "block2 0.6.2",
  "eframe",
  "getrandom 0.4.4",
+ "icu_normalizer",
  "image",
  "natord",
  "objc2 0.6.5",

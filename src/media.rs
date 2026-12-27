@@ -53,11 +53,15 @@ pub struct Book {
     pub cover: Vec<u8>,
     pub details: Details,
 }
-pub fn name(p: &Path) -> String {
-    p.file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
+/// macOS can give "ё" in a file name as two characters. Titles need one:
+/// catalogs and comparisons do not find the other.
+pub fn composed(s: &str) -> String {
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
+        .normalize(s)
         .into_owned()
+}
+pub fn name(p: &Path) -> String {
+    composed(&p.file_stem().unwrap_or_default().to_string_lossy())
 }
 pub fn clock(t: f64) -> String {
     let n = t.round() as u64;
@@ -546,12 +550,13 @@ impl Book {
             } else if !t.album.is_empty() {
                 t.album.clone()
             } else if tracks.len() > 1 {
-                t.path
-                    .parent()
-                    .and_then(Path::file_name)
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
+                composed(
+                    &t.path
+                        .parent()
+                        .and_then(Path::file_name)
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                )
             } else {
                 name(&t.path)
             };
@@ -752,8 +757,8 @@ fn same_details(book: &Book, t: &Track) -> bool {
     .all(|(a, b)| a.trim() == b.trim())
         && (a.language.is_empty() || language3(&a.language) == language3(&b.language))
 }
-/// Saves a copy of a finished M4B with the book's new tags and cover. Audio
-/// and chapters are copied as they are, so nothing is built again.
+/// Saves a copy of a finished M4B with the book's new tags, cover and chapter
+/// titles. Audio is copied as it is, so nothing is built again.
 pub fn retag(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f32)) -> Result<()> {
     if out.try_exists().map_err(err)? {
         return Err(crate::tr!(
@@ -769,13 +774,19 @@ pub fn retag(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f32
         )
         .into());
     };
-    if !book.renames.is_empty() {
-        return Err(crate::tr!(
-            "Названия глав изменены: для них нужна сборка M4B",
-            "Chapter titles were changed: they need a new M4B build"
-        )
-        .into());
+    let mut marks = t.chapters.clone();
+    for (id, title) in &book.renames {
+        let mark = id
+            .strip_prefix("c0-")
+            .and_then(|i| marks.get_mut(i.parse::<usize>().ok()?))
+            .ok_or(crate::tr!(
+                "В файле нет списка глав: для названий нужна сборка M4B",
+                "The file has no chapter list: new titles need a new M4B build"
+            ))?;
+        mark.1 = title.replace(['\r', '\n'], " ");
     }
+    let titles: Vec<String> = marks.iter().map(|m| m.1.clone()).collect();
+    let titles = (!book.renames.is_empty()).then_some(&titles[..]);
     let mut list = edits(book, t, false);
     if book.title.trim() != t.title {
         for k in [b"\xa9nam", b"\xa9alb"] {
@@ -811,7 +822,7 @@ pub fn retag(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f32
         .map_err(err)?
         .into_temp_path();
     let label = crate::tr!("Копирование", "Copying");
-    tags::copy(&t.path, &stage, &list, stop, |p| {
+    tags::copy(&t.path, &stage, &list, titles, stop, |p| {
         progress(label.into(), p * 0.8)
     })?;
     progress(
@@ -823,7 +834,10 @@ pub fn retag(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f32
             tool("ffmpeg")?
                 .arg("-i")
                 .arg(p)
-                .args(["-map", "0:a:0", "-c", "copy", "-f", "hash", "-"]),
+                .args(["-map", "0:a:0", "-c", "copy"])
+                // Where M4B parts were joined, times step back a little; the
+                // hash is of the audio alone, so the packets are just counted.
+                .args(["-bsf:a", "setts=ts=N", "-f", "hash", "-"]),
             stop,
         )
     };
@@ -837,7 +851,7 @@ pub fn retag(book: &Book, out: &Path, stop: &Stop, progress: impl Fn(String, f32
         )
     });
     if before? != after?
-        || a.chapters != t.chapters
+        || a.chapters != marks
         || a.seconds != t.seconds
         || a.config != t.config
         || a.title != book.title.trim()
@@ -1393,6 +1407,11 @@ mod tests {
         assert_eq!(left.count(), 1);
     }
     #[test]
+    fn names_are_composed() {
+        let p = Path::new("/x/\u{417}\u{432}\u{435}\u{308}зды.mp3");
+        assert_eq!(name(p), "Звёзды");
+    }
+    #[test]
     fn publishes_without_replacing() {
         never_replaces(tempfile::tempdir().unwrap().path(), publish);
         never_replaces(tempfile::tempdir().unwrap().path(), reserve);
@@ -1661,8 +1680,28 @@ mod tests {
             let t = probe(&clean, &stop).unwrap();
             assert_eq!((t.cover, t.details.isbn.as_str()), (None, ""));
             assert_eq!(t.details.description, "");
-            // A changed chapter title needs a build.
-            c.renames.insert("c0-0".into(), "Другая".into());
+            // New chapter titles, longer and shorter, and once more over them.
+            let mut from = clean;
+            for (n, name) in ["Очень длинное название • Вторая", "I"].iter().enumerate()
+            {
+                let mut c = Book::default();
+                c.add(vec![probe(&from, &stop).unwrap()], vec![]);
+                c.renames.insert("c0-1".into(), name.to_string());
+                let next = dir.path().join(format!("named{i}{n}.m4b"));
+                retag(&c, &next, &stop, |_, _| {}).unwrap_or_else(|e| panic!("{i} {e}"));
+                let t = probe(&next, &stop).unwrap();
+                assert_eq!(t.chapters[0], c.tracks[0].chapters[0]);
+                assert_eq!(t.chapters[1], (1.5, name.to_string()));
+                let bytes = fs::read(&next).unwrap();
+                let old = "Глава 1".as_bytes();
+                let listed = bytes.windows(4).any(|w| w == b"chpl");
+                assert_eq!(listed, i > 0, "{i}");
+                // Nero's list, when there is one, gets the new title too.
+                let kept = bytes.windows(old.len()).filter(|w| *w == old).count();
+                assert!(kept <= 1, "{i} {kept}");
+                from = next;
+            }
+            c.renames.insert("c0-9".into(), "Другая".into());
             assert!(retag(&c, &dir.path().join("no.m4b"), &stop, |_, _| {}).is_err());
         }
         // Only the results are left, no partial files.

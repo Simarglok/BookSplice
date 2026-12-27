@@ -430,6 +430,156 @@ fn arrange(rows: &mut [Edition], prefer: &str, ebook: bool) {
     });
 }
 use image::{imageops::FilterType, DynamicImage};
+/// A cover found for the MCP server, already downloaded.
+pub(crate) struct Offer {
+    pub title: String,
+    pub info: String,
+    pub link: String,
+    pub size: (u32, u32),
+    pub bytes: Vec<u8>,
+}
+/// Covers from Apple Books, LitRes and Open Library with their real sizes.
+///
+/// `known` is an address find_metadata gave.
+pub(crate) fn offers(query: &str, language: &str, ebook: bool, known: &str) -> Vec<Offer> {
+    let prefer = code(language);
+    let (mut rows, open) = std::thread::scope(|s| {
+        let open = s.spawn(|| works(query).unwrap_or_default());
+        (stores(query, &prefer), open.join().unwrap_or_default())
+    });
+    arrange(&mut rows, &prefer, ebook);
+    if !known.is_empty() {
+        rows.insert(
+            0,
+            Edition {
+                url: known.into(),
+                title: query.into(),
+                info: if known.contains("litres") {
+                    "LitRes"
+                } else {
+                    "Audible"
+                }
+                .into(),
+                ..Default::default()
+            },
+        )
+    }
+    rows.truncate(9);
+    rows.extend(
+        open.into_iter()
+            .filter(|w| w.cover > 0 && about(query, w.name.split(" · ").next().unwrap_or(""), ""))
+            .take(4)
+            .map(|w| Edition {
+                id: w.cover,
+                title: w.name,
+                info: "Open Library".into(),
+                ..Default::default()
+            }),
+    );
+    let mut out: Vec<Offer> = vec![];
+    for batch in rows.chunks(5) {
+        let got: Vec<_> = std::thread::scope(|s| {
+            let jobs: Vec<_> = batch
+                .iter()
+                .map(|r| {
+                    s.spawn(move || {
+                        let bytes = if r.url.is_empty() {
+                            image_bytes(r.id)
+                        } else {
+                            crate::catalog::cover(&r.url)
+                        }?;
+                        let size = crate::inspect::size(&bytes)?;
+                        Some(Offer {
+                            title: r.title.clone(),
+                            info: r.info.clone(),
+                            link: if r.url.is_empty() {
+                                open_library(r.id, "")
+                            } else {
+                                r.url.clone()
+                            },
+                            size,
+                            bytes,
+                        })
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .filter_map(|j| j.join().ok().flatten())
+                .collect()
+        });
+        for o in got {
+            if o.size.0.min(o.size.1) >= 300 && !out.iter().any(|x| x.bytes == o.bytes) {
+                out.push(o)
+            }
+        }
+    }
+    out
+}
+// Digits 0–9, five rows of three pixels each.
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7],
+    [2, 6, 2, 2, 7],
+    [7, 1, 7, 4, 7],
+    [7, 1, 7, 1, 7],
+    [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7],
+    [7, 4, 7, 5, 7],
+    [7, 1, 1, 1, 1],
+    [7, 5, 7, 5, 7],
+    [7, 5, 7, 1, 7],
+];
+/// One picture with numbered covers side by side, as a JPEG.
+pub(crate) fn sheet(covers: &[(usize, &[u8])]) -> Option<Vec<u8>> {
+    const CELL: u32 = 200;
+    const DOT: u32 = 5;
+    let columns = covers.len().clamp(1, 5) as u32;
+    let rows = (covers.len() as u32).div_ceil(columns);
+    let mut out =
+        image::RgbImage::from_pixel(columns * CELL, rows * CELL, image::Rgb([232, 232, 232]));
+    for (i, (number, bytes)) in covers.iter().enumerate() {
+        let (left, top) = (i as u32 % columns * CELL, i as u32 / columns * CELL);
+        let Ok(im) = image::load_from_memory(bytes) else {
+            continue;
+        };
+        let im = im
+            .resize(CELL - 8, CELL - 8, FilterType::Triangle)
+            .to_rgb8();
+        let at = |a: u32, b: u32| (a + (CELL - b) / 2) as i64;
+        image::imageops::overlay(&mut out, &im, at(left, im.width()), at(top, im.height()));
+        let digits: Vec<usize> = number
+            .to_string()
+            .bytes()
+            .map(|b| (b - b'0') as usize)
+            .collect();
+        let wide = digits.len() as u32 * 4 + 1;
+        for y in 0..7 * DOT {
+            for x in 0..wide * DOT {
+                let (cx, cy) = (x / DOT, y / DOT);
+                let on = cx > 0 && cy > 0 && cy < 6 && (cx - 1) % 4 < 3 && {
+                    let d = digits[((cx - 1) / 4) as usize];
+                    DIGITS[d][cy as usize - 1] >> (2 - (cx - 1) % 4) & 1 == 1
+                };
+                let c = if on { [255; 3] } else { [0; 3] };
+                out.put_pixel(left + x, top + y, image::Rgb(c));
+            }
+        }
+    }
+    let mut jpeg = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
+        .encode_image(&out)
+        .ok()?;
+    Some(jpeg)
+}
+#[test]
+fn numbered_sheet() {
+    let png = include_bytes!("../web/icon-192.png");
+    let covers: Vec<(usize, &[u8])> = (0..7).map(|i| (i + 5, &png[..])).collect();
+    let im = image::load_from_memory(&sheet(&covers).unwrap()).unwrap();
+    assert_eq!((im.width(), im.height()), (1000, 400));
+    // The label's corner is black.
+    assert!(im.to_rgb8().get_pixel(1, 1).0.iter().all(|c| *c < 40));
+}
+
 fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     let format = image::guess_format(bytes).ok()?;
     let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format)

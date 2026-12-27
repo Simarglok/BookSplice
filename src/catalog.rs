@@ -664,6 +664,7 @@ fn cover_host(u: &url::Url) -> bool {
             || host == "archive.org"
             || host.ends_with(".archive.org")
             || host == "m.media-amazon.com"
+            || host.ends_with(".mzstatic.com")
             || host == "cdn.litres.ru"
             || host == "www.litres.ru")
 }
