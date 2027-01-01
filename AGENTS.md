@@ -12,6 +12,7 @@ BookSplice is a Rust/egui desktop app (macOS, Windows), a web app in `web/` that
 
 - Work on a feature branch. `main` holds the stable code and what GitHub Pages serves. Run `git fetch` first: another session may have published a newer beta.
 - Betas are `X.Y.Z-beta.N` with tag `vX.Y.Z-beta.N`. A stable release is `X.Y.Z` with tag `vX.Y.Z`. After a stable release the next beta starts a new version.
+- BookSplice and BookSplice Beta are two separate apps with separate updates (owner's decision, 1 January 2027): a beta updates only to a newer beta, a stable release only to a newer stable release. Keep both installed in `/Applications`. Betas up to 0.5.1 Beta 5 still turn into a newer stable release.
 - The web number ("Web 51") and `CFBundleVersion` grow by one with each release, beta or stable, and never go back.
 
 ## Pull requests and merging
@@ -41,6 +42,19 @@ Agents open and merge their own pull requests. What may be merged depends on the
 | `web/beta.mjs` | its web number | the stable version, web number and tag it replaces |
 | `web/index.html` footer, `web/licenses.mjs` | – | version, web number, tag |
 | Notes | `BETA.md`, English and Russian | `RELEASE.md`, English and Russian; `README.md` if features changed |
+
+## Release scripts
+
+`scripts/release/` does the steps below. Run the scripts from the root of the feature branch checkout; each explains its arguments at the top. They read the version from `Cargo.toml` and take build inputs from the main checkout. A fresh worktree first needs links to `web/node_modules` and `scripts/runtime/node_modules` there.
+
+| Step | Script |
+| --- | --- |
+| Checks before any release | `check.sh`, then `smoke.sh` |
+| Packages | `pack.sh` |
+| Publishing a beta | `publish-beta.sh`; a stable release is published by hand |
+| Checks after publishing | `after.sh`; open the live pages yourself |
+
+Change a script together with the section that describes it.
 
 ## Checks before any release
 
@@ -89,7 +103,7 @@ Never delete these inputs, and never remove `target/` or `dist/` as a whole or r
 4. Open a pull request from the feature branch into `main` and merge it with a merge commit. The tree of `main` must equal the branch.
 5. Create the annotated tag `vX.Y.Z` on `main` and push it.
 6. `gh release create vX.Y.Z --latest --notes-file RELEASE.md` with all assets.
-7. Do the checks after publishing, including an update from the previous stable release and from the last beta.
+7. Do the checks after publishing, including an update from the previous stable release. The last beta must not offer the stable release.
 8. Only then delete the GitHub pre-releases of the betas of this version: `gh release delete <tag> --yes`, without `--cleanup-tag`. Their tags stay. Keep all stable releases and betas of other versions.
 
 ## Checks after publishing
@@ -110,6 +124,7 @@ This describes the owner's Mac as of 24 December 2026. Check that a path still e
 | Archives of stable releases | `dist/release-<version>` in the main checkout; the next Windows folder takes FFmpeg, `libunwind.dll` and `Licenses/` from the latest one |
 | Reusable test scripts | `target/scratch` in the main checkout: `win/` (Windows build under CrossOver), `nested/` (file panel crash), `live-catalog.mjs` |
 | Installed apps | `/Applications/BookSplice.app` (`local.booksplice.app`) and `/Applications/BookSplice Beta.app` (`local.booksplice.beta`) |
+| MCP server for Claude and Codex | both start `/Applications/BookSplice Beta.app`: `~/.claude.json`, `~/.codex/config.toml`, and `scripts/mcp.py` of the `booksplice-library` skill |
 | App settings | `~/Library/Application Support/BookSplice` |
 | ChatGPT plugin, installed copy | `~/.codex/plugins/cache/booksplice-local` |
 | ChatGPT plugin, registration | `~/.codex/config.toml`, sections `plugins."booksplice@booksplice-local"` and `marketplaces.booksplice-local` |
