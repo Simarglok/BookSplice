@@ -54,7 +54,7 @@ Agents open and merge their own pull requests. What may be merged depends on the
 | Publishing a beta | `publish-beta.sh`; a stable release is published by hand |
 | Checks after publishing | `after.sh`; open the live pages yourself |
 
-Change a script together with the section that describes it.
+Change a script together with the section that describes it. Ways to test what the scripts do not cover, and known traps, are in [TESTING.md](TESTING.md).
 
 ## Checks before any release
 
