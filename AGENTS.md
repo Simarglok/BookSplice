@@ -97,7 +97,7 @@ Never delete these inputs, and never remove `target/` or `dist/` as a whole or r
 
 ### Old betas
 
-GitHub keeps the three newest betas, of all versions together, and all stable releases (owner's decision, 1 January 2027). `publish-beta.sh` deletes older betas through `prune-betas.sh`, and `after.sh` fails when there are more than three. The tags always stay. This is about GitHub only: archives in `dist/` are not deleted.
+Only the three newest betas are kept, of all versions together (owner's decision, 1 January 2027): as releases on GitHub, where their tags always stay, and as `dist/release-<version>` in the main checkout. `prune-betas.sh` deletes the older ones in both places without asking; `publish-beta.sh` and `after.sh` run it, and `--check` only looks. All stable releases stay in both places.
 
 ## Publishing a stable release
 
@@ -154,7 +154,7 @@ Before deleting:
 - Look inside. Keep anything that the current sources cannot rebuild, such as `rolescheck` and `selection-probe` in `target/release`.
 - Delete by exact path, without wildcards over `target/` or `target/scratch`: the latter also holds git worktrees, test scripts and library materials.
 
-Everything else outside git, including `dist/`, needs the owner's consent and the steps below.
+Everything else outside git, including `dist/` apart from [old betas](#old-betas), needs the owner's consent and the steps below.
 
 ### Before deleting files outside git
 
