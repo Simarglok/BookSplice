@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Publishes a beta: tag, GitHub pre-release and the docs/beta/ pull request into main.
+# Publishes a beta: tag, GitHub pre-release and the docs/beta/ pull request into main. Then deletes old betas.
 #   scripts/release/publish-beta.sh "<one sentence about the changes>"
 # Run after pack.sh, with the commit pushed. RELEASE_TRAILER is added to the commit, RELEASE_FOOTER to the pull request. Stable releases are published by hand, see AGENTS.md.
 setopt nonomatch; set -e; R=Simarglok/BookSplice; T=$PWD; S=${1:?sentence}
@@ -31,3 +31,4 @@ $RELEASE_FOOTER}"
 F=$(gh pr view publish/$V -R $R --json files --jq '.files[].path'); echo "$F"
 if echo "$F" | grep -qv '^docs/beta/'; then echo "other files in the pull request, not merged"; exit 1; fi
 gh pr merge publish/$V -R $R --merge; git push -q origin --delete publish/$V
+scripts/release/prune-betas.sh
