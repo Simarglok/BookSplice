@@ -35,7 +35,7 @@ change(
 change(
   "index.html",
   "BookSplice 0.5.1 · Web 57",
-  "BookSplice " + version + " · Web 56",
+  "BookSplice " + version + " · Web 58",
 );
 change("index.html", "releases/tag/v0.5.1", "releases/tag/v" + version);
 fs.appendFileSync(
