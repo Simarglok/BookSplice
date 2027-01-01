@@ -51,7 +51,7 @@ Agents open and merge their own pull requests. What may be merged depends on the
 | --- | --- |
 | Checks before any release | `check.sh`, then `smoke.sh` |
 | Packages | `pack.sh` |
-| Publishing a beta | `publish-beta.sh`; a stable release is published by hand |
+| Publishing a beta | `publish-beta.sh`, which also deletes old betas with `prune-betas.sh`; a stable release is published by hand |
 | Checks after publishing | `after.sh`; open the live pages yourself |
 
 Change a script together with the section that describes it. Ways to test what the scripts do not cover, and known traps, are in [TESTING.md](TESTING.md).
@@ -95,6 +95,10 @@ Never delete these inputs, and never remove `target/` or `dist/` as a whole or r
 4. Open a pull request into `main` that changes only `docs/beta/`, and merge it.
 5. Do the checks after publishing.
 
+### Old betas
+
+GitHub keeps the three newest betas, of all versions together, and all stable releases (owner's decision, 1 January 2027). `publish-beta.sh` deletes older betas through `prune-betas.sh`, and `after.sh` fails when there are more than three. The tags always stay. This is about GitHub only: archives in `dist/` are not deleted.
+
 ## Publishing a stable release
 
 1. Start from the last published beta. Nothing but the version, notes and documentation should change after it; other changes need another beta first.
@@ -104,7 +108,7 @@ Never delete these inputs, and never remove `target/` or `dist/` as a whole or r
 5. Create the annotated tag `vX.Y.Z` on `main` and push it.
 6. `gh release create vX.Y.Z --latest --notes-file RELEASE.md` with all assets.
 7. Do the checks after publishing, including an update from the previous stable release. The last beta must not offer the stable release.
-8. Only then delete the GitHub pre-releases of the betas of this version: `gh release delete <tag> --yes`, without `--cleanup-tag`. Their tags stay. Keep all stable releases and betas of other versions.
+8. Keep the betas: the beta app is updated from them. See [Old betas](#old-betas).
 
 ## Checks after publishing
 

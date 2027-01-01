@@ -15,3 +15,4 @@ page=""; [[ $V = *-beta.* ]] && page=beta/
 for i in {1..20}; do curl -s "https://simarglok.github.io/BookSplice/$page?$i" | grep -qF "BookSplice $V " && break; sleep 8; done
 for p in "" beta/; do echo "/$p $(curl -s "https://simarglok.github.io/BookSplice/$p?y$V" | grep -oE 'BookSplice [0-9][0-9.a-z-]+ · Web [0-9]+' | head -1)"; done
 cmp <(curl -s https://simarglok.github.io/BookSplice/${page}epub.wasm) docs/${page}epub.wasm && echo "live wasm is the built one"
+scripts/release/prune-betas.sh --check
