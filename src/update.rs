@@ -1,5 +1,6 @@
-// Desktop updates from GitHub Releases. Stable builds follow stable releases;
-// beta builds also take newer betas. Nothing is downloaded until the user
+// Desktop updates from GitHub Releases. There are two separate channels: stable
+// builds follow stable releases, beta builds follow betas, and neither ever
+// becomes the other. Nothing is downloaded until the user
 // asks. The archive is checked against the release's SHA256.txt, then the
 // app is replaced and restarted. Sources: the GitHub API and release assets.
 use serde_json::Value;
@@ -78,8 +79,8 @@ pub fn pick(list: &Value, current: &str, suffix: &str) -> Option<Release> {
             continue;
         };
         let Some(v) = parse(tag) else { continue };
-        // Stable builds never move to a beta.
-        if now.stable && !v.stable || v <= now {
+        // Each build stays in its own channel, even when the other is newer.
+        if now.stable != v.stable || v <= now {
             continue;
         }
         if best.as_ref().is_some_and(|(b, _)| *b >= v) {
@@ -325,26 +326,20 @@ fn install(r: &Release, relaunch: bool) -> Result<(), String> {
         if !signed {
             return Err("signature check failed".to_string());
         }
-        let target = parent.join(app.file_name().ok_or("no name")?);
         // The old bundle goes into the stage folder, which is removed after
-        // the restart. A beta updated to a stable release takes its name.
+        // the restart. The new one takes exactly its place, so an update never
+        // touches another app in the same folder.
         std::fs::rename(&old, stage.join("old.app")).map_err(|e| e.to_string())?;
-        if target != old && target.exists() {
-            let _ = std::fs::rename(&target, stage.join("replaced.app"));
-        }
-        if let Err(e) = std::fs::rename(&app, &target) {
+        if let Err(e) = std::fs::rename(&app, &old) {
             let _ = std::fs::rename(stage.join("old.app"), &old);
             return Err(e.to_string());
         }
-        Ok(target)
+        Ok(())
     })();
-    let target = match result {
-        Ok(t) => t,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&stage);
-            return Err(e);
-        }
-    };
+    if let Err(e) = result {
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(e);
+    }
     Command::new("/bin/sh")
         .args([
             "-c",
@@ -354,7 +349,7 @@ fn install(r: &Release, relaunch: bool) -> Result<(), String> {
                 "while kill -0 \"$2\" 2>/dev/null; do sleep 0.2; done; rm -rf \"$1\""
             },
         ])
-        .arg(&target)
+        .arg(&old)
         .arg(&stage)
         .arg(std::process::id().to_string())
         .stdin(Stdio::null())
@@ -552,6 +547,20 @@ fn versions_and_release_choice() {
         "BookSplice-macOS-arm64.zip"
     );
     assert!(pick(&list, "0.4.0", s).is_none());
+    // A beta stays a beta when only a newer stable release is out.
+    let stable_only = serde_json::json!([
+        rel("v0.4.0", false, "BookSplice-macOS-arm64.zip"),
+        rel(
+            "v0.4.0-beta.27",
+            true,
+            "BookSplice-0.4.0-beta.27-macOS-arm64.zip"
+        ),
+    ]);
+    assert!(pick(&stable_only, "0.4.0-beta.27", s).is_none());
+    assert_eq!(
+        pick(&stable_only, "0.4.0-beta.26", s).unwrap().version,
+        "0.4.0-beta.27"
+    );
     assert!(pick(&list, "0.3.0", "Windows-x64.zip").is_none());
     assert_eq!(
         sha256(b"abc"),

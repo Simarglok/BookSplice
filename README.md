@@ -17,7 +17,7 @@ Agents such as Claude Code and Codex can process a whole audiobook or ebook libr
 - After writing the file, BookSplice checks the duration, chapters and credits and decodes the result. The macOS bundle also runs a native AVFoundation check. These checks cannot establish whether a recording contains the entire book.
 - **Find details** looks an ebook up in Open Library, Audible or Wikidata, and Russian books in FantLab and LitRes. You choose which fields to take. Books with DRM are not opened.
 - A saved EPUB is read back and checked. The desktop app can replace the opened file; the old version goes to the Trash.
-- The desktop app shows its version next to the name and checks GitHub Releases at start. When a newer release is out, **Update to …** downloads it, checks it against the release SHA-256 list, replaces the app and restarts it. Nothing is downloaded until you choose to update. `BookSplice --update` does the same from a terminal.
+- The desktop app shows its version next to the name and checks GitHub Releases at start. When a newer release is out, **Update to …** downloads it, checks it against the release SHA-256 list, replaces the app and restarts it. Nothing is downloaded until you choose to update. `BookSplice --update` does the same from a terminal. BookSplice and BookSplice Beta are separate apps with separate updates: the stable app takes only stable releases, the beta only newer betas.
 - The interface follows the system language by default. Russian systems use Russian, all others use English. The language selector remembers your choice. Book metadata stays in its original language.
 
 ## Web app
@@ -117,7 +117,7 @@ BookSplice собирает одну аудиокнигу M4B из папки и
 Агенты вроде Claude Code и Codex могут оформить целую библиотеку аудиокниг или электронных книг через встроенный [MCP-сервер](MCP.md): `BookSplice --mcp`.
 
 
-Версия приложения показана рядом с названием. При запуске BookSplice проверяет релизы на GitHub; если вышла новая версия, кнопка «Обновить до …» скачивает её, сверяет с контрольными суммами релиза, заменяет приложение и перезапускает его. Без нажатия ничего не скачивается. Из терминала: `BookSplice --update`.
+Версия приложения показана рядом с названием. При запуске BookSplice проверяет релизы на GitHub; если вышла новая версия, кнопка «Обновить до …» скачивает её, сверяет с контрольными суммами релиза, заменяет приложение и перезапускает его. Без нажатия ничего не скачивается. Из терминала: `BookSplice --update`. BookSplice и BookSplice Beta – отдельные приложения с отдельными обновлениями: стабильная версия получает только стабильные релизы, бета – только новые беты.
 
 Язык интерфейса выбирается вверху окна. В системном режиме используется русский для русской системы и английский для остальных языков. Выбор сохраняется. Переключение не переводит названия книг и глав.
 
